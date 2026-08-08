@@ -1,0 +1,127 @@
+# flightsim
+
+ECEF globe viewer (Google Earth-like foundation for a flight simulator): **CMake**, **Dear ImGui**, **WebGPU**, **GLM**.
+
+**Current debug view:** a lit ECEF **unit sphere** (`geo::c_earth_radius = 1.0`) with Cesium-style orbit controls. Imagery/elevation tiling is temporarily sidelined while camera/projection are verified. Native Windows only for this pass (skip Emscripten builds for now).
+
+NuGet supplies GLFW on MSVC; ImGui/GLM/stb are vendored under `third_party/`. WebGPU and Esri LERC come from FetchContent.
+
+## Controls
+
+| Input | Action |
+|-------|--------|
+| LMB drag | Arcball rotate about Earth center |
+| Scroll | Zoom |
+
+## Data sources
+
+| Layer | URL pattern |
+|-------|-------------|
+| Imagery | `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}` |
+| Elevation | `https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer/tile/{z}/{y}/{x}` |
+
+Attribution: Esri, Maxar, Earthstar Geographics, and the GIS User Community (imagery); Vantor, Airbus DS, USGS, NGA, NASA, CGIAR, GEBCO, and others (elevation). See Esri service terms for production use.
+
+## Tech stack
+
+| Piece | Location |
+|-------|----------|
+| Dear ImGui (+ GLFW/WebGPU backends) | `third_party/imgui/` (vendored copy) |
+| GLM | `third_party/glm/` |
+| stb_image | `third_party/stb/` |
+| GLFW (native) | NuGet via CMake (MSVC) |
+| WebGPU | FetchContent → WebGPU-distribution (`WGPU` default, optional `DAWN`) |
+| LERC | FetchContent → Esri/lerc |
+| HTTP | WinHTTP (native) / `emscripten_fetch` (WASM) |
+| Google Test (native) | FetchContent → `flightsim_tests` |
+
+### ImGui Emscripten HiDPI patch
+
+`third_party/imgui/imgui_impl_glfw.cpp` includes the physical-pixel canvas sizing from
+[imgui#7519](https://github.com/ocornut/imgui/issues/7519#issuecomment-2629628233).
+Details: `third_party/imgui/PATCHES.md`.
+
+## Native build (Windows / MSVC)
+
+Requires CMake, **Visual Studio 2026** (generator `Visual Studio 18 2026`, toolset v145; install under `...\Microsoft Visual Studio\18\...`), a C++20 compiler, and `nuget` on PATH for GLFW (`choco install nuget.commandline`). Open the `.sln` in VS 2026 — not VS 2022 — or build with `cmake --build`; VS 2022 MSBuild fails on v145 with MSB8020. Network access is required at runtime for imagery/elevation tiles.
+
+```powershell
+cmake -S . -B build -G "Visual Studio 18 2026" -A x64
+cmake --build build --config Release
+.\build\Release\flightsim.exe
+
+# Tests
+ctest --test-dir build -C Release --output-on-failure
+# or
+.\build\Release\flightsim_tests.exe
+```
+
+Optional Dawn backend (better validation messages; slower first configure/build):
+
+```powershell
+cmake -S . -B build-dawn -G "Visual Studio 18 2026" -A x64 -DWEBGPU_BACKEND=DAWN
+cmake --build build-dawn --config Release
+```
+
+## Emscripten build
+
+Uses [emsdk](https://emscripten.org/docs/getting_started/downloads.html). This repo assumes it lives at `C:\src\emsdk`.
+
+**Requires Emscripten ≥ 4.0.10** (emdawnwebgpu; tested with 6.0.6). If you are on an older SDK:
+
+```powershell
+cd C:\src\emsdk
+git pull
+# emsdk.py needs Python ≥ 3.10
+python .\emsdk.py install latest
+.\emsdk activate latest
+```
+
+```powershell
+# Activate the toolchain (same shell for the rest)
+. C:\src\emsdk\emsdk_env.ps1
+
+# Configure + build (Ninja recommended)
+emcmake cmake -S . -B build-em -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-em
+
+# Serve the build output (needs a local HTTP server; file:// will not work for Wasm)
+python -m http.server 8000 --directory build-em
+```
+
+Open **http://localhost:8000/flightsim.html** — that is the generated page (`emcc` fills in the shell). Use a browser with WebGPU enabled (recent Chrome/Edge). Tile fetches use the browser (`emscripten_fetch`) against ArcGIS CDN (CORS).
+
+### Remote / LAN access (WebGPU secure context)
+
+WebGPU is only exposed in a [secure context](https://developer.mozilla.org/en-US/docs/Web/Security/Secure_Contexts). That includes `https://...` and **`http://localhost` / `http://127.0.0.1` on the same machine**.
+
+Serving with `python -m http.server` and opening **`http://<your-LAN-IP>:8000/...` from another computer is not a secure context**, so `navigator.gpu` is missing and init fails (often as `_wgpuAdapterGetInfo` / reading `.info` of `undefined` in the console). The HTML shell shows an on-page explanation when that happens.
+
+For testing from another machine, either:
+
+1. **Serve over HTTPS** (self-signed is fine for LAN; accept the certificate warning), or
+2. **Chrome/Edge only (dev):** on the *client* machine open `chrome://flags/#unsafely-treat-insecure-origin-as-secure`, add the exact origin (e.g. `http://192.168.1.10:8000`), enable the flag, and relaunch the browser.
+
+Debug (source maps):
+
+```powershell
+emcmake cmake -S . -B build-em -G Ninja -DCMAKE_BUILD_TYPE=Debug
+cmake --build build-em
+```
+
+Google Test is native-only (not built for Emscripten).
+
+## Layout
+
+```
+agents/           AI/contributor conventions (style, docs, GitHub drafts)
+cmake/modules/    FindGLFW3 (native)
+docs/             C++ and Markdown style guides
+scripts/          format-src.*; check-nonascii-src.*
+src/              ECEF geo, Cesium-style camera, tile HTTP/cache, globe renderer
+tests/            Google Test (geo + smoke)
+third_party/      imgui, glm, stb
+web/shell.html    Emscripten HTML shell template (used via --shell-file)
+```
+
+Agent entry point: [agents.md](agents.md).

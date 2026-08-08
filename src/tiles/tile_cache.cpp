@@ -1,0 +1,155 @@
+#include "tiles/tile_cache.h"
+
+#include <cstdio>
+#include <utility>
+
+namespace tiles
+{
+namespace
+{
+constexpr const char* c_imagery_base =
+    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile";
+constexpr const char* c_elevation_base =
+    "https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer/tile";
+} // namespace
+
+Tile_cache::Tile_cache(Http_client& http, std::size_t capacity)
+  : m_http(http)
+  , m_capacity(capacity == 0 ? 1 : capacity)
+{
+}
+
+void Tile_cache::set_capacity(std::size_t capacity)
+{
+  m_capacity = capacity == 0 ? 1 : capacity;
+  evict_();
+}
+
+std::string Tile_cache::imagery_url(const geo::Tile_id& id)
+{
+  char buf[512];
+  std::snprintf(buf, sizeof(buf), "%s/%d/%d/%d", c_imagery_base, id.z, id.y, id.x);
+  return buf;
+}
+
+std::string Tile_cache::elevation_url(const geo::Tile_id& id)
+{
+  char buf[512];
+  std::snprintf(buf, sizeof(buf), "%s/%d/%d/%d", c_elevation_base, id.z, id.y, id.x);
+  return buf;
+}
+
+void Tile_cache::touch_(const Tile_key& key)
+{
+  auto it = m_lru_it.find(key);
+  if (it != m_lru_it.end())
+  {
+    m_lru.erase(it->second);
+    m_lru.push_front(key);
+    it->second = m_lru.begin();
+  }
+  else
+  {
+    m_lru.push_front(key);
+    m_lru_it.emplace(key, m_lru.begin());
+  }
+}
+
+void Tile_cache::evict_()
+{
+  while (m_map.size() > m_capacity && !m_lru.empty())
+  {
+    const Tile_key victim = m_lru.back();
+    auto           mit    = m_map.find(victim);
+    if (mit != m_map.end() && mit->second.status == Tile_status::Loading)
+    {
+      // Skip in-flight; move to front temporarily.
+      m_lru.pop_back();
+      m_lru.push_front(victim);
+      m_lru_it[victim] = m_lru.begin();
+      if (m_map.size() <= m_capacity)
+        break;
+      // If everything is loading, stop.
+      bool only_loading = true;
+      for (const auto& kv : m_map)
+      {
+        if (kv.second.status != Tile_status::Loading)
+        {
+          only_loading = false;
+          break;
+        }
+      }
+      if (only_loading)
+        break;
+      continue;
+    }
+    m_lru.pop_back();
+    m_lru_it.erase(victim);
+    m_map.erase(victim);
+  }
+}
+
+void Tile_cache::request(const Tile_key& key)
+{
+  auto it = m_map.find(key);
+  if (it != m_map.end())
+  {
+    if (it->second.status == Tile_status::Ready || it->second.status == Tile_status::Loading)
+    {
+      touch_(key);
+      return;
+    }
+  }
+
+  Tile_data data;
+  data.status = Tile_status::Loading;
+  m_map[key]  = std::move(data);
+  touch_(key);
+  evict_();
+
+  const std::string url =
+      (key.layer == Tile_layer::Imagery) ? imagery_url(key.id) : elevation_url(key.id);
+
+  m_http.get(url, [this, key](Http_response resp) { on_http_(key, std::move(resp)); });
+}
+
+Tile_data* Tile_cache::try_get(const Tile_key& key)
+{
+  auto it = m_map.find(key);
+  if (it == m_map.end())
+  {
+    request(key);
+    return nullptr;
+  }
+  touch_(key);
+  if (it->second.status == Tile_status::Ready)
+    return &it->second;
+  if (it->second.status == Tile_status::Failed || it->second.status == Tile_status::Missing)
+    return &it->second;
+  return nullptr;
+}
+
+void Tile_cache::on_http_(Tile_key key, Http_response resp)
+{
+  auto it = m_map.find(key);
+  if (it == m_map.end())
+    return;
+
+  if (resp.status == 200 && !resp.body.empty() && resp.error.empty())
+  {
+    it->second.status = Tile_status::Ready;
+    it->second.bytes  = std::move(resp.body);
+  }
+  else
+  {
+    it->second.status = Tile_status::Failed;
+    it->second.bytes.clear();
+  }
+  touch_(key);
+}
+
+void Tile_cache::poll()
+{
+  m_http.poll();
+}
+} // namespace tiles

@@ -1,0 +1,19 @@
+# Agent / AI assistant notes
+
+Repo-local hints for developers and AI assistants. Keep context small: see [conventions/token-lean.md](conventions/token-lean.md).
+
+Root markers: [AGENTS.md](../AGENTS.md) / [agents.md](../agents.md).
+
+## Quick index
+
+| Need                     | File                                                                                                           |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| ASCII / `src/` edits     | [conventions/ascii-source.md](conventions/ascii-source.md) — `scripts/check-nonascii-src.ps1`                   |
+| C++ style (full)         | [docs/code_style.md](../docs/code_style.md) — bulk `format-src.ps1` discouraged for multi-person / mature trees |
+| Windows native build     | [conventions/windows-build.md](conventions/windows-build.md) — VS 2026 / `Visual Studio 18 2026` / v145       |
+| Docs when UI changes     | [conventions/user-docs-sync.md](conventions/user-docs-sync.md)                                                  |
+| Issue/PR drafts          | [drafts/](drafts/) — [github-drafts.md](conventions/github-drafts.md)                                           |
+| Token-saving rules       | [conventions/token-lean.md](conventions/token-lean.md)                                                          |
+| Markdown tables          | [conventions/markdown-tables.md](conventions/markdown-tables.md)                                                |
+
+Full user-doc style: [docs/doc_style.md](../docs/doc_style.md).

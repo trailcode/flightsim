@@ -1,0 +1,357 @@
+# Template: CMake + Dear ImGui + WebGPU + GLM
+# Native: NuGet GLFW + FetchContent WebGPU-distribution (wgpu-native or Dawn).
+# Emscripten: emdawnwebgpu (requires emsdk >= 4.0.10).
+cmake_minimum_required(VERSION 3.22.0 FATAL_ERROR)
+project(flightsim)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_SOURCE_DIR}/cmake/")
+
+# Detect Emscripten early (toolchain sets EMSCRIPTEN=1; also match em++ paths).
+if(EMSCRIPTEN OR CMAKE_CXX_COMPILER MATCHES "em\\+\\+")
+  set(EMSCRIPTEN_BUILD TRUE)
+  set(CMAKE_CXX_COMPILER_ID "Emscripten")
+  message(STATUS "C++ compiler: Emscripten")
+else()
+  message(STATUS "C++ compiler: ${CMAKE_CXX_COMPILER_ID}")
+endif()
+
+set(BINARY_DIR ${${PROJECT_NAME}_BINARY_DIR})
+set(GLFW_VERSION "3.3.0.1")
+
+# Default native WebGPU backend: precompiled wgpu-native (fast). Use DAWN for richer diagnostics.
+# Under emcmake, force EMDAWNWEBGPU (browser implementation + Dawn port).
+if(EMSCRIPTEN OR EMSCRIPTEN_BUILD OR CMAKE_CXX_COMPILER_ID STREQUAL "Emscripten")
+  set(WEBGPU_BACKEND "EMDAWNWEBGPU" CACHE STRING "WebGPU backend" FORCE)
+else()
+  set(WEBGPU_BACKEND "WGPU" CACHE STRING "WebGPU backend: WGPU or DAWN")
+endif()
+set(WEBGPU_BUILD_FROM_SOURCE OFF CACHE BOOL "Build Dawn from source instead of using precompiled binaries")
+
+# Native Windows: NuGet GLFW when not using a toolchain file.
+if(MSVC_VERSION AND NOT CMAKE_TOOLCHAIN_FILE AND NOT EMSCRIPTEN_BUILD)
+  find_program(NUGET nuget)
+  if(NOT NUGET)
+    message(FATAL_ERROR "Cannot find nuget.\nInstall with e.g. choco install nuget.commandline")
+  endif()
+  execute_process(COMMAND ${NUGET} install glfw -Version ${GLFW_VERSION}
+    -OutputDirectory "${CMAKE_BINARY_DIR}/thirdParty")
+endif()
+
+include(FetchContent)
+FetchContent_Declare(
+  webgpu
+  GIT_REPOSITORY https://github.com/eliemichel/WebGPU-distribution
+  GIT_TAG        v0.3.0-gamma
+  GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(webgpu)
+
+# Esri LERC (elevation tile decode) - static lib for native + emscripten.
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "Build shared libs" FORCE)
+FetchContent_Declare(
+  lerc
+  GIT_REPOSITORY https://github.com/Esri/lerc.git
+  GIT_TAG        v4.2.0
+  GIT_SHALLOW    TRUE
+)
+FetchContent_MakeAvailable(lerc)
+if(TARGET Lerc)
+  target_compile_definitions(Lerc PUBLIC LERC_STATIC)
+endif()
+
+set(IMGUI_SRCS
+  third_party/imgui/imgui.cpp
+  third_party/imgui/imgui_draw.cpp
+  third_party/imgui/imgui_tables.cpp
+  third_party/imgui/imgui_widgets.cpp
+  third_party/imgui/imgui_demo.cpp
+  third_party/imgui/imgui_impl_glfw.cpp
+  third_party/imgui/imgui_impl_wgpu.cpp
+)
+
+set(LIB_SRCS
+  src/renderer.cpp
+  src/camera/globe_camera.cpp
+  src/tiles/http_client.cpp
+  src/tiles/tile_cache.cpp
+  src/tiles/imagery_decoder.cpp
+  src/tiles/lerc_decoder.cpp
+  src/tiles/terrain_mesh.cpp
+  src/globe/tile_selector.cpp
+  src/globe/globe_renderer.cpp
+  ${IMGUI_SRCS}
+)
+
+set(APP_INCLUDE_DIRS
+  ${CMAKE_SOURCE_DIR}
+  ${CMAKE_SOURCE_DIR}/src
+  ${CMAKE_SOURCE_DIR}/third_party
+  ${CMAKE_SOURCE_DIR}/third_party/imgui
+  ${CMAKE_SOURCE_DIR}/third_party/glm
+  ${CMAKE_SOURCE_DIR}/third_party/stb
+  ${lerc_SOURCE_DIR}/src/LercLib/include
+)
+
+set(APP_COMPILE_DEFS
+  GLM_ENABLE_EXPERIMENTAL
+  GLM_FORCE_RADIANS
+  NOMINMAX
+  WIN32_LEAN_AND_MEAN
+  _CRT_SECURE_NO_WARNINGS
+  LERC_STATIC
+  # Dev fallback so native finds DroidSans even when cwd is not the exe dir.
+  "EMGUI_FONT_DIR=\"${CMAKE_SOURCE_DIR}/third_party/imgui/fonts\""
+)
+
+# Map WebGPU-distribution backend -> Dear ImGui wgpu backend define
+if(EMSCRIPTEN_BUILD)
+  # emdawnwebgpu (default under emcmake with WebGPU-distribution v0.3+)
+  list(APPEND APP_COMPILE_DEFS IMGUI_IMPL_WEBGPU_BACKEND_DAWN)
+elseif(WEBGPU_BACKEND STREQUAL "DAWN")
+  list(APPEND APP_COMPILE_DEFS IMGUI_IMPL_WEBGPU_BACKEND_DAWN)
+else()
+  list(APPEND APP_COMPILE_DEFS IMGUI_IMPL_WEBGPU_BACKEND_WGPU)
+endif()
+
+source_group("imgui" FILES ${IMGUI_SRCS})
+source_group("src" FILES
+  src/main.cpp
+  src/renderer.cpp
+  src/renderer.h
+  src/camera/globe_camera.cpp
+  src/camera/globe_camera.h
+  src/tiles/http_client.cpp
+  src/tiles/http_client.h
+  src/tiles/tile_cache.cpp
+  src/tiles/tile_cache.h
+  src/tiles/imagery_decoder.cpp
+  src/tiles/imagery_decoder.h
+  src/tiles/lerc_decoder.cpp
+  src/tiles/lerc_decoder.h
+  src/tiles/terrain_mesh.cpp
+  src/tiles/terrain_mesh.h
+  src/globe/tile_selector.cpp
+  src/globe/tile_selector.h
+  src/globe/globe_renderer.cpp
+  src/globe/globe_renderer.h
+  src/geo/constants.h
+  src/geo/ecef.h
+  src/geo/web_mercator.h
+)
+
+# ---------------------------------------------------------------------------
+# Emscripten (WebAssembly / WebGPU via emdawnwebgpu)
+# ---------------------------------------------------------------------------
+if(CMAKE_CXX_COMPILER_ID STREQUAL "Emscripten")
+  if(EMSCRIPTEN_VERSION VERSION_LESS "4.0.10")
+    message(FATAL_ERROR
+      "flightsim requires Emscripten >= 4.0.10 for emdawnwebgpu "
+      "(found ${EMSCRIPTEN_VERSION}). Upgrade emsdk, e.g.:\n"
+      "  cd C:\\src\\emsdk\n"
+      "  .\\emsdk install latest\n"
+      "  .\\emsdk activate latest\n"
+      "  . .\\emsdk_env.ps1")
+  endif()
+
+  set(CMAKE_EXECUTABLE_SUFFIX ".html")
+  # WebGPU port flags come from the `webgpu` target (EMDAWNWEBGPU). GLFW via contrib port.
+  set(EMGUI_EMSCRIPTEN_GLFW3 "--use-port=contrib.glfw3" CACHE STRING "Emscripten GLFW port")
+
+  set(_em_common_link
+    "${EMGUI_EMSCRIPTEN_GLFW3}"
+    "-sALLOW_MEMORY_GROWTH=1"
+    "-sNO_EXIT_RUNTIME=0"
+    "-sASSERTIONS=1"
+    "-sASYNCIFY=1"
+    "-sFETCH=1"
+    "--preload-file" "${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf@/DroidSans.ttf"
+    "--shell-file" "${CMAKE_SOURCE_DIR}/web/shell.html"
+  )
+
+  if(CMAKE_BUILD_TYPE STREQUAL "Release")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fexceptions -O3")
+  else()
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fexceptions -gsource-map -O0")
+    list(APPEND _em_common_link
+      "-gsource-map"
+      "--source-map-base" "http://localhost:8000/")
+  endif()
+
+  add_executable(${PROJECT_NAME} src/main.cpp ${LIB_SRCS})
+  target_include_directories(${PROJECT_NAME} PRIVATE ${APP_INCLUDE_DIRS})
+  target_compile_definitions(${PROJECT_NAME} PRIVATE ${APP_COMPILE_DEFS})
+  target_compile_options(${PROJECT_NAME} PRIVATE "${EMGUI_EMSCRIPTEN_GLFW3}")
+  target_link_options(${PROJECT_NAME} PRIVATE ${_em_common_link})
+  target_link_libraries(${PROJECT_NAME} PRIVATE webgpu Lerc)
+  target_copy_webgpu_binaries(${PROJECT_NAME})
+
+# ---------------------------------------------------------------------------
+# Native (desktop)
+# ---------------------------------------------------------------------------
+else()
+  set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} "${CMAKE_SOURCE_DIR}/cmake/modules")
+
+  if(MSVC_VERSION AND NOT CMAKE_TOOLCHAIN_FILE)
+    set(GLFW_ROOT_DIR ${BINARY_DIR}/thirdParty/glfw.${GLFW_VERSION}/build/native)
+  endif()
+
+  find_package(GLFW3 REQUIRED)
+
+  add_library(${PROJECT_NAME}_lib STATIC ${LIB_SRCS})
+  target_include_directories(${PROJECT_NAME}_lib PUBLIC ${APP_INCLUDE_DIRS})
+  target_compile_definitions(${PROJECT_NAME}_lib PUBLIC ${APP_COMPILE_DEFS})
+  target_link_libraries(${PROJECT_NAME}_lib PUBLIC webgpu Lerc)
+
+  add_executable(${PROJECT_NAME} src/main.cpp)
+  target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_lib)
+  target_copy_webgpu_binaries(${PROJECT_NAME})
+
+  if(MSVC)
+    target_compile_options(${PROJECT_NAME} PRIVATE /EHc /MP)
+    target_compile_options(${PROJECT_NAME}_lib PRIVATE /EHc /MP)
+    target_link_libraries(${PROJECT_NAME}_lib PUBLIC winhttp)
+    set_property(TARGET ${PROJECT_NAME} PROPERTY
+      VS_DEBUGGER_WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/${CMAKE_CFG_INTDIR})
+  endif()
+
+  if(GLFW3_INCLUDE_PATH)
+    target_include_directories(${PROJECT_NAME}_lib PUBLIC ${GLFW3_INCLUDE_PATH})
+  endif()
+
+  if(NOT MSVC)
+    target_link_libraries(${PROJECT_NAME}_lib PUBLIC -Wl,--no-as-needed ${GLFW3_LIBRARY} -Wl,--as-needed)
+  else()
+    target_link_libraries(${PROJECT_NAME}_lib PUBLIC ${GLFW3_LIBRARY})
+  endif()
+
+  if(APPLE)
+    target_link_libraries(${PROJECT_NAME}_lib PUBLIC
+      "-framework Cocoa" "-framework IOKit" "-framework CoreVideo" "-framework QuartzCore" "-framework Metal")
+  endif()
+
+  # Stage DroidSans next to the executable.
+  add_custom_command(
+    TARGET ${PROJECT_NAME} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      ${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf
+      $<TARGET_FILE_DIR:${PROJECT_NAME}>/DroidSans.ttf
+    COMMENT "Copying DroidSans.ttf for native run")
+
+  if(MSVC_VERSION AND NOT CMAKE_TOOLCHAIN_FILE)
+    set(_runtime_dlls
+      ${BINARY_DIR}/thirdParty/glfw.${GLFW_VERSION}/build/native/bin/dynamic/v142/x64/glfw3.dll)
+    set(_font_file ${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf)
+    foreach(_dll ${_runtime_dlls})
+      foreach(_cfg Release RelWithDebInfo MinSizeRel Debug)
+        if(EXISTS "${_dll}")
+          file(COPY "${_dll}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/${_cfg}")
+        endif()
+      endforeach()
+    endforeach()
+    foreach(_cfg Release RelWithDebInfo MinSizeRel Debug)
+      if(EXISTS "${_font_file}")
+        file(COPY "${_font_file}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/${_cfg}")
+      endif()
+    endforeach()
+  endif()
+
+  # Google Test (native only)
+  FetchContent_Declare(
+    googletest
+    GIT_REPOSITORY https://github.com/google/googletest.git
+    GIT_TAG release-1.12.1
+  )
+  set(gtest_force_shared_crt ON CACHE BOOL "" FORCE)
+  FetchContent_MakeAvailable(googletest)
+
+  enable_testing()
+
+  file(GLOB TEST_SRCS CONFIGURE_DEPENDS "tests/*.cpp" "tests/*.h" "tests/*.inl")
+  add_executable(${PROJECT_NAME}_tests ${TEST_SRCS})
+  target_include_directories(${PROJECT_NAME}_tests PRIVATE ${CMAKE_SOURCE_DIR}/src)
+  target_link_libraries(${PROJECT_NAME}_tests
+    PRIVATE
+      GTest::gtest_main
+      GTest::gmock_main
+      ${PROJECT_NAME}_lib
+  )
+  if(MSVC)
+    target_compile_options(${PROJECT_NAME}_tests PRIVATE /EHc /MP)
+  endif()
+  include(GoogleTest)
+  gtest_discover_tests(${PROJECT_NAME}_tests)
+  target_copy_webgpu_binaries(${PROJECT_NAME}_tests)
+endif()
+
+# ---------------------------------------------------------------------------
+# IDE filters: non-compiled project files (agents/, docs/, root markers)
+# ---------------------------------------------------------------------------
+# Attach to the executable always; also to *_lib when the native static lib exists.
+set(_emgui_ide_targets ${PROJECT_NAME})
+if(TARGET ${PROJECT_NAME}_lib)
+  list(APPEND _emgui_ide_targets ${PROJECT_NAME}_lib)
+endif()
+
+# agents/ — conventions, drafts, templates (all files; nested folders in Solution Explorer)
+file(GLOB_RECURSE EMGUI_AGENTS_FILES CONFIGURE_DEPENDS
+  LIST_DIRECTORIES false
+  "${CMAKE_SOURCE_DIR}/agents/*")
+if(EMGUI_AGENTS_FILES)
+  source_group(TREE "${CMAKE_SOURCE_DIR}/agents" PREFIX "agents" FILES ${EMGUI_AGENTS_FILES})
+  set(EMGUI_AGENTS_FILES_REL)
+  foreach(f ${EMGUI_AGENTS_FILES})
+    file(RELATIVE_PATH f_rel "${CMAKE_SOURCE_DIR}" "${f}")
+    list(APPEND EMGUI_AGENTS_FILES_REL "${f_rel}")
+  endforeach()
+  foreach(_t ${_emgui_ide_targets})
+    target_sources(${_t} PRIVATE ${EMGUI_AGENTS_FILES_REL})
+  endforeach()
+  set_source_files_properties(${EMGUI_AGENTS_FILES_REL} PROPERTIES HEADER_FILE_ONLY TRUE)
+endif()
+
+# docs/ — style guides and other documentation
+file(GLOB_RECURSE EMGUI_DOCS_FILES CONFIGURE_DEPENDS
+  LIST_DIRECTORIES false
+  "${CMAKE_SOURCE_DIR}/docs/*")
+if(EMGUI_DOCS_FILES)
+  source_group(TREE "${CMAKE_SOURCE_DIR}/docs" PREFIX "docs" FILES ${EMGUI_DOCS_FILES})
+  set(EMGUI_DOCS_FILES_REL)
+  foreach(f ${EMGUI_DOCS_FILES})
+    file(RELATIVE_PATH f_rel "${CMAKE_SOURCE_DIR}" "${f}")
+    list(APPEND EMGUI_DOCS_FILES_REL "${f_rel}")
+  endforeach()
+  foreach(_t ${_emgui_ide_targets})
+    target_sources(${_t} PRIVATE ${EMGUI_DOCS_FILES_REL})
+  endforeach()
+  set_source_files_properties(${EMGUI_DOCS_FILES_REL} PROPERTIES HEADER_FILE_ONLY TRUE)
+endif()
+
+# scripts/ — scaffold / format helpers (non-compiled)
+file(GLOB_RECURSE EMGUI_SCRIPT_FILES CONFIGURE_DEPENDS
+  LIST_DIRECTORIES false
+  "${CMAKE_SOURCE_DIR}/scripts/*")
+if(EMGUI_SCRIPT_FILES)
+  source_group(TREE "${CMAKE_SOURCE_DIR}/scripts" PREFIX "scripts" FILES ${EMGUI_SCRIPT_FILES})
+  set(EMGUI_SCRIPT_FILES_REL)
+  foreach(f ${EMGUI_SCRIPT_FILES})
+    file(RELATIVE_PATH f_rel "${CMAKE_SOURCE_DIR}" "${f}")
+    list(APPEND EMGUI_SCRIPT_FILES_REL "${f_rel}")
+  endforeach()
+  foreach(_t ${_emgui_ide_targets})
+    target_sources(${_t} PRIVATE ${EMGUI_SCRIPT_FILES_REL})
+  endforeach()
+  set_source_files_properties(${EMGUI_SCRIPT_FILES_REL} PROPERTIES HEADER_FILE_ONLY TRUE)
+endif()
+
+# Root markers
+foreach(_doc README.md agents.md .gitignore .gitattributes .clang-format third_party/imgui/PATCHES.md)
+  if(EXISTS ${CMAKE_SOURCE_DIR}/${_doc})
+    source_group("" FILES ${CMAKE_SOURCE_DIR}/${_doc})
+    foreach(_t ${_emgui_ide_targets})
+      target_sources(${_t} PRIVATE ${_doc})
+    endforeach()
+    set_source_files_properties(${_doc} PROPERTIES HEADER_FILE_ONLY TRUE)
+  endif()
+endforeach()
