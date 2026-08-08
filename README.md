@@ -8,10 +8,11 @@ NuGet supplies GLFW on MSVC; ImGui/GLM/stb are vendored under `third_party/`. We
 
 ## Controls
 
-| Input | Action |
-|-------|--------|
-| LMB drag | Arcball rotate about Earth center |
-| Scroll | Zoom |
+| Input     | Action                                                        |
+|-----------|---------------------------------------------------------------|
+| LMB drag  | Arcball rotate about Earth center                             |
+| RMB drag  | Tilt about picked earth point (axis = screen right-to-left) |
+| Scroll    | Zoom                                                          |
 
 ## Data sources
 
@@ -125,3 +126,4 @@ web/shell.html    Emscripten HTML shell template (used via --shell-file)
 ```
 
 Agent entry point: [agents.md](agents.md).
+"# flightsim" 
