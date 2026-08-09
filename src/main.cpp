@@ -361,14 +361,36 @@ int main(int argc, char** argv)
     renderer.update(camera);
 
     ImGui::Begin("flightsim");
-    ImGui::Text("ECEF unit sphere + World Imagery atlas z=%d", renderer.stats().atlas_zoom);
+    ImGui::Text("Streaming World Imagery (sea-level sphere)");
     ImGui::Text("Average %.3f ms/frame (%.1f FPS)", 1000.0f / io.Framerate, io.Framerate);
     ImGui::Text("Eye lat %.4f  lon %.4f", camera.eye_lat() * geo::c_rad_to_deg, camera.eye_lon() * geo::c_rad_to_deg);
-    ImGui::Text("Distance %.3f  tilt %.1f deg", camera.distance(), camera.tilt_deg());
-    ImGui::Text("Atlas tiles %d/%d%s", renderer.stats().tiles_ready, renderer.stats().tiles_total,
-                renderer.stats().atlas_ready ? " (ready)" : " (loading)");
+    ImGui::Text("Alt %.0f m  tilt %.1f deg  LOD z=%d..%d", camera.range(), camera.tilt_deg(),
+                renderer.stats().lod_level_min, renderer.stats().lod_level_max);
+    ImGui::Text("Tiles drawn %d  ready %d/%d  loading %d  cull H/F %d/%d", renderer.stats().tiles_drawn,
+                renderer.stats().tiles_ready, renderer.stats().tiles_visible, renderer.stats().tiles_loading,
+                renderer.stats().culled_horizon, renderer.stats().culled_frustum);
     ImGui::ColorEdit3("Clear", &clear_color.x);
     renderer.set_clear_color(clear_color);
+
+    ImGui::Separator();
+    ImGui::Text("Debug");
+    {
+      bool draw_obbs = renderer.debug_draw_obbs();
+      if (ImGui::Checkbox("Draw tile OBBs", &draw_obbs))
+        renderer.set_debug_draw_obbs(draw_obbs);
+
+      if (draw_obbs)
+      {
+        bool obb_depth = renderer.debug_obb_depth_test();
+        if (ImGui::Checkbox("OBB depth test", &obb_depth))
+          renderer.set_debug_obb_depth_test(obb_depth);
+      }
+
+      bool lock_tiles = renderer.lock_tile_set();
+      if (ImGui::Checkbox("Lock tile set", &lock_tiles))
+        renderer.set_lock_tile_set(lock_tiles);
+    }
+
     ImGui::Separator();
     ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom (under cursor)");
     ImGui::TextWrapped("Imagery: Esri, Maxar, Earthstar Geographics, GIS User Community");

@@ -32,6 +32,11 @@ void Globe_camera::set_view_lat_lon(double lat_rad, double lon_rad)
   end_zoom();
 }
 
+double Globe_camera::range() const
+{
+  return std::max(1.0, glm::length(m_eye) - geo::c_earth_radius);
+}
+
 double Globe_camera::eye_lat() const
 {
   return geo::ecef_to_geodetic(m_eye).lat_rad;
@@ -40,6 +45,21 @@ double Globe_camera::eye_lat() const
 double Globe_camera::eye_lon() const
 {
   return geo::ecef_to_geodetic(m_eye).lon_rad;
+}
+
+double Globe_camera::look_at_lat() const
+{
+  // Prefer surface/target pick when target is away from Earth center; else eye nadir.
+  if (glm::length(m_target) > geo::c_earth_radius * 0.1)
+    return geo::ecef_to_geodetic(m_target).lat_rad;
+  return eye_lat();
+}
+
+double Globe_camera::look_at_lon() const
+{
+  if (glm::length(m_target) > geo::c_earth_radius * 0.1)
+    return geo::ecef_to_geodetic(m_target).lon_rad;
+  return eye_lon();
 }
 
 double Globe_camera::tilt_deg() const
@@ -58,9 +78,10 @@ glm::dmat4 Globe_camera::view_matrix() const
 
 glm::dmat4 Globe_camera::projection_matrix(double aspect) const
 {
-  const double dist  = std::max(0.01, glm::length(m_eye));
-  const double near_ = std::max(0.001, dist * 0.01);
-  const double far_  = std::max(near_ * 10.0, dist + geo::c_earth_radius * 4.0);
+  const double alt   = range();
+  // Keep near plane well inside the altitude so close surface tiles are not clipped away.
+  const double near_ = std::max(0.1, std::min(alt * 0.05, alt * 0.5));
+  const double far_  = std::max(near_ * 100.0, glm::length(m_eye) + geo::c_earth_radius * 2.0);
   return glm::perspective(m_fovy_rad, aspect, near_, far_);
 }
 

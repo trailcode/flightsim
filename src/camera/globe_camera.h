@@ -22,14 +22,15 @@ class Globe_camera
   void set_view_lat_lon(double lat_rad, double lon_rad);
 
   double distance() const { return glm::length(m_eye); }
-  double range() const { return distance(); }
+  // Approximate altitude above the sphere (meters); used for imagery LOD.
+  double range() const;
   double fovy_rad() const { return m_fovy_rad; }
   double tilt_deg() const;
 
   double eye_lat() const;
   double eye_lon() const;
-  double look_at_lat() const { return eye_lat(); }
-  double look_at_lon() const { return eye_lon(); }
+  double look_at_lat() const;
+  double look_at_lon() const;
 
   glm::dvec3 eye_ecef() const { return m_eye; }
   glm::dvec3 target_ecef() const { return m_target; }
@@ -62,7 +63,7 @@ class Globe_camera
   void        zoom_about_pivot_(const glm::dvec3& pivot, double factor);
   void        zoom_toward_target_(double factor);
 
-  glm::dvec3 m_eye{3.0, 0.0, 0.0};
+  glm::dvec3 m_eye{geo::c_earth_radius * 2.5, 0.0, 0.0};
   glm::dvec3 m_target{0.0, 0.0, 0.0};
   glm::dvec3 m_up{0.0, 0.0, 1.0};
 
@@ -73,13 +74,13 @@ class Globe_camera
   glm::dvec3 m_zoom_eye0{0.0, 0.0, 0.0};
   glm::dvec3 m_zoom_target0{0.0, 0.0, 0.0};
   glm::dvec3 m_zoom_up0{0.0, 0.0, 1.0};
-  double     m_zoom_start_x    = 0.0;
-  double     m_zoom_start_y    = 0.0;
-  bool       m_zoom_active     = false;
-  bool       m_zoom_has_pivot  = false;
+  double     m_zoom_start_x   = 0.0;
+  double     m_zoom_start_y   = 0.0;
+  bool       m_zoom_active    = false;
+  bool       m_zoom_has_pivot = false;
 
   double m_fovy_rad     = c_default_fovy_rad;
-  double m_min_distance = 1.15;
-  double m_max_distance = 20.0;
+  double m_min_distance = geo::c_earth_radius + 500.0;
+  double m_max_distance = geo::c_earth_radius + 2.5e7;
 };
 } // namespace camera

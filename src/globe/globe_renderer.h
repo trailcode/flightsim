@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera/globe_camera.h"
+#include "geo/web_mercator.h"
 #include "tiles/tile_cache.h"
 
 #include <webgpu/webgpu.h>
@@ -9,22 +10,24 @@
 
 #include <cstdint>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace globe
 {
 struct Globe_stats
 {
-  int  segments      = 0;
-  int  rings         = 0;
-  int  atlas_zoom    = 0;
-  int  tiles_ready   = 0;
-  int  tiles_total   = 0;
-  int  tiles_loading = 0;
-  bool atlas_ready   = false;
+  int lod_level_min  = 0;
+  int lod_level_max  = 0;
+  int tiles_drawn    = 0;
+  int tiles_loading  = 0;
+  int tiles_ready    = 0;
+  int tiles_visible  = 0;
+  int culled_horizon = 0;
+  int culled_frustum = 0;
 };
 
-// ECEF unit sphere textured with a World Imagery Web Mercator atlas.
+// Streams ArcGIS World Imagery into sea-level ECEF tile meshes (elevation off for now).
 class Globe_renderer
 {
  public:
@@ -35,6 +38,14 @@ class Globe_renderer
   void      set_clear_color(const glm::vec4& color) { m_clear_color = color; }
   glm::vec4 get_clear_color() const { return m_clear_color; }
 
+  void set_debug_draw_obbs(bool enabled) { m_debug_draw_obbs = enabled; }
+  void set_debug_obb_depth_test(bool enabled) { m_debug_obb_depth_test = enabled; }
+  void set_lock_tile_set(bool locked) { m_lock_tile_set = locked; }
+
+  bool debug_draw_obbs() const { return m_debug_draw_obbs; }
+  bool debug_obb_depth_test() const { return m_debug_obb_depth_test; }
+  bool lock_tile_set() const { return m_lock_tile_set; }
+
   void update(const camera::Globe_camera& cam);
   void draw(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
 
@@ -43,41 +54,68 @@ class Globe_renderer
   const Globe_stats& stats() const { return m_stats; }
 
  private:
-  bool create_pipeline_(std::string& error);
-  bool create_sphere_mesh_(std::string& error);
-  bool create_placeholder_texture_(std::string& error);
-  void rebuild_bind_group_();
-  void try_build_atlas_();
+  struct Gpu_tile
+  {
+    geo::Tile_id    id{};
+    WGPUBuffer      uniform_buffer = nullptr;
+    WGPUBuffer      vertex_buffer  = nullptr;
+    WGPUBuffer      index_buffer   = nullptr;
+    WGPUTexture     texture        = nullptr;
+    WGPUTextureView texture_view   = nullptr;
+    WGPUBindGroup   bind_group     = nullptr;
+    std::uint32_t   index_count    = 0;
+    double          origin_x       = 0.0;
+    double          origin_y       = 0.0;
+    double          origin_z       = 0.0;
+    bool            has_imagery    = false;
+  };
+
+  void        release_gpu_tile_(Gpu_tile& t);
+  void        rebuild_tile_(const geo::Tile_id& id);
+  bool        create_pipeline_(std::string& error);
+  bool        create_obb_debug_pipelines_(std::string& error);
+  WGPUTexture create_placeholder_texture_();
+  void        evict_invisible_();
+  void        draw_obb_debug_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
 
   WGPUDevice          m_device{nullptr};
   WGPUQueue           m_queue{nullptr};
   WGPUTextureFormat   m_surface_format{WGPUTextureFormat_Undefined};
   WGPURenderPipeline  m_pipeline{nullptr};
   WGPUBindGroupLayout m_bind_group_layout{nullptr};
-  WGPUBindGroup       m_bind_group{nullptr};
-  WGPUBuffer          m_uniform_buffer{nullptr};
-  WGPUBuffer          m_vertex_buffer{nullptr};
-  WGPUBuffer          m_index_buffer{nullptr};
-  std::uint32_t       m_index_count{0};
+  WGPUSampler         m_sampler{nullptr};
+  WGPUTexture         m_placeholder_tex{nullptr};
+  WGPUTextureView     m_placeholder_view{nullptr};
 
-  WGPUSampler     m_sampler{nullptr};
-  WGPUTexture     m_texture{nullptr};
-  WGPUTextureView m_texture_view{nullptr};
-  bool            m_owns_texture{false};
+  WGPURenderPipeline  m_obb_pipeline_depth{nullptr};
+  WGPURenderPipeline  m_obb_pipeline_nodepth{nullptr};
+  WGPUBindGroupLayout m_obb_bind_group_layout{nullptr};
+  WGPUBuffer          m_obb_uniform_buffer{nullptr};
+  WGPUBindGroup       m_obb_bind_group{nullptr};
+  WGPUBuffer          m_obb_vertex_buffer{nullptr};
+  std::uint32_t       m_obb_vertex_capacity = 0;
 
   WGPUTexture     m_depth_tex{nullptr};
   WGPUTextureView m_depth_view{nullptr};
   int             m_depth_w = 0;
   int             m_depth_h = 0;
+  int             m_viewport_w = 0;
+  int             m_viewport_h = 0;
 
   tiles::Http_client m_http;
-  tiles::Tile_cache  m_imagery{m_http, 512};
+  tiles::Tile_cache  m_imagery{m_http, 384};
+
+  std::unordered_map<geo::Tile_id, Gpu_tile, geo::Tile_id_hash> m_gpu_tiles;
+  std::vector<geo::Tile_id>                                     m_visible;
 
   glm::vec4   m_clear_color{0.02f, 0.03f, 0.06f, 1.0f};
   Globe_stats m_stats{};
-  int         m_segments   = 128;
-  int         m_rings      = 64;
-  int         m_atlas_zoom = 4; // 16x16 tiles -> 4096x4096
-  bool        m_atlas_built = false;
+  int         m_mesh_res = 32;
+  int         m_min_z    = 0;
+  int         m_max_z    = 15;
+
+  bool m_debug_draw_obbs       = false;
+  bool m_debug_obb_depth_test  = true;
+  bool m_lock_tile_set         = false;
 };
 } // namespace globe

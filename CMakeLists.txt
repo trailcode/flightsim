@@ -79,6 +79,7 @@ set(LIB_SRCS
   src/tiles/imagery_decoder.cpp
   src/tiles/lerc_decoder.cpp
   src/tiles/terrain_mesh.cpp
+  src/globe/tile_obb.cpp
   src/globe/tile_selector.cpp
   src/globe/globe_renderer.cpp
   ${IMGUI_SRCS}
@@ -132,6 +133,8 @@ source_group("src" FILES
   src/tiles/lerc_decoder.h
   src/tiles/terrain_mesh.cpp
   src/tiles/terrain_mesh.h
+  src/globe/tile_obb.cpp
+  src/globe/tile_obb.h
   src/globe/tile_selector.cpp
   src/globe/tile_selector.h
   src/globe/globe_renderer.cpp

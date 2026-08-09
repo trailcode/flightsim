@@ -1,8 +1,11 @@
 #include <gtest/gtest.h>
 
+#include "camera/globe_camera.h"
 #include "geo/constants.h"
 #include "geo/ecef.h"
 #include "geo/web_mercator.h"
+#include "globe/tile_obb.h"
+#include "globe/tile_selector.h"
 #include "renderer.h"
 
 #include <cmath>
@@ -78,4 +81,81 @@ TEST(Geo, ParentTile)
   EXPECT_EQ(p.z, 2);
   EXPECT_EQ(p.x, 3);
   EXPECT_EQ(p.y, 2);
+}
+
+TEST(Globe, TileObbHasExtent)
+{
+  const globe::Tile_obb obb = globe::make_tile_obb({2, 1, 1});
+  EXPECT_GT(obb.half.x, 0.0);
+  EXPECT_GT(obb.half.y, 0.0);
+  EXPECT_GT(glm::length(obb.axis[0]), 0.9);
+  EXPECT_NEAR(glm::dot(obb.axis[0], obb.axis[1]), 0.0, 1e-6);
+}
+
+TEST(Globe, HorizonCullNadirVsFarSide)
+{
+  const glm::dvec3 eye(geo::c_earth_radius * 2.5, 0.0, 0.0); // above lat 0, lon 0
+
+  // Tile under the nadir must be visible; a z=3 tile on the far side must be culled.
+  EXPECT_TRUE(globe::tile_horizon_visible(geo::lon_lat_to_tile(0.0, 0.0, 3), eye));
+  EXPECT_FALSE(globe::tile_horizon_visible(geo::lon_lat_to_tile(geo::c_pi * 0.999, 0.0, 3), eye));
+
+  // Coarse ancestors of a visible region must never be horizon-culled.
+  EXPECT_TRUE(globe::tile_horizon_visible(geo::Tile_id{0, 0, 0}, eye));
+  EXPECT_TRUE(globe::tile_horizon_visible(geo::Tile_id{0, 0, 0},
+                                          glm::dvec3(geo::c_earth_radius + 2000.0, 0.0, 0.0)));
+}
+
+namespace
+{
+globe::Tile_select_params make_select_params_(const camera::Globe_camera& cam, int viewport_w, int viewport_h)
+{
+  globe::Tile_select_params params{};
+  params.cam        = &cam;
+  params.view_proj  = cam.projection_matrix(static_cast<double>(viewport_w) / static_cast<double>(viewport_h)) *
+                     cam.view_matrix();
+  params.viewport_w = viewport_w;
+  params.viewport_h = viewport_h;
+  return params;
+}
+} // namespace
+
+TEST(Globe, SelectTilesNeverEmptyWhenRotating)
+{
+  // Regression: rotating the globe used to horizon-cull the root tile and render nothing.
+  camera::Globe_camera cam;
+  for (int lat_deg = -80; lat_deg <= 80; lat_deg += 20)
+  {
+    for (int lon_deg = -180; lon_deg < 180; lon_deg += 30)
+    {
+      cam.set_view_lat_lon(lat_deg * geo::c_deg_to_rad, lon_deg * geo::c_deg_to_rad);
+      cam.set_distance(geo::c_earth_radius * 2.5);
+
+      const std::vector<geo::Tile_id> tiles = globe::select_tiles(make_select_params_(cam, 1280, 720), nullptr);
+      EXPECT_FALSE(tiles.empty()) << "lat " << lat_deg << " lon " << lon_deg;
+    }
+  }
+}
+
+TEST(Globe, SelectTilesNeverEmptyWhenZoomedIn)
+{
+  // Regression: zooming close to the surface used to cull every tile.
+  camera::Globe_camera cam;
+  cam.set_view_lat_lon(40.0 * geo::c_deg_to_rad, -105.0 * geo::c_deg_to_rad);
+
+  for (const double alt_m : {2.0e7, 1.0e6, 1.0e5, 1.0e4, 2.0e3, 600.0})
+  {
+    cam.set_distance(geo::c_earth_radius + alt_m);
+
+    globe::Tile_selector_stats stats{};
+    const std::vector<geo::Tile_id> tiles = globe::select_tiles(make_select_params_(cam, 1280, 720), &stats);
+    EXPECT_FALSE(tiles.empty()) << "alt " << alt_m;
+    EXPECT_LE(stats.tile_count, 512) << "alt " << alt_m;
+  }
+
+  // Close-up views must actually refine, not fall back to coarse levels.
+  cam.set_distance(geo::c_earth_radius + 2.0e3);
+  globe::Tile_selector_stats stats{};
+  globe::select_tiles(make_select_params_(cam, 1280, 720), &stats);
+  EXPECT_GE(stats.selected_level_max, 10);
 }

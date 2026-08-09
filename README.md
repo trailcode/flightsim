@@ -2,18 +2,18 @@
 
 ECEF globe viewer (Google Earth-like foundation for a flight simulator): **CMake**, **Dear ImGui**, **WebGPU**, **GLM**.
 
-**Current debug view:** a lit ECEF **unit sphere** (`geo::c_earth_radius = 1.0`) with Cesium-style orbit controls. Imagery/elevation tiling is temporarily sidelined while camera/projection are verified. Native Windows only for this pass (skip Emscripten builds for now).
+Streams ArcGIS **World Imagery** onto a spherical Earth (WGS84 mean radius). Tile LOD follows a Cesium-style quadtree: level-0 roots, hemisphere then frustum cull, geometric screen-space error refine. Camera uses surface-pick arcball, tilt/spin, and cursor-anchored zoom. **Elevation is off** for now (sea-level meshes). Native Windows is the primary target.
 
 NuGet supplies GLFW on MSVC; ImGui/GLM/stb are vendored under `third_party/`. WebGPU and Esri LERC come from FetchContent.
 
 ## Controls
 
-| Input     | Action                         |
-| --------- | ------------------------------ |
-| LMB drag  | Arcball about Earth center     |
-| RMB drag  | Tilt / spin about picked point |
-| Scroll    | Zoom about point under cursor  |
-| MMB drag  | Zoom by distance from press point |
+| Input    | Action                             |
+| -------- | ---------------------------------- |
+| LMB drag | Arcball about Earth center         |
+| RMB drag | Tilt / spin about picked point     |
+| Scroll   | Zoom about point under cursor      |
+| MMB drag | Zoom by distance from press point  |
 
 RMB details: vertical drag tilts about screen right-to-left through the pick; horizontal drag spins about the Earth-center->pick axis.
 
@@ -21,9 +21,9 @@ Zoom keeps the picked globe point fixed under the original cursor/press position
 
 ## Data sources
 
-| Layer | URL pattern |
-|-------|-------------|
-| Imagery | `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}` |
+| Layer     | URL pattern                                                                                         |
+| --------- | --------------------------------------------------------------------------------------------------- |
+| Imagery   | `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}`      |
 | Elevation | `https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer/tile/{z}/{y}/{x}` |
 
 Attribution: Esri, Maxar, Earthstar Geographics, and the GIS User Community (imagery); Vantor, Airbus DS, USGS, NGA, NASA, CGIAR, GEBCO, and others (elevation). See Esri service terms for production use.

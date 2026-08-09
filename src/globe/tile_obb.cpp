@@ -1,0 +1,193 @@
+#include "globe/tile_obb.h"
+
+#include "geo/constants.h"
+#include "geo/ecef.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace globe
+{
+namespace
+{
+void sample_surface_(double lat, double lon, glm::dvec3& out)
+{
+  out = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, 0.0});
+}
+} // namespace
+
+Tile_obb make_tile_obb(const geo::Tile_id& id)
+{
+  Tile_obb obb;
+
+  double clon = 0.0, clat = 0.0;
+  geo::tile_uv_to_lon_lat(id, 0.5, 0.5, clon, clat);
+  obb.center = geo::geodetic_to_ecef(geo::Geodetic{clat, clon, 0.0});
+
+  const glm::dmat3 enu = geo::enu_basis(clat, clon);
+  obb.axis[0]          = enu[0];
+  obb.axis[1]          = enu[1];
+  obb.axis[2]          = enu[2];
+
+  // Surface samples: corners + edge midpoints (curvature).
+  glm::dvec3 samples[9];
+  const double uvs[9][2] = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}, {0.5, 0.0},
+                            {0.5, 1.0}, {0.0, 0.5}, {1.0, 0.5}, {0.5, 0.5}};
+  for (int i = 0; i < 9; ++i)
+  {
+    double lon = 0.0, lat = 0.0;
+    geo::tile_uv_to_lon_lat(id, uvs[i][0], uvs[i][1], lon, lat);
+    sample_surface_(lat, lon, samples[i]);
+  }
+
+  glm::dvec3 local_min(1e300);
+  glm::dvec3 local_max(-1e300);
+  for (const glm::dvec3& p : samples)
+  {
+    const glm::dvec3 d = p - obb.center;
+    const glm::dvec3 l(glm::dot(d, obb.axis[0]), glm::dot(d, obb.axis[1]), glm::dot(d, obb.axis[2]));
+    local_min = glm::min(local_min, l);
+    local_max = glm::max(local_max, l);
+  }
+
+  // Slight pad on up so the box clears the chord between samples.
+  local_min.z -= 1.0;
+  local_max.z += 1.0;
+
+  const glm::dvec3 local_center = 0.5 * (local_min + local_max);
+  obb.half                      = 0.5 * (local_max - local_min);
+  obb.center                    = obb.center + obb.axis[0] * local_center.x + obb.axis[1] * local_center.y +
+               obb.axis[2] * local_center.z;
+
+  int ci = 0;
+  for (int iz = 0; iz < 2; ++iz)
+    for (int iy = 0; iy < 2; ++iy)
+      for (int ix = 0; ix < 2; ++ix)
+      {
+        const double sx = (ix == 0) ? -obb.half.x : obb.half.x;
+        const double sy = (iy == 0) ? -obb.half.y : obb.half.y;
+        const double sz = (iz == 0) ? -obb.half.z : obb.half.z;
+        obb.corners[ci++] = obb.center + obb.axis[0] * sx + obb.axis[1] * sy + obb.axis[2] * sz;
+      }
+
+  return obb;
+}
+
+bool tile_horizon_visible(const geo::Tile_id& id, const glm::dvec3& eye_ecef)
+{
+  // Visible surface = spherical cap around the eye nadir with angular radius acos(R/d).
+  // A sea-level tile is visible iff its lon/lat rectangle intersects that cap. This works
+  // at every tile size, unlike sampling OBB corner directions (which culls coarse tiles
+  // whose corners point away from the eye even though the tile fills the screen).
+  const double d = glm::length(eye_ecef);
+  if (d <= geo::c_earth_radius * 1.000001)
+    return true; // at/under the surface: never horizon-cull
+
+  const double cap = std::acos(std::clamp(geo::c_earth_radius / d, -1.0, 1.0));
+
+  const geo::Geodetic       nadir = geo::ecef_to_geodetic(eye_ecef);
+  const geo::Lon_lat_bounds b     = geo::tile_lon_lat_bounds(id);
+
+  // Closest rectangle point to the nadir (lon handled relative to the tile center for wrap safety).
+  const double lat_c  = std::clamp(nadir.lat_rad, b.south_lat_rad, b.north_lat_rad);
+  const double mid    = 0.5 * (b.west_lon_rad + b.east_lon_rad);
+  const double half_w = 0.5 * (b.east_lon_rad - b.west_lon_rad);
+  const double rel    = std::clamp(geo::wrap_lon_rad(nadir.lon_rad - mid), -half_w, half_w);
+  const double lon_c  = mid + rel;
+
+  const glm::dvec3 n_nadir = geo::geodetic_normal(nadir.lat_rad, nadir.lon_rad);
+  const glm::dvec3 n_tile  = geo::geodetic_normal(lat_c, lon_c);
+  const double     angle   = std::acos(std::clamp(glm::dot(n_nadir, n_tile), -1.0, 1.0));
+
+  constexpr double c_pad = 0.05; // ~3 deg slack (lat/lon clamp is approximate, imagery has parallax)
+  return angle <= cap + c_pad;
+}
+
+bool project_tile_obb_screen(const Tile_obb& obb, const glm::dmat4& view_proj, int viewport_w, int viewport_h,
+                             double& out_min_x, double& out_min_y, double& out_max_x, double& out_max_y)
+{
+  if (viewport_w < 1 || viewport_h < 1)
+    return false;
+
+  bool   any = false;
+  double min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
+
+  for (const glm::dvec3& c : obb.corners)
+  {
+    const glm::dvec4 clip = view_proj * glm::dvec4(c, 1.0);
+    if (clip.w <= 1e-9)
+      continue;
+
+    const double inv_w = 1.0 / clip.w;
+    const double ndc_x = clip.x * inv_w;
+    const double ndc_y = clip.y * inv_w;
+    const double sx    = (ndc_x * 0.5 + 0.5) * static_cast<double>(viewport_w);
+    const double sy    = (1.0 - (ndc_y * 0.5 + 0.5)) * static_cast<double>(viewport_h);
+
+    if (!any)
+    {
+      min_x = max_x = sx;
+      min_y = max_y = sy;
+      any           = true;
+    }
+    else
+    {
+      min_x = std::min(min_x, sx);
+      min_y = std::min(min_y, sy);
+      max_x = std::max(max_x, sx);
+      max_y = std::max(max_y, sy);
+    }
+  }
+
+  if (!any)
+    return false;
+
+  out_min_x = min_x;
+  out_min_y = min_y;
+  out_max_x = max_x;
+  out_max_y = max_y;
+  return true;
+}
+
+double tile_obb_sse_pixels(const Tile_obb& obb, const glm::dmat4& view_proj, int viewport_w, int viewport_h)
+{
+  double min_x, min_y, max_x, max_y;
+  if (!project_tile_obb_screen(obb, view_proj, viewport_w, viewport_h, min_x, min_y, max_x, max_y))
+    return 0.0;
+
+  const double w = max_x - min_x;
+  const double h = max_y - min_y;
+  return std::max(w, h);
+}
+
+bool tile_obb_frustum_visible(const Tile_obb& obb, const glm::dmat4& view_proj)
+{
+  // Conservative OBB vs frustum planes (Gribb-Hartmann extraction). Testing corners in NDC
+  // is wrong when corners straddle the near plane, which happens constantly for coarse tiles
+  // with the camera close to the surface.
+  //
+  // glm is column-major: row i of the matrix is (m[0][i], m[1][i], m[2][i], m[3][i]).
+  const glm::dvec4 row0(view_proj[0][0], view_proj[1][0], view_proj[2][0], view_proj[3][0]);
+  const glm::dvec4 row1(view_proj[0][1], view_proj[1][1], view_proj[2][1], view_proj[3][1]);
+  const glm::dvec4 row3(view_proj[0][3], view_proj[1][3], view_proj[2][3], view_proj[3][3]);
+
+  // Side planes only (left/right/bottom/top). Near/far skipped: near culls almost nothing
+  // for a globe and depends on depth-range convention; far is beyond the planet.
+  const glm::dvec4 planes[4] = {row3 + row0, row3 - row0, row3 + row1, row3 - row1};
+
+  for (const glm::dvec4& plane : planes)
+  {
+    const glm::dvec3 n(plane.x, plane.y, plane.z);
+
+    // Projected radius of the OBB onto the plane normal.
+    const double r = obb.half.x * std::abs(glm::dot(n, obb.axis[0])) +
+                     obb.half.y * std::abs(glm::dot(n, obb.axis[1])) +
+                     obb.half.z * std::abs(glm::dot(n, obb.axis[2]));
+
+    const double dist = glm::dot(n, obb.center) + plane.w;
+    if (dist < -r)
+      return false; // fully outside this plane
+  }
+  return true;
+}
+} // namespace globe
