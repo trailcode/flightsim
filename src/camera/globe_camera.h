@@ -11,44 +11,75 @@ namespace camera
 {
 constexpr double c_default_fovy_rad = 0.7853981633974483; // 45 deg
 
-// Globe arcball: orbit about ECEF origin. Drag keeps the grabbed surface point under the cursor.
+// Arcball about ECEF origin; RMB pivots about a picked surface point.
 class Globe_camera
 {
  public:
+  Globe_camera();
+
   void set_distance(double distance);
   void set_range(double distance) { set_distance(distance); }
-
   void set_view_lat_lon(double lat_rad, double lon_rad);
 
-  double distance() const { return m_distance; }
-  double range() const { return m_distance; }
+  double distance() const { return glm::length(m_eye); }
+  double range() const { return distance(); }
   double fovy_rad() const { return m_fovy_rad; }
+  double tilt_deg() const;
 
   double eye_lat() const;
   double eye_lon() const;
   double look_at_lat() const { return eye_lat(); }
   double look_at_lon() const { return eye_lon(); }
 
-  glm::dvec3 eye_ecef() const;
-  glm::dvec3 target_ecef() const { return glm::dvec3(0.0); }
-  glm::dvec3 up_ecef() const;
+  glm::dvec3 eye_ecef() const { return m_eye; }
+  glm::dvec3 target_ecef() const { return m_target; }
+  glm::dvec3 up_ecef() const { return m_up; }
   glm::dmat4 view_matrix() const;
   glm::dmat4 projection_matrix(double aspect) const;
 
-  // Pixel cursor positions in the same space as viewport_w/h (e.g. ImGui DisplaySize).
   void arcball(double prev_x, double prev_y, double curr_x, double curr_y, double viewport_w, double viewport_h);
 
-  void zoom(double scroll_y);
+  // RMB: pick earth point. Vertical = tilt about screen R->L; horizontal = spin about center->pick.
+  bool begin_tilt(double x, double y, double viewport_w, double viewport_h);
+  void tilt_drag(double dx_pixels, double dy_pixels, double viewport_height);
+  void end_tilt();
+
+  // Zoom: scale eye/target about the globe point under (x,y) so that point stays under the cursor.
+  // Falls back to zoom along eye->target if the ray misses the globe.
+  void zoom(double scroll_y, double x, double y, double viewport_w, double viewport_h);
+
+  // MMB: pick once at press; zoom amount = signed distance from that press point.
+  bool begin_zoom(double x, double y, double viewport_w, double viewport_h);
+  void zoom_drag(double x, double y, double viewport_height);
+  void end_zoom();
 
  private:
-  bool         unproject_ray_(double x, double y, double viewport_w, double viewport_h, glm::dvec3& origin,
-                              glm::dvec3& dir) const;
-  static bool  pick_globe_(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out);
+  bool        unproject_ray_(double x, double y, double viewport_w, double viewport_h, glm::dvec3& origin,
+                             glm::dvec3& dir) const;
+  static bool pick_globe_(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out);
+  void        clamp_eye_outside_globe_();
+  void        orthonormalize_up_();
+  void        zoom_about_pivot_(const glm::dvec3& pivot, double factor);
+  void        zoom_toward_target_(double factor);
 
-  double     m_distance   = 3.0;
-  double     m_fovy_rad   = c_default_fovy_rad;
-  glm::dquat m_rotation{1.0, 0.0, 0.0, 0.0};
-  double     m_min_distance = 1.15;
-  double     m_max_distance = 20.0;
+  glm::dvec3 m_eye{3.0, 0.0, 0.0};
+  glm::dvec3 m_target{0.0, 0.0, 0.0};
+  glm::dvec3 m_up{0.0, 0.0, 1.0};
+
+  glm::dvec3 m_tilt_pivot{0.0, 0.0, 0.0};
+  bool       m_tilt_active = false;
+
+  glm::dvec3 m_zoom_pivot{0.0, 0.0, 0.0};
+  glm::dvec3 m_zoom_eye0{0.0, 0.0, 0.0};
+  glm::dvec3 m_zoom_target0{0.0, 0.0, 0.0};
+  glm::dvec3 m_zoom_up0{0.0, 0.0, 1.0};
+  double     m_zoom_start_x    = 0.0;
+  double     m_zoom_start_y    = 0.0;
+  bool       m_zoom_active     = false;
+  bool       m_zoom_has_pivot  = false;
+
+  double m_fovy_rad     = c_default_fovy_rad;
+  double m_min_distance = 1.15;
+  double m_max_distance = 20.0;
 };
 } // namespace camera

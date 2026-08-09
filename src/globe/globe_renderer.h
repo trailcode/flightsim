@@ -71,13 +71,13 @@ class Globe_renderer
   int             m_depth_h = 0;
 
   tiles::Http_client m_http;
-  tiles::Tile_cache  m_imagery{m_http, 64};
+  tiles::Tile_cache  m_imagery{m_http, 512};
 
   glm::vec4   m_clear_color{0.02f, 0.03f, 0.06f, 1.0f};
   Globe_stats m_stats{};
-  int         m_segments   = 64;
-  int         m_rings      = 32;
-  int         m_atlas_zoom = 2; // 4x4 tiles -> 1024x1024
+  int         m_segments   = 128;
+  int         m_rings      = 64;
+  int         m_atlas_zoom = 4; // 16x16 tiles -> 4096x4096
   bool        m_atlas_built = false;
 };
 } // namespace globe

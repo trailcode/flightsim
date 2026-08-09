@@ -8,11 +8,16 @@ NuGet supplies GLFW on MSVC; ImGui/GLM/stb are vendored under `third_party/`. We
 
 ## Controls
 
-| Input     | Action                                                        |
-|-----------|---------------------------------------------------------------|
-| LMB drag  | Arcball rotate about Earth center                             |
-| RMB drag  | Tilt about picked earth point (axis = screen right-to-left) |
-| Scroll    | Zoom                                                          |
+| Input     | Action                         |
+| --------- | ------------------------------ |
+| LMB drag  | Arcball about Earth center     |
+| RMB drag  | Tilt / spin about picked point |
+| Scroll    | Zoom about point under cursor  |
+| MMB drag  | Zoom by distance from press point |
+
+RMB details: vertical drag tilts about screen right-to-left through the pick; horizontal drag spins about the Earth-center->pick axis.
+
+Zoom keeps the picked globe point fixed under the original cursor/press position when the ray hits the Earth.
 
 ## Data sources
 
