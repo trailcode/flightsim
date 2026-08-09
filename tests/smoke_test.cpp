@@ -7,6 +7,8 @@
 #include "globe/tile_obb.h"
 #include "globe/tile_selector.h"
 #include "renderer.h"
+#include "tiles/config_download.h"
+#include "tiles/http_client.h"
 
 #include <cmath>
 #include <glm/glm.hpp>
@@ -178,4 +180,12 @@ TEST(Globe, LodMultiplierIncreasesRefinement)
 
   EXPECT_GE(hi_stats.selected_level_max, lo_stats.selected_level_max);
   EXPECT_GE(hi_stats.tile_count, lo_stats.tile_count);
+}
+
+TEST(Tiles, DownloadConcurrencyConfig)
+{
+  EXPECT_GE(tiles::c_max_concurrent_tile_downloads, 1u);
+  tiles::Http_client http;
+  EXPECT_EQ(http.max_concurrent_downloads(), tiles::c_max_concurrent_tile_downloads);
+  http.shutdown();
 }

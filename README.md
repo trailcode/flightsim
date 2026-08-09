@@ -2,7 +2,7 @@
 
 ECEF globe viewer (Google Earth-like foundation for a flight simulator): **CMake**, **Dear ImGui**, **WebGPU**, **GLM**.
 
-Streams ArcGIS **World Imagery** onto a spherical Earth (WGS84 mean radius). Tile LOD uses a quadtree (horizon then frustum cull) and imagery SSE so tile texels aim to match screen pixels; the ImGui **LoD multiplier** sharpens or softens that target. Camera uses surface-pick arcball, tilt/spin, and cursor-anchored zoom. **Elevation is off** for now (sea-level meshes). Native Windows is the primary target.
+Streams ArcGIS **World Imagery** onto a spherical Earth (WGS84 mean radius). Tile LOD uses a quadtree (horizon then frustum cull) and imagery SSE so tile texels aim to match screen pixels; the ImGui **LoD multiplier** sharpens or softens that target. Tile downloads run concurrently (native thread pool / WASM Web Workers; limit in `src/tiles/config_download.h`). Camera uses surface-pick arcball, tilt/spin, and cursor-anchored zoom. **Elevation is off** for now (sea-level meshes). Native Windows is the primary target.
 
 NuGet supplies GLFW on MSVC; ImGui/GLM/stb are vendored under `third_party/`. WebGPU and Esri LERC come from FetchContent.
 

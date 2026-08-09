@@ -17,6 +17,7 @@ Pointer for AI coding assistants. Details live in [agents/README.md](agents/READ
 ## When needed
 
 - Windows native configure/build: [agents/conventions/windows-build.md](agents/conventions/windows-build.md) — **VS 2026** (`Visual Studio 18 2026`, toolset v145)
+- Tile HTTP concurrency (native pool / WASM Workers): [agents/conventions/tile-download.md](agents/conventions/tile-download.md)
 - User-visible / README changes: [agents/conventions/user-docs-sync.md](agents/conventions/user-docs-sync.md)
 - Markdown tables (align for source + preview): [agents/conventions/markdown-tables.md](agents/conventions/markdown-tables.md)
 - Issue/PR drafts: [agents/drafts/](agents/drafts/) — [github-drafts.md](agents/conventions/github-drafts.md)

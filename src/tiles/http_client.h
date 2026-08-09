@@ -1,10 +1,19 @@
 #pragma once
 
+#include "tiles/config_download.h"
+
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
+
+#if !defined(__EMSCRIPTEN__)
+#include <condition_variable>
+#include <thread>
+#endif
 
 namespace tiles
 {
@@ -18,7 +27,9 @@ struct Http_response
 
 using Http_callback = std::function<void(Http_response)>;
 
-// Async GET. Completions are delivered on the thread that calls poll().
+// Async GET with a fixed concurrency pool (see config_download.h).
+// Completions run on the thread that calls poll() (main/render thread).
+// Native: std::thread pool. WASM: Web Workers + fetch (no pthreads).
 class Http_client
 {
  public:
@@ -32,8 +43,15 @@ class Http_client
   void          poll();
   void          shutdown();
 
+  unsigned max_concurrent_downloads() const { return c_max_concurrent_tile_downloads; }
+
   // Used by platform backends to deliver completions (thread-safe).
   void enqueue_completion(std::uint64_t id, Http_response response, Http_callback callback);
+
+#if defined(__EMSCRIPTEN__)
+  // Called from JS when a fetch Worker finishes (main thread).
+  void on_worker_done_(int slot, std::uint64_t id, int status, bool ok);
+#endif
 
  private:
   struct Pending
@@ -43,23 +61,31 @@ class Http_client
     Http_callback callback;
   };
 
-  std::mutex           m_mutex;
-  std::vector<Pending> m_completed;
-  std::uint64_t        m_next_id  = 1;
-  bool                 m_shutdown = false;
-
-#if !defined(__EMSCRIPTEN__)
   struct Work_item
   {
     std::uint64_t id = 0;
     std::string   url;
     Http_callback callback;
   };
-  void                   worker_main_();
-  std::mutex             m_work_mutex;
-  std::vector<Work_item> m_work;
-  void*                  m_thread      = nullptr; // std::thread*
-  bool                   m_worker_stop = false;
+
+  std::mutex           m_mutex;
+  std::vector<Pending> m_completed;
+  std::uint64_t        m_next_id  = 1;
+  bool                 m_shutdown = false;
+
+#if defined(__EMSCRIPTEN__)
+  void pump_wasm_();
+
+  std::deque<Work_item>                             m_queued;
+  std::unordered_map<std::uint64_t, Http_callback>  m_callbacks;
+#else
+  void worker_main_();
+
+  std::mutex              m_work_mutex;
+  std::condition_variable m_cv;
+  std::deque<Work_item>   m_work;
+  std::vector<std::thread> m_threads;
+  bool                    m_worker_stop = false;
 #endif
 };
 } // namespace tiles

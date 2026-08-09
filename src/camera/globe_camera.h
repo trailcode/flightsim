@@ -58,6 +58,7 @@ class Globe_camera
   bool        unproject_ray_(double x, double y, double viewport_w, double viewport_h, glm::dvec3& origin,
                              glm::dvec3& dir) const;
   static bool pick_globe_(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out);
+  bool        pick_globe_or_horizon_(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out) const;
   void        clamp_eye_outside_globe_();
   void        orthonormalize_up_();
   void        zoom_about_pivot_(const glm::dvec3& pivot, double factor);

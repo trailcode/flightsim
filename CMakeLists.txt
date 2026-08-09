@@ -154,7 +154,8 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Emscripten")
     "-sNO_EXIT_RUNTIME=0"
     "-sASSERTIONS=1"
     "-sASYNCIFY=1"
-    "-sFETCH=1"
+    # Tile HTTP: Web Workers + fetch (Http_client). No pthreads / -sFETCH.
+    "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString']"
     "--preload-file" "${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf@/DroidSans.ttf"
     "--shell-file" "${CMAKE_SOURCE_DIR}/web/shell.html"
   )
