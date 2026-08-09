@@ -138,6 +138,15 @@ bool Globe_renderer::init(WGPUDevice device, WGPUTextureFormat surface_format, s
   return m_placeholder_tex && m_placeholder_view;
 }
 
+void Globe_renderer::clear_tiles()
+{
+  for (auto& kv : m_gpu_tiles)
+    release_gpu_tile_(kv.second);
+  m_gpu_tiles.clear();
+  m_imagery.clear();
+  m_stats = {};
+}
+
 void Globe_renderer::update(const camera::Globe_camera& cam)
 {
   m_imagery.poll();

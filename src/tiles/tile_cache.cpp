@@ -202,4 +202,11 @@ void Tile_cache::poll()
 {
   m_http.poll();
 }
+
+void Tile_cache::clear()
+{
+  m_map.clear();
+  m_lru.clear();
+  m_lru_it.clear();
+}
 } // namespace tiles

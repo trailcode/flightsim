@@ -43,6 +43,9 @@ class Globe_renderer
   void set_lock_tile_set(bool locked) { m_lock_tile_set = locked; }
   void set_lod_multiplier(float m) { m_lod_multiplier = m; }
 
+  // Drop GPU tiles and the imagery HTTP cache; next update() refetches/rebuilds.
+  void clear_tiles();
+
   bool  debug_draw_obbs() const { return m_debug_draw_obbs; }
   bool  debug_obb_depth_test() const { return m_debug_obb_depth_test; }
   bool  lock_tile_set() const { return m_lock_tile_set; }

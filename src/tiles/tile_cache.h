@@ -71,6 +71,7 @@ class Tile_cache
   Tile_render_source find_render_source(const Tile_key& key);
   void        request(const Tile_key& key);
   void        poll();
+  void        clear(); // Drop all entries (Ready/Loading/Failed); in-flight HTTP is ignored on completion.
   std::size_t ready_count() const { return m_map.size(); }
 
   static std::string imagery_url(const geo::Tile_id& id);

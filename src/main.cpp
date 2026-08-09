@@ -397,6 +397,11 @@ int main(int argc, char** argv)
       bool lock_tiles = renderer.lock_tile_set();
       if (ImGui::Checkbox("Lock tile set", &lock_tiles))
         renderer.set_lock_tile_set(lock_tiles);
+
+      if (ImGui::Button("Clear tiles"))
+        renderer.clear_tiles();
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Evict all GPU tiles and the imagery cache; they reload on demand.");
     }
 
     ImGui::Separator();
