@@ -11,7 +11,7 @@ namespace camera
 {
 constexpr double c_default_fovy_rad = 0.7853981633974483; // 45 deg
 
-// Arcball about ECEF origin; tilt pivots about a picked surface point on a screen-horizontal axis.
+// Arcball about ECEF origin; RMB pivots about a picked surface point.
 class Globe_camera
 {
  public:
@@ -39,9 +39,9 @@ class Globe_camera
 
   void arcball(double prev_x, double prev_y, double curr_x, double curr_y, double viewport_w, double viewport_h);
 
-  // RMB: pick earth point, axis = screen right-to-left through that point; drag rotates about it.
+  // RMB: pick earth point. Vertical = tilt about screen R->L; horizontal = spin about center->pick.
   bool begin_tilt(double x, double y, double viewport_w, double viewport_h);
-  void tilt_drag(double dy_pixels, double viewport_height);
+  void tilt_drag(double dx_pixels, double dy_pixels, double viewport_height);
   void end_tilt();
 
   void zoom(double scroll_y);
@@ -58,7 +58,6 @@ class Globe_camera
   glm::dvec3 m_up{0.0, 0.0, 1.0};
 
   glm::dvec3 m_tilt_pivot{0.0, 0.0, 0.0};
-  glm::dvec3 m_tilt_axis{0.0, 1.0, 0.0};
   bool       m_tilt_active = false;
 
   double m_fovy_rad     = c_default_fovy_rad;

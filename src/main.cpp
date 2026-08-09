@@ -276,7 +276,7 @@ int main(int argc, char** argv)
       ImGui::EndMainMenuBar();
     }
 
-    // LMB arcball; RMB tilt about picked point on screen-horizontal axis; scroll zoom.
+    // LMB arcball; RMB tilt (V) / spin about center->pick (H); scroll zoom.
     if (!io.WantCaptureMouse)
     {
       const float vw = io.DisplaySize.x > 1.0f ? io.DisplaySize.x : 1.0f;
@@ -321,9 +321,9 @@ int main(int argc, char** argv)
       if (tilt_dragging && ImGui::IsMouseDown(ImGuiMouseButton_Right))
       {
         const ImVec2 cur = ImGui::GetMousePos();
-        if (cur.y != tilt_prev.y)
+        if (cur.x != tilt_prev.x || cur.y != tilt_prev.y)
         {
-          camera.tilt_drag(cur.y - tilt_prev.y, vh);
+          camera.tilt_drag(cur.x - tilt_prev.x, cur.y - tilt_prev.y, vh);
           tilt_prev = cur;
         }
       }
@@ -348,7 +348,7 @@ int main(int argc, char** argv)
     ImGui::ColorEdit3("Clear", &clear_color.x);
     renderer.set_clear_color(clear_color);
     ImGui::Separator();
-    ImGui::TextWrapped("LMB arcball  RMB tilt (pick on earth)  Scroll zoom");
+    ImGui::TextWrapped("LMB arcball  RMB tilt/spin (pick on earth)  Scroll zoom");
     ImGui::TextWrapped("Imagery: Esri, Maxar, Earthstar Geographics, GIS User Community");
     ImGui::End();
 

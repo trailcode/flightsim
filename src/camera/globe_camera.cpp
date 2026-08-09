@@ -72,6 +72,7 @@ void Globe_camera::orthonormalize_up_()
     glm::dvec3 alt(0.0, 0.0, 1.0);
     if (std::abs(glm::dot(alt, forward)) > 0.9)
       alt = glm::dvec3(0.0, 1.0, 0.0);
+
     m_up = alt - forward * glm::dot(alt, forward);
   }
   m_up = glm::normalize(m_up);
@@ -124,6 +125,7 @@ bool Globe_camera::pick_globe_(const glm::dvec3& origin, const glm::dvec3& dir, 
   double       t = -b - s;
   if (t < 1e-6)
     t = -b + s;
+
   if (t < 1e-6)
     return false;
 
@@ -134,6 +136,13 @@ bool Globe_camera::pick_globe_(const glm::dvec3& origin, const glm::dvec3& dir, 
 void Globe_camera::arcball(double prev_x, double prev_y, double curr_x, double curr_y, double viewport_w,
                            double viewport_h)
 {
+  // Surface-pick arcball about Earth center:
+  // 1. Cast rays through the previous and current cursor positions.
+  // 2. Intersect each ray with the unit sphere; hits p0, p1 are the grab points.
+  // 3. The shortest rotation that takes p0 -> p1 is the motion of the globe under the cursor.
+  // 4. Apply the inverse of that rotation to eye/target/up so the grab tracks the cursor
+  //    (moving the camera is equivalent to rotating the world the other way).
+  // If either ray misses the globe, the drag is ignored for this sample.
   if (m_tilt_active)
     return;
 
@@ -147,15 +156,16 @@ void Globe_camera::arcball(double prev_x, double prev_y, double curr_x, double c
   if (!pick_globe_(o0, d0, p0) || !pick_globe_(o1, d1, p1))
     return;
 
+  // Directions from Earth center to each surface hit (unit sphere => normalize of hit).
   p0 = glm::normalize(p0);
   p1 = glm::normalize(p1);
 
   const double cos_angle = std::clamp(glm::dot(p0, p1), -1.0, 1.0);
   if (cos_angle > 0.999999)
-    return;
+    return; // negligible motion
 
-  const glm::dquat q  = glm::rotation(p0, p1);
-  const glm::dquat qi = glm::inverse(q);
+  const glm::dquat q  = glm::rotation(p0, p1); // globe motion under the finger
+  const glm::dquat qi = glm::inverse(q);       // same relative motion via the camera
   m_eye               = qi * m_eye;
   m_target            = qi * m_target;
   m_up                = glm::normalize(qi * m_up);
@@ -173,36 +183,41 @@ bool Globe_camera::begin_tilt(double x, double y, double viewport_w, double view
   if (!pick_globe_(origin, dir, hit))
     return false;
 
-  m_tilt_pivot = hit;
-
-  // Screen-horizontal axis through the pick: camera right is cross(forward, up);
-  // "right to left" => opposite direction.
-  const glm::dvec3 forward = glm::normalize(m_target - m_eye);
-  const glm::dvec3 right   = glm::normalize(glm::cross(forward, m_up));
-  m_tilt_axis              = -right;
-
-  // Look at the grabbed surface point for the tilt gesture.
+  m_tilt_pivot  = hit;
   m_target      = m_tilt_pivot;
   m_tilt_active = true;
   orthonormalize_up_();
   return true;
 }
 
-void Globe_camera::tilt_drag(double dy_pixels, double viewport_height)
+void Globe_camera::tilt_drag(double dx_pixels, double dy_pixels, double viewport_height)
 {
   if (!m_tilt_active || viewport_height < 1.0)
     return;
 
-  // Drag down (positive dy) rotates about the right-to-left axis (RH rule).
-  const double angle = dy_pixels * (geo::c_pi / viewport_height);
-  if (std::abs(angle) < 1e-12)
-    return;
+  const double scale = geo::c_pi / viewport_height;
 
-  const glm::dquat q = glm::angleAxis(angle, m_tilt_axis);
+  // Horizontal: spin about Earth-center -> pick (radial through the click point).
+  if (std::abs(dx_pixels) >= 1e-12)
+  {
+    const glm::dvec3 radial = glm::normalize(m_tilt_pivot);
+    const glm::dquat q      = glm::angleAxis(-dx_pixels * scale, radial);
+    m_eye                   = q * m_eye;
+    m_target                = m_tilt_pivot;
+    m_up                    = glm::normalize(q * m_up);
+  }
 
-  m_eye    = m_tilt_pivot + q * (m_eye - m_tilt_pivot);
-  m_target = m_tilt_pivot; // keep the clicked point fixed
-  m_up     = glm::normalize(q * m_up);
+  // Vertical: tilt about current screen right-to-left through the pick.
+  if (std::abs(dy_pixels) >= 1e-12)
+  {
+    const glm::dvec3 forward   = glm::normalize(m_target - m_eye);
+    const glm::dvec3 right     = glm::normalize(glm::cross(forward, m_up));
+    const glm::dvec3 tilt_axis = -right;
+    const glm::dquat q         = glm::angleAxis(dy_pixels * scale, tilt_axis);
+    m_eye                      = m_tilt_pivot + q * (m_eye - m_tilt_pivot);
+    m_target                   = m_tilt_pivot;
+    m_up                       = glm::normalize(q * m_up);
+  }
 
   clamp_eye_outside_globe_();
   orthonormalize_up_();
