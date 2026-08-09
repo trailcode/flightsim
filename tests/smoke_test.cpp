@@ -85,6 +85,25 @@ TEST(Geo, ParentTile)
   EXPECT_EQ(p.y, 2);
 }
 
+TEST(Geo, TileUvRectInAncestor)
+{
+  const geo::Tile_uv_rect self = geo::tile_uv_rect_in_ancestor({2, 1, 1}, {2, 1, 1});
+  EXPECT_NEAR(self.u_offset, 0.0, 1e-12);
+  EXPECT_NEAR(self.uv_scale, 1.0, 1e-12);
+
+  // Child (z=2,x=1,y=0) is the east half of parent (z=1,x=0,y=0).
+  const geo::Tile_uv_rect east = geo::tile_uv_rect_in_ancestor({2, 0, 1}, {1, 0, 0});
+  EXPECT_NEAR(east.u_offset, 0.5, 1e-12);
+  EXPECT_NEAR(east.v_offset, 0.0, 1e-12);
+  EXPECT_NEAR(east.uv_scale, 0.5, 1e-12);
+
+  // Two levels: (z=3,x=5,y=2) under (z=1,x=1,y=0) -> local (1,2) in 4x4.
+  const geo::Tile_uv_rect deep = geo::tile_uv_rect_in_ancestor({3, 2, 5}, {1, 0, 1});
+  EXPECT_NEAR(deep.uv_scale, 0.25, 1e-12);
+  EXPECT_NEAR(deep.u_offset, 0.25, 1e-12); // local_x = 5 - 1*4 = 1
+  EXPECT_NEAR(deep.v_offset, 0.50, 1e-12); // local_y = 2 - 0*4 = 2
+}
+
 TEST(Globe, TileObbHasExtent)
 {
   const globe::Tile_obb obb = globe::make_tile_obb({2, 1, 1});

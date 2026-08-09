@@ -176,17 +176,26 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
 
   for (const geo::Tile_id& id : m_visible)
   {
-    tiles::Tile_key   img_key{tiles::Tile_layer::Imagery, id};
-    tiles::Tile_data* img = m_imagery.try_get(img_key);
+    tiles::Tile_key           img_key{tiles::Tile_layer::Imagery, id};
+    tiles::Tile_render_source src = m_imagery.find_render_source(img_key);
 
-    if (img && img->status == tiles::Tile_status::Loading)
-      ++loading;
-    if (img && img->status == tiles::Tile_status::Ready)
+    if (src.data && !src.is_fallback)
       ++ready;
+    else
+      ++loading;
 
-    auto       git          = m_gpu_tiles.find(id);
-    const bool need_rebuild = (git == m_gpu_tiles.end()) ||
-                              (img && img->status == tiles::Tile_status::Ready && !git->second.has_imagery);
+    auto       git = m_gpu_tiles.find(id);
+    const bool want_exact = src.data && !src.is_fallback;
+    const bool want_fb    = src.data && src.is_fallback;
+
+    bool need_rebuild = (git == m_gpu_tiles.end());
+    if (!need_rebuild && want_exact && !git->second.has_exact_imagery)
+      need_rebuild = true;
+    if (!need_rebuild && want_fb && !git->second.has_imagery)
+      need_rebuild = true;
+    if (!need_rebuild && want_fb && !git->second.has_exact_imagery &&
+        git->second.imagery_source.z < src.source_id.z)
+      need_rebuild = true;
 
     if (need_rebuild)
       rebuild_tile_(id);
@@ -693,17 +702,32 @@ void Globe_renderer::release_gpu_tile_(Gpu_tile& t)
     wgpuBufferRelease(t.uniform_buffer);
     t.uniform_buffer = nullptr;
   }
-  t.index_count = 0;
-  t.has_imagery = false;
+  t.index_count         = 0;
+  t.has_imagery         = false;
+  t.has_exact_imagery   = false;
+  t.imagery_source      = {};
 }
 
 void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
 {
-  tiles::Tile_key   img_key{tiles::Tile_layer::Imagery, id};
-  tiles::Tile_data* img = m_imagery.try_get(img_key);
+  tiles::Tile_key           img_key{tiles::Tile_layer::Imagery, id};
+  tiles::Tile_render_source src = m_imagery.find_render_source(img_key);
 
   // Sea-level sphere mesh (elevation streaming left for a later pass).
   tiles::Mesh_terrain mesh = tiles::build_mesh_terrain(id, nullptr, m_mesh_res);
+
+  // Parent fallback: remap child UVs into the ancestor texture quadrant.
+  if (src.data && src.is_fallback)
+  {
+    const float u0 = static_cast<float>(src.uv.u_offset);
+    const float v0 = static_cast<float>(src.uv.v_offset);
+    const float s  = static_cast<float>(src.uv.uv_scale);
+    for (tiles::Mesh_terrain_vertex& vtx : mesh.vertices)
+    {
+      vtx.u = u0 + vtx.u * s;
+      vtx.v = v0 + vtx.v * s;
+    }
+  }
 
   Gpu_tile gpu;
   gpu.id       = id;
@@ -736,11 +760,11 @@ void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
   }
 
   WGPUTextureView tex_view = m_placeholder_view;
-  if (img && img->status == tiles::Tile_status::Ready)
+  if (src.data && src.data->status == tiles::Tile_status::Ready)
   {
     tiles::Image_rgba image;
     std::string       err;
-    if (tiles::decode_image_rgba(img->bytes.data(), img->bytes.size(), image, err) && image.width > 0)
+    if (tiles::decode_image_rgba(src.data->bytes.data(), src.data->bytes.size(), image, err) && image.width > 0)
     {
       WGPUTextureDescriptor td = {};
       td.usage                 = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
@@ -759,9 +783,11 @@ void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
       layout.rowsPerImage              = static_cast<std::uint32_t>(image.height);
       WGPUExtent3D extent              = td.size;
       wgpuQueueWriteTexture(m_queue, &dst, image.rgba.data(), image.rgba.size(), &layout, &extent);
-      gpu.texture_view = wgpuTextureCreateView(gpu.texture, nullptr);
-      tex_view         = gpu.texture_view;
-      gpu.has_imagery  = true;
+      gpu.texture_view      = wgpuTextureCreateView(gpu.texture, nullptr);
+      tex_view              = gpu.texture_view;
+      gpu.has_imagery       = true;
+      gpu.has_exact_imagery = !src.is_fallback;
+      gpu.imagery_source    = src.source_id;
     }
   }
 

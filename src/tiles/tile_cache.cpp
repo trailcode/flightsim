@@ -113,6 +113,15 @@ void Tile_cache::request(const Tile_key& key)
   m_http.get(url, [this, key](Http_response resp) { on_http_(key, std::move(resp)); });
 }
 
+Tile_data* Tile_cache::peek_ready_(const Tile_key& key)
+{
+  auto it = m_map.find(key);
+  if (it == m_map.end() || it->second.status != Tile_status::Ready)
+    return nullptr;
+  touch_(key);
+  return &it->second;
+}
+
 Tile_data* Tile_cache::try_get(const Tile_key& key)
 {
   auto it = m_map.find(key);
@@ -127,6 +136,47 @@ Tile_data* Tile_cache::try_get(const Tile_key& key)
   if (it->second.status == Tile_status::Failed || it->second.status == Tile_status::Missing)
     return &it->second;
   return nullptr;
+}
+
+Tile_render_source Tile_cache::find_render_source(const Tile_key& key)
+{
+  Tile_render_source out;
+  out.request_id = key.id;
+  out.source_id  = key.id;
+
+  // Always pull the desired tile; refine when it arrives.
+  request(key);
+
+  if (Tile_data* exact = peek_ready_(key))
+  {
+    out.data        = exact;
+    out.source_id   = key.id;
+    out.uv          = {};
+    out.is_fallback = false;
+    return out;
+  }
+
+  // Walk ancestors for a Ready stand-in (blurry but covers the mesh).
+  geo::Tile_id id = key.id;
+  while (id.z > 0)
+  {
+    id = geo::parent_tile(id);
+    Tile_key parent_key{key.layer, id};
+    if (Tile_data* parent = peek_ready_(parent_key))
+    {
+      out.data        = parent;
+      out.source_id   = id;
+      out.uv          = geo::tile_uv_rect_in_ancestor(key.id, id);
+      out.is_fallback = true;
+      return out;
+    }
+  }
+
+  // Cold start: kick the parent so the next frames can fall back sooner.
+  if (key.id.z > 0)
+    request(Tile_key{key.layer, geo::parent_tile(key.id)});
+
+  return out;
 }
 
 void Tile_cache::on_http_(Tile_key key, Http_response resp)

@@ -4,9 +4,7 @@
 #include "tiles/http_client.h"
 
 #include <cstdint>
-#include <functional>
 #include <list>
-#include <mutex>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -21,7 +19,7 @@ enum class Tile_layer
 
 struct Tile_key
 {
-  Tile_layer  layer = Tile_layer::Imagery;
+  Tile_layer   layer = Tile_layer::Imagery;
   geo::Tile_id id{};
 
   bool operator==(const Tile_key& o) const { return layer == o.layer && id == o.id; }
@@ -52,13 +50,25 @@ struct Tile_data
   std::vector<std::uint8_t> bytes;
 };
 
+// Ready imagery for rendering: exact tile, or a coarser ancestor with UV remapping.
+struct Tile_render_source
+{
+  Tile_data*       data = nullptr;
+  geo::Tile_id     request_id{};
+  geo::Tile_id     source_id{};
+  geo::Tile_uv_rect uv{};
+  bool             is_fallback = false;
+};
+
 class Tile_cache
 {
  public:
   explicit Tile_cache(Http_client& http, std::size_t capacity = 256);
 
   void        set_capacity(std::size_t capacity);
-  Tile_data*  try_get(const Tile_key& key); // nullptr if missing; may start fetch
+  Tile_data*  try_get(const Tile_key& key); // nullptr if not Ready; may start fetch
+  // Request the desired tile; if not Ready, return nearest Ready ancestor (fallback UVs).
+  Tile_render_source find_render_source(const Tile_key& key);
   void        request(const Tile_key& key);
   void        poll();
   std::size_t ready_count() const { return m_map.size(); }
@@ -70,6 +80,7 @@ class Tile_cache
   void touch_(const Tile_key& key);
   void evict_();
   void on_http_(Tile_key key, Http_response resp);
+  Tile_data* peek_ready_(const Tile_key& key);
 
   Http_client&                                                 m_http;
   std::size_t                                                  m_capacity;

@@ -118,6 +118,32 @@ inline Tile_id parent_tile(const Tile_id& id)
   return Tile_id{id.z - 1, id.y / 2, id.x / 2};
 }
 
+// Map descendant tile UVs [0,1] into an ancestor texture (same Web Mercator scheme).
+struct Tile_uv_rect
+{
+  double u_offset = 0.0;
+  double v_offset = 0.0;
+  double uv_scale = 1.0;
+};
+
+inline Tile_uv_rect tile_uv_rect_in_ancestor(const Tile_id& descendant, const Tile_id& ancestor)
+{
+  Tile_uv_rect r;
+  if (descendant.z < ancestor.z)
+    return r;
+  const int dz = descendant.z - ancestor.z;
+  if (dz == 0)
+    return r;
+
+  const int cells   = 1 << dz;
+  const int local_x = descendant.x - ancestor.x * cells;
+  const int local_y = descendant.y - ancestor.y * cells;
+  r.uv_scale = 1.0 / static_cast<double>(cells);
+  r.u_offset = static_cast<double>(local_x) * r.uv_scale;
+  r.v_offset = static_cast<double>(local_y) * r.uv_scale;
+  return r;
+}
+
 // Sample lon/lat within a tile: u,v in [0,1] (v=0 at north edge, matching imagery).
 inline void tile_uv_to_lon_lat(const Tile_id& id, double u, double v, double& lon_rad, double& lat_rad)
 {

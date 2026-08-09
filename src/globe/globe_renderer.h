@@ -69,7 +69,9 @@ class Globe_renderer
     double          origin_x       = 0.0;
     double          origin_y       = 0.0;
     double          origin_z       = 0.0;
-    bool            has_imagery    = false;
+    bool            has_imagery         = false;
+    bool            has_exact_imagery   = false;
+    geo::Tile_id    imagery_source{};
   };
 
   void        release_gpu_tile_(Gpu_tile& t);
