@@ -28,11 +28,13 @@ struct Tile_select_params
   int                         viewport_h = 0;
   int                         min_z      = 0;
   int                         max_z      = 15;
-  // Cesium-style: refine while SSE (pixels) >= maximum_sse.
-  double                      maximum_sse = 2.0;
-  int                         max_tiles   = 512;
+  // Refine while imagery SSE (screen px per texel) > maximum_sse / lod_multiplier.
+  // maximum_sse=1 -> aim for ~1 screen pixel per texture texel at lod_multiplier=1.
+  double                      maximum_sse    = 1.0;
+  double                      lod_multiplier = 1.0;
+  int                         max_tiles      = 512;
 };
 
-// Cesium-like quadtree: visit level-0 roots, cull (horizon then frustum), refine by geometric SSE.
+// Quadtree: visit level-0 roots, cull (horizon then frustum), refine by imagery SSE.
 std::vector<geo::Tile_id> select_tiles(const Tile_select_params& params, Tile_selector_stats* stats);
 } // namespace globe

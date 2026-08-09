@@ -11,22 +11,6 @@ namespace globe
 {
 namespace
 {
-// Cesium TerrainProvider.heightmapTerrainQuality
-constexpr double c_heightmap_terrain_quality = 0.25;
-
-// Cesium: (ellipsoid.maximumRadius * 2 * PI * quality) / (tileImageWidth * numberOfTilesAtLevelZero)
-double level_zero_geometric_error_()
-{
-  constexpr int c_tiles_x_at_zero = 1; // Web Mercator
-  return (geo::c_earth_radius * 2.0 * geo::c_pi * c_heightmap_terrain_quality) /
-         (static_cast<double>(geo::c_web_mercator_tile_size_px) * static_cast<double>(c_tiles_x_at_zero));
-}
-
-double geometric_error_at_level_(int level)
-{
-  return level_zero_geometric_error_() / static_cast<double>(1 << level);
-}
-
 // Cesium PerspectiveFrustum.sseDenominator = 2 * tan(0.5 * fovy)
 double sse_denominator_(double fovy_rad)
 {
@@ -43,19 +27,33 @@ double distance_to_obb_(const glm::dvec3& eye, const Tile_obb& obb)
   return glm::length(d - q);
 }
 
-// Cesium QuadtreePrimitive.screenSpaceError (3D perspective).
-double screen_space_error_(int level, double distance_m, double fovy_rad, int viewport_h)
+// Imagery SSE: screen pixels covered by one texture texel. 1.0 means 1:1 pixel match.
+// Prefer projected OBB extent / tile size; fall back to perspective meters-per-texel.
+double imagery_sse_(const Tile_obb& obb, const Tile_select_params& params, const glm::dvec3& eye)
 {
-  const double dist = std::max(1.0, distance_m);
-  const double err  = geometric_error_at_level_(level);
-  return (err * static_cast<double>(viewport_h)) / (dist * sse_denominator_(fovy_rad));
+  const double tile_px = static_cast<double>(geo::c_web_mercator_tile_size_px);
+
+  const double edge_m           = 2.0 * std::max(obb.half.x, obb.half.y);
+  const double meters_per_texel = std::max(1e-6, edge_m / tile_px);
+  const double dist             = std::max(1.0, distance_to_obb_(eye, obb));
+  const double geometric =
+      (meters_per_texel * static_cast<double>(params.viewport_h)) / (dist * sse_denominator_(params.cam->fovy_rad()));
+
+  double min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
+  if (project_tile_obb_screen(obb, params.view_proj, params.viewport_w, params.viewport_h, min_x, min_y, max_x, max_y))
+  {
+    const double screen_ext = std::max(max_x - min_x, max_y - min_y);
+    if (screen_ext > 1.0)
+      return std::max(geometric, screen_ext / tile_px);
+  }
+  return geometric;
 }
 
 struct Visit_ctx
 {
   const Tile_select_params* params = nullptr;
   glm::dvec3                eye{0.0};
-  double                    maximum_sse = 2.0;
+  double                    maximum_sse = 1.0;
   int                       max_z       = 15;
   int                       max_tiles   = 512;
 
@@ -87,12 +85,10 @@ void visit_tile_(const geo::Tile_id& id, Visit_ctx& ctx)
     return;
   }
 
-  const double distance = distance_to_obb_(ctx.eye, obb);
-  const double sse =
-      screen_space_error_(id.z, distance, ctx.params->cam->fovy_rad(), ctx.params->viewport_h);
+  const double sse = imagery_sse_(obb, *ctx.params, ctx.eye);
 
-  // Meets SSE (or at max level) -> select. Else refine children (Cesium visitTile).
-  const bool meets_sse = sse < ctx.maximum_sse;
+  // Meets SSE (or at max level) -> select. Else refine children.
+  const bool meets_sse = sse <= ctx.maximum_sse;
   if (meets_sse || id.z >= ctx.max_z)
   {
     ctx.selected->push_back(id);
@@ -110,7 +106,7 @@ void visit_tile_(const geo::Tile_id& id, Visit_ctx& ctx)
   };
 
   // Near-to-far child order helps loading priority; selection still visits all.
-  int order[4] = {0, 1, 2, 3};
+  int    order[4] = {0, 1, 2, 3};
   double child_dist[4];
   for (int i = 0; i < 4; ++i)
     child_dist[i] = distance_to_obb_(ctx.eye, make_tile_obb(children[i]));
@@ -137,17 +133,20 @@ std::vector<geo::Tile_id> select_tiles(const Tile_select_params& params, Tile_se
 
   Tile_selector_stats local{};
 
-  Visit_ctx ctx{};
-  ctx.params       = &params;
-  ctx.eye          = params.cam->eye_ecef();
-  ctx.maximum_sse  = std::max(0.5, params.maximum_sse);
-  ctx.max_z        = max_z;
-  ctx.max_tiles    = std::max(1, params.max_tiles);
-  ctx.selected     = &selected;
-  ctx.stats        = &local;
+  // maximum_sse is "screen pixels per texel" at lod_multiplier 1. Higher multiplier -> sharper.
+  const double lod_mul = std::max(0.05, params.lod_multiplier);
+  const double max_sse = std::max(1e-3, params.maximum_sse / lod_mul);
 
-  // Cesium: QuadtreeTile.createLevelZeroTiles -- Web Mercator has 1x1 at level 0.
-  // If min_z > 0, start with the full set at min_z (rare); default min_z is 0.
+  Visit_ctx ctx{};
+  ctx.params      = &params;
+  ctx.eye         = params.cam->eye_ecef();
+  ctx.maximum_sse = max_sse;
+  ctx.max_z       = max_z;
+  ctx.max_tiles   = std::max(1, params.max_tiles);
+  ctx.selected    = &selected;
+  ctx.stats       = &local;
+
+  // Web Mercator has 1x1 at level 0. If min_z > 0, start with the full set at min_z.
   if (min_z == 0)
   {
     visit_tile_(geo::Tile_id{0, 0, 0}, ctx);

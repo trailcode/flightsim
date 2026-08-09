@@ -152,10 +152,11 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
     params.view_proj    = view_proj;
     params.viewport_w   = m_viewport_w;
     params.viewport_h   = m_viewport_h;
-    params.min_z        = m_min_z;
-    params.max_z        = m_max_z;
-    params.maximum_sse  = 2.0; // Cesium Globe default
-    params.max_tiles    = 512;
+    params.min_z          = m_min_z;
+    params.max_z          = m_max_z;
+    params.maximum_sse    = 1.0; // 1 screen px per texel at lod_multiplier 1
+    params.lod_multiplier = static_cast<double>(m_lod_multiplier);
+    params.max_tiles      = 768;
 
     Tile_selector_stats sel_stats{};
     m_visible                 = select_tiles(params, &sel_stats);

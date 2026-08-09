@@ -372,6 +372,14 @@ int main(int argc, char** argv)
     ImGui::ColorEdit3("Clear", &clear_color.x);
     renderer.set_clear_color(clear_color);
 
+    {
+      float lod_mul = renderer.lod_multiplier();
+      if (ImGui::SliderFloat("LoD multiplier", &lod_mul, 0.25f, 4.0f, "%.2f"))
+        renderer.set_lod_multiplier(lod_mul);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Higher = sharper (more tiles). 1.0 aims for ~1 screen pixel per texel.");
+    }
+
     ImGui::Separator();
     ImGui::Text("Debug");
     {

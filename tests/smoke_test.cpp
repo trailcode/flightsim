@@ -159,3 +159,23 @@ TEST(Globe, SelectTilesNeverEmptyWhenZoomedIn)
   globe::select_tiles(make_select_params_(cam, 1280, 720), &stats);
   EXPECT_GE(stats.selected_level_max, 10);
 }
+
+TEST(Globe, LodMultiplierIncreasesRefinement)
+{
+  camera::Globe_camera cam;
+  cam.set_view_lat_lon(40.0 * geo::c_deg_to_rad, -105.0 * geo::c_deg_to_rad);
+  cam.set_distance(geo::c_earth_radius + 5.0e4);
+
+  globe::Tile_select_params lo = make_select_params_(cam, 1280, 720);
+  lo.lod_multiplier            = 0.5;
+  globe::Tile_select_params hi = make_select_params_(cam, 1280, 720);
+  hi.lod_multiplier            = 2.0;
+
+  globe::Tile_selector_stats lo_stats{};
+  globe::Tile_selector_stats hi_stats{};
+  globe::select_tiles(lo, &lo_stats);
+  globe::select_tiles(hi, &hi_stats);
+
+  EXPECT_GE(hi_stats.selected_level_max, lo_stats.selected_level_max);
+  EXPECT_GE(hi_stats.tile_count, lo_stats.tile_count);
+}
