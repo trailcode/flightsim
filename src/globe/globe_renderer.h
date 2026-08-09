@@ -115,7 +115,7 @@ class Globe_renderer
   std::unordered_map<geo::Tile_id, Gpu_tile, geo::Tile_id_hash> m_gpu_tiles;
   std::vector<geo::Tile_id>                                     m_visible;
 
-  glm::vec4   m_clear_color{0.02f, 0.03f, 0.06f, 1.0f};
+  glm::vec4   m_clear_color{0.0f, 0.0f, 0.0f, 1.0f};
   Globe_stats m_stats{};
   int         m_mesh_res = 32;
   int         m_min_z    = 0;

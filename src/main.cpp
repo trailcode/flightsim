@@ -207,13 +207,12 @@ int main(int argc, char** argv)
 
   camera::Globe_camera camera;
 
-  glm::vec4 clear_color(0.02f, 0.03f, 0.06f, 1.0f);
-  bool      show_demo        = false;
-  bool      arcball_dragging = false;
-  bool      tilt_dragging    = false;
-  bool      zoom_dragging    = false;
-  ImVec2    arcball_prev{0.0f, 0.0f};
-  ImVec2    tilt_prev{0.0f, 0.0f};
+  bool   show_demo        = false;
+  bool   arcball_dragging = false;
+  bool   tilt_dragging    = false;
+  bool   zoom_dragging    = false;
+  ImVec2 arcball_prev{0.0f, 0.0f};
+  ImVec2 tilt_prev{0.0f, 0.0f};
 
 #ifdef __EMSCRIPTEN__
   EMSCRIPTEN_MAINLOOP_BEGIN
@@ -364,13 +363,12 @@ int main(int argc, char** argv)
     ImGui::Text("Streaming World Imagery (sea-level sphere)");
     ImGui::Text("Average %.3f ms/frame (%.1f FPS)", 1000.0f / io.Framerate, io.Framerate);
     ImGui::Text("Eye lat %.4f  lon %.4f", camera.eye_lat() * geo::c_rad_to_deg, camera.eye_lon() * geo::c_rad_to_deg);
-    ImGui::Text("Alt %.0f m  tilt %.1f deg  LOD z=%d..%d", camera.range(), camera.tilt_deg(),
+    ImGui::Text("Alt %.0f m  tilt %.1f deg", camera.range(), camera.tilt_deg());
+    ImGui::Text("Zoom level %d  (working set z=%d..%d)", renderer.stats().lod_level_max,
                 renderer.stats().lod_level_min, renderer.stats().lod_level_max);
     ImGui::Text("Tiles drawn %d  ready %d/%d  loading %d  cull H/F %d/%d", renderer.stats().tiles_drawn,
                 renderer.stats().tiles_ready, renderer.stats().tiles_visible, renderer.stats().tiles_loading,
                 renderer.stats().culled_horizon, renderer.stats().culled_frustum);
-    ImGui::ColorEdit3("Clear", &clear_color.x);
-    renderer.set_clear_color(clear_color);
 
     {
       float lod_mul = renderer.lod_multiplier();
