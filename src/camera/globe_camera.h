@@ -44,7 +44,14 @@ class Globe_camera
   void tilt_drag(double dx_pixels, double dy_pixels, double viewport_height);
   void end_tilt();
 
-  void zoom(double scroll_y);
+  // Zoom: scale eye/target about the globe point under (x,y) so that point stays under the cursor.
+  // Falls back to zoom along eye->target if the ray misses the globe.
+  void zoom(double scroll_y, double x, double y, double viewport_w, double viewport_h);
+
+  // MMB: pick once at press; zoom amount = signed distance from that press point.
+  bool begin_zoom(double x, double y, double viewport_w, double viewport_h);
+  void zoom_drag(double x, double y, double viewport_height);
+  void end_zoom();
 
  private:
   bool        unproject_ray_(double x, double y, double viewport_w, double viewport_h, glm::dvec3& origin,
@@ -52,6 +59,8 @@ class Globe_camera
   static bool pick_globe_(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out);
   void        clamp_eye_outside_globe_();
   void        orthonormalize_up_();
+  void        zoom_about_pivot_(const glm::dvec3& pivot, double factor);
+  void        zoom_toward_target_(double factor);
 
   glm::dvec3 m_eye{3.0, 0.0, 0.0};
   glm::dvec3 m_target{0.0, 0.0, 0.0};
@@ -59,6 +68,15 @@ class Globe_camera
 
   glm::dvec3 m_tilt_pivot{0.0, 0.0, 0.0};
   bool       m_tilt_active = false;
+
+  glm::dvec3 m_zoom_pivot{0.0, 0.0, 0.0};
+  glm::dvec3 m_zoom_eye0{0.0, 0.0, 0.0};
+  glm::dvec3 m_zoom_target0{0.0, 0.0, 0.0};
+  glm::dvec3 m_zoom_up0{0.0, 0.0, 1.0};
+  double     m_zoom_start_x    = 0.0;
+  double     m_zoom_start_y    = 0.0;
+  bool       m_zoom_active     = false;
+  bool       m_zoom_has_pivot  = false;
 
   double m_fovy_rad     = c_default_fovy_rad;
   double m_min_distance = 1.15;

@@ -52,7 +52,6 @@ WGPUQueue                g_queue          = nullptr;
 WGPUSurfaceConfiguration g_surface_config = {};
 int                      g_surface_width  = 1280;
 int                      g_surface_height = 800;
-camera::Globe_camera*    g_camera         = nullptr;
 
 void glfw_error_callback_(int error, const char* description);
 void resize_surface_(int width, int height);
@@ -60,15 +59,6 @@ bool init_wgpu_(GLFWwindow* window);
 #ifndef __EMSCRIPTEN__
 WGPUSurface create_wgpu_surface_(const WGPUInstance& instance, GLFWwindow* window);
 #endif
-
-void scroll_callback_(GLFWwindow* /*window*/, double /*xoffset*/, double yoffset)
-{
-  ImGuiIO& io = ImGui::GetIO();
-  if (io.WantCaptureMouse)
-    return;
-  if (g_camera)
-    g_camera->zoom(yoffset);
-}
 } // namespace
 
 int main(int argc, char** argv)
@@ -216,14 +206,12 @@ int main(int argc, char** argv)
   renderer.resize(g_surface_width, g_surface_height);
 
   camera::Globe_camera camera;
-  g_camera = &camera;
-
-  glfwSetScrollCallback(window, scroll_callback_);
 
   glm::vec4 clear_color(0.02f, 0.03f, 0.06f, 1.0f);
   bool      show_demo        = false;
   bool      arcball_dragging = false;
   bool      tilt_dragging    = false;
+  bool      zoom_dragging    = false;
   ImVec2    arcball_prev{0.0f, 0.0f};
   ImVec2    tilt_prev{0.0f, 0.0f};
 
@@ -276,7 +264,7 @@ int main(int argc, char** argv)
       ImGui::EndMainMenuBar();
     }
 
-    // LMB arcball; RMB tilt (V) / spin about center->pick (H); scroll zoom.
+    // LMB arcball; RMB tilt/spin; scroll or MMB-drag zoom about cursor pick.
     if (!io.WantCaptureMouse)
     {
       const float vw = io.DisplaySize.x > 1.0f ? io.DisplaySize.x : 1.0f;
@@ -286,7 +274,9 @@ int main(int argc, char** argv)
       {
         arcball_dragging = true;
         tilt_dragging    = false;
+        zoom_dragging    = false;
         camera.end_tilt();
+        camera.end_zoom();
         arcball_prev = ImGui::GetMousePos();
       }
       if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
@@ -299,13 +289,30 @@ int main(int argc, char** argv)
         {
           tilt_dragging    = true;
           arcball_dragging = false;
-          tilt_prev        = p;
+          zoom_dragging    = false;
+          camera.end_zoom();
+          tilt_prev = p;
         }
       }
       if (ImGui::IsMouseReleased(ImGuiMouseButton_Right))
       {
         tilt_dragging = false;
         camera.end_tilt();
+      }
+
+      if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
+      {
+        const ImVec2 p = ImGui::GetMousePos();
+        camera.begin_zoom(p.x, p.y, vw, vh);
+        zoom_dragging    = true;
+        arcball_dragging = false;
+        tilt_dragging    = false;
+        camera.end_tilt();
+      }
+      if (ImGui::IsMouseReleased(ImGuiMouseButton_Middle))
+      {
+        zoom_dragging = false;
+        camera.end_zoom();
       }
 
       if (arcball_dragging && ImGui::IsMouseDown(ImGuiMouseButton_Left))
@@ -327,13 +334,28 @@ int main(int argc, char** argv)
           tilt_prev = cur;
         }
       }
+
+      if (zoom_dragging && ImGui::IsMouseDown(ImGuiMouseButton_Middle))
+      {
+        const ImVec2 cur = ImGui::GetMousePos();
+        camera.zoom_drag(cur.x, cur.y, vh);
+      }
+
+      if (io.MouseWheel != 0.0f)
+      {
+        const ImVec2 p = ImGui::GetMousePos();
+        camera.zoom(io.MouseWheel, p.x, p.y, vw, vh);
+      }
     }
     else
     {
       if (tilt_dragging)
         camera.end_tilt();
+      if (zoom_dragging)
+        camera.end_zoom();
       arcball_dragging = false;
       tilt_dragging    = false;
+      zoom_dragging    = false;
     }
 
     renderer.update(camera);
@@ -348,7 +370,7 @@ int main(int argc, char** argv)
     ImGui::ColorEdit3("Clear", &clear_color.x);
     renderer.set_clear_color(clear_color);
     ImGui::Separator();
-    ImGui::TextWrapped("LMB arcball  RMB tilt/spin (pick on earth)  Scroll zoom");
+    ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom (under cursor)");
     ImGui::TextWrapped("Imagery: Esri, Maxar, Earthstar Geographics, GIS User Community");
     ImGui::End();
 
@@ -422,7 +444,6 @@ int main(int argc, char** argv)
   EMSCRIPTEN_MAINLOOP_END;
 #endif
 
-  g_camera = nullptr;
   renderer.shutdown();
   ImGui_ImplWGPU_Shutdown();
   ImGui_ImplGlfw_Shutdown();

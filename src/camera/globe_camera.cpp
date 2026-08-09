@@ -29,6 +29,7 @@ void Globe_camera::set_view_lat_lon(double lat_rad, double lon_rad)
   m_up              = geo::enu_basis(lat_rad, lon_rad)[2];
   orthonormalize_up_();
   m_tilt_active = false;
+  end_zoom();
 }
 
 double Globe_camera::eye_lat() const
@@ -183,10 +184,9 @@ bool Globe_camera::begin_tilt(double x, double y, double viewport_w, double view
   if (!pick_globe_(origin, dir, hit))
     return false;
 
+  // Record the pick only -- do not retarget look-at here (that recentered / jumped the view).
   m_tilt_pivot  = hit;
-  m_target      = m_tilt_pivot;
   m_tilt_active = true;
-  orthonormalize_up_();
   return true;
 }
 
@@ -197,17 +197,17 @@ void Globe_camera::tilt_drag(double dx_pixels, double dy_pixels, double viewport
 
   const double scale = geo::c_pi / viewport_height;
 
-  // Horizontal: spin about Earth-center -> pick (radial through the click point).
+  // Horizontal: spin eye/target/up about Earth-center -> pick (radial through the click point).
   if (std::abs(dx_pixels) >= 1e-12)
   {
     const glm::dvec3 radial = glm::normalize(m_tilt_pivot);
     const glm::dquat q      = glm::angleAxis(-dx_pixels * scale, radial);
     m_eye                   = q * m_eye;
-    m_target                = m_tilt_pivot;
+    m_target                = q * m_target;
     m_up                    = glm::normalize(q * m_up);
   }
 
-  // Vertical: tilt about current screen right-to-left through the pick.
+  // Vertical: tilt the whole camera rig about screen right-to-left through the pick.
   if (std::abs(dy_pixels) >= 1e-12)
   {
     const glm::dvec3 forward   = glm::normalize(m_target - m_eye);
@@ -215,7 +215,7 @@ void Globe_camera::tilt_drag(double dx_pixels, double dy_pixels, double viewport
     const glm::dvec3 tilt_axis = -right;
     const glm::dquat q         = glm::angleAxis(dy_pixels * scale, tilt_axis);
     m_eye                      = m_tilt_pivot + q * (m_eye - m_tilt_pivot);
-    m_target                   = m_tilt_pivot;
+    m_target                   = m_tilt_pivot + q * (m_target - m_tilt_pivot);
     m_up                       = glm::normalize(q * m_up);
   }
 
@@ -228,9 +228,8 @@ void Globe_camera::end_tilt()
   m_tilt_active = false;
 }
 
-void Globe_camera::zoom(double scroll_y)
+void Globe_camera::zoom_toward_target_(double factor)
 {
-  const double factor = std::exp(-scroll_y * 0.15);
   glm::dvec3   offset = m_eye - m_target;
   const double len    = glm::length(offset);
   if (len < 1e-9)
@@ -242,5 +241,119 @@ void Globe_camera::zoom(double scroll_y)
   m_eye = m_target + offset;
   clamp_eye_outside_globe_();
   orthonormalize_up_();
+}
+
+void Globe_camera::zoom_about_pivot_(const glm::dvec3& pivot, double factor)
+{
+  if (std::abs(factor - 1.0) < 1e-12)
+    return;
+
+  // Homothety about the pick: same look orientation, pick stays on the same camera ray
+  // (hence under the same screen pixel).
+  const glm::dvec3 d       = m_eye - pivot;
+  glm::dvec3       new_eye = pivot + d * factor;
+  double           len     = glm::length(new_eye);
+
+  if (len < m_min_distance || len > m_max_distance)
+  {
+    const double R = (len < m_min_distance) ? m_min_distance : m_max_distance;
+    const double a = glm::dot(d, d);
+    if (a < 1e-18)
+      return;
+    // |pivot + f*d| = R  =>  a f^2 + 2 (pivot.d) f + (|pivot|^2 - R^2) = 0
+    const double b    = glm::dot(pivot, d);
+    const double c    = glm::dot(pivot, pivot) - R * R;
+    const double disc = b * b - a * c;
+    if (disc < 0.0)
+      return;
+    const double s  = std::sqrt(disc);
+    const double f1 = (-b - s) / a;
+    const double f2 = (-b + s) / a;
+    double       f  = factor;
+    const bool   ok1 = f1 > 1e-6;
+    const bool   ok2 = f2 > 1e-6;
+    if (!ok1 && !ok2)
+      return;
+    if (!ok1)
+      f = f2;
+    else if (!ok2)
+      f = f1;
+    else
+      f = (std::abs(f1 - factor) < std::abs(f2 - factor)) ? f1 : f2;
+    factor = f;
+    new_eye = pivot + d * factor;
+  }
+
+  m_eye    = new_eye;
+  m_target = pivot + (m_target - pivot) * factor;
+  orthonormalize_up_();
+}
+
+void Globe_camera::zoom(double scroll_y, double x, double y, double viewport_w, double viewport_h)
+{
+  const double factor = std::exp(-scroll_y * 0.15);
+  if (std::abs(factor - 1.0) < 1e-12)
+    return;
+
+  glm::dvec3 origin, dir;
+  glm::dvec3 hit;
+  if (unproject_ray_(x, y, viewport_w, viewport_h, origin, dir) && pick_globe_(origin, dir, hit))
+    zoom_about_pivot_(hit, factor);
+  else
+    zoom_toward_target_(factor);
+}
+
+bool Globe_camera::begin_zoom(double x, double y, double viewport_w, double viewport_h)
+{
+  m_zoom_active     = true;
+  m_zoom_has_pivot  = false;
+  m_zoom_start_x    = x;
+  m_zoom_start_y    = y;
+  m_zoom_eye0       = m_eye;
+  m_zoom_target0    = m_target;
+  m_zoom_up0        = m_up;
+
+  glm::dvec3 origin, dir;
+  glm::dvec3 hit;
+  if (unproject_ray_(x, y, viewport_w, viewport_h, origin, dir) && pick_globe_(origin, dir, hit))
+  {
+    m_zoom_pivot     = hit;
+    m_zoom_has_pivot = true;
+  }
+  return true;
+}
+
+void Globe_camera::zoom_drag(double x, double y, double viewport_height)
+{
+  if (!m_zoom_active || viewport_height < 1.0)
+    return;
+
+  // Restore pose at press, then apply zoom from total drag distance (not frame deltas).
+  m_eye    = m_zoom_eye0;
+  m_target = m_zoom_target0;
+  m_up     = m_zoom_up0;
+
+  const double dx       = x - m_zoom_start_x;
+  const double dy       = y - m_zoom_start_y;
+  const double distance = std::sqrt(dx * dx + dy * dy);
+  // Magnitude = distance from press; sign from vertical (up = in, down = out).
+  if (distance < 1e-6 || std::abs(dy) < 1e-6)
+    return;
+
+  const double signed_dist = std::copysign(distance, dy);
+  const double factor      = std::exp(signed_dist * (3.0 / viewport_height));
+  if (std::abs(factor - 1.0) < 1e-12)
+    return;
+
+  if (m_zoom_has_pivot)
+    zoom_about_pivot_(m_zoom_pivot, factor);
+  else
+    zoom_toward_target_(factor);
+}
+
+void Globe_camera::end_zoom()
+{
+  m_zoom_active    = false;
+  m_zoom_has_pivot = false;
 }
 } // namespace camera
