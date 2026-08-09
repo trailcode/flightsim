@@ -216,16 +216,16 @@ int main(int argc, char** argv)
   renderer.resize(g_surface_width, g_surface_height);
 
   camera::Globe_camera camera;
-  camera.set_view_lat_lon(20.0 * geo::c_deg_to_rad, -30.0 * geo::c_deg_to_rad);
-  camera.set_distance(3.0);
   g_camera = &camera;
 
   glfwSetScrollCallback(window, scroll_callback_);
 
   glm::vec4 clear_color(0.02f, 0.03f, 0.06f, 1.0f);
-  bool      show_demo = false;
+  bool      show_demo        = false;
   bool      arcball_dragging = false;
+  bool      tilt_dragging    = false;
   ImVec2    arcball_prev{0.0f, 0.0f};
+  ImVec2    tilt_prev{0.0f, 0.0f};
 
 #ifdef __EMSCRIPTEN__
   EMSCRIPTEN_MAINLOOP_BEGIN
@@ -276,18 +276,37 @@ int main(int argc, char** argv)
       ImGui::EndMainMenuBar();
     }
 
-    // Arcball about ECEF origin when ImGui does not want the mouse.
+    // LMB arcball; RMB tilt about picked point on screen-horizontal axis; scroll zoom.
     if (!io.WantCaptureMouse)
     {
       const float vw = io.DisplaySize.x > 1.0f ? io.DisplaySize.x : 1.0f;
       const float vh = io.DisplaySize.y > 1.0f ? io.DisplaySize.y : 1.0f;
+
       if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
       {
         arcball_dragging = true;
-        arcball_prev     = ImGui::GetMousePos();
+        tilt_dragging    = false;
+        camera.end_tilt();
+        arcball_prev = ImGui::GetMousePos();
       }
       if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
         arcball_dragging = false;
+
+      if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+      {
+        const ImVec2 p = ImGui::GetMousePos();
+        if (camera.begin_tilt(p.x, p.y, vw, vh))
+        {
+          tilt_dragging    = true;
+          arcball_dragging = false;
+          tilt_prev        = p;
+        }
+      }
+      if (ImGui::IsMouseReleased(ImGuiMouseButton_Right))
+      {
+        tilt_dragging = false;
+        camera.end_tilt();
+      }
 
       if (arcball_dragging && ImGui::IsMouseDown(ImGuiMouseButton_Left))
       {
@@ -298,10 +317,23 @@ int main(int argc, char** argv)
           arcball_prev = cur;
         }
       }
+
+      if (tilt_dragging && ImGui::IsMouseDown(ImGuiMouseButton_Right))
+      {
+        const ImVec2 cur = ImGui::GetMousePos();
+        if (cur.y != tilt_prev.y)
+        {
+          camera.tilt_drag(cur.y - tilt_prev.y, vh);
+          tilt_prev = cur;
+        }
+      }
     }
     else
     {
+      if (tilt_dragging)
+        camera.end_tilt();
       arcball_dragging = false;
+      tilt_dragging    = false;
     }
 
     renderer.update(camera);
@@ -310,13 +342,13 @@ int main(int argc, char** argv)
     ImGui::Text("ECEF unit sphere + World Imagery atlas z=%d", renderer.stats().atlas_zoom);
     ImGui::Text("Average %.3f ms/frame (%.1f FPS)", 1000.0f / io.Framerate, io.Framerate);
     ImGui::Text("Eye lat %.4f  lon %.4f", camera.eye_lat() * geo::c_rad_to_deg, camera.eye_lon() * geo::c_rad_to_deg);
-    ImGui::Text("Distance %.3f", camera.distance());
+    ImGui::Text("Distance %.3f  tilt %.1f deg", camera.distance(), camera.tilt_deg());
     ImGui::Text("Atlas tiles %d/%d%s", renderer.stats().tiles_ready, renderer.stats().tiles_total,
                 renderer.stats().atlas_ready ? " (ready)" : " (loading)");
     ImGui::ColorEdit3("Clear", &clear_color.x);
     renderer.set_clear_color(clear_color);
     ImGui::Separator();
-    ImGui::TextWrapped("LMB arcball  Scroll zoom");
+    ImGui::TextWrapped("LMB arcball  RMB tilt (pick on earth)  Scroll zoom");
     ImGui::TextWrapped("Imagery: Esri, Maxar, Earthstar Geographics, GIS User Community");
     ImGui::End();
 

@@ -7,62 +7,83 @@
 
 namespace camera
 {
-namespace
+Globe_camera::Globe_camera()
 {
-constexpr glm::dvec3 c_default_eye_dir(1.0, 0.0, 0.0);
-constexpr glm::dvec3 c_default_up(0.0, 0.0, 1.0);
-} // namespace
+  set_view_lat_lon(20.0 * geo::c_deg_to_rad, -30.0 * geo::c_deg_to_rad);
+}
 
 void Globe_camera::set_distance(double distance)
 {
-  m_distance = std::clamp(distance, m_min_distance, m_max_distance);
+  const double d = std::clamp(distance, m_min_distance, m_max_distance);
+  const glm::dvec3 dir = glm::normalize(m_eye);
+  m_eye                = dir * d;
+  clamp_eye_outside_globe_();
+  orthonormalize_up_();
 }
 
 void Globe_camera::set_view_lat_lon(double lat_rad, double lon_rad)
 {
-  const glm::dvec3 to = geo::geodetic_normal(lat_rad, lon_rad);
-  m_rotation          = glm::rotation(c_default_eye_dir, to);
+  const double dist = std::clamp(glm::length(m_eye), m_min_distance, m_max_distance);
+  m_eye             = geo::geodetic_normal(lat_rad, lon_rad) * dist;
+  m_target          = glm::dvec3(0.0);
+  m_up              = geo::enu_basis(lat_rad, lon_rad)[2];
+  orthonormalize_up_();
+  m_tilt_active = false;
 }
 
 double Globe_camera::eye_lat() const
 {
-  return geo::ecef_to_geodetic(eye_ecef()).lat_rad;
+  return geo::ecef_to_geodetic(m_eye).lat_rad;
 }
 
 double Globe_camera::eye_lon() const
 {
-  return geo::ecef_to_geodetic(eye_ecef()).lon_rad;
+  return geo::ecef_to_geodetic(m_eye).lon_rad;
 }
 
-glm::dvec3 Globe_camera::eye_ecef() const
+double Globe_camera::tilt_deg() const
 {
-  return glm::normalize(m_rotation * c_default_eye_dir) * m_distance;
-}
-
-glm::dvec3 Globe_camera::up_ecef() const
-{
-  const glm::dvec3 eye_dir = glm::normalize(eye_ecef());
-  glm::dvec3       up      = m_rotation * c_default_up;
-  up                       = up - eye_dir * glm::dot(up, eye_dir);
-  if (glm::dot(up, up) < 1e-12)
-  {
-    const glm::dvec3 alt = m_rotation * glm::dvec3(0.0, 1.0, 0.0);
-    up                   = alt - eye_dir * glm::dot(alt, eye_dir);
-  }
-  return glm::normalize(up);
+  // Angle between view direction and nadir (toward Earth center).
+  const glm::dvec3 nadir = glm::normalize(-m_eye);
+  const glm::dvec3 view  = glm::normalize(m_target - m_eye);
+  const double     c     = std::clamp(glm::dot(nadir, view), -1.0, 1.0);
+  return std::acos(c) * geo::c_rad_to_deg;
 }
 
 glm::dmat4 Globe_camera::view_matrix() const
 {
-  return glm::lookAt(eye_ecef(), target_ecef(), up_ecef());
+  return glm::lookAt(m_eye, m_target, m_up);
 }
 
 glm::dmat4 Globe_camera::projection_matrix(double aspect) const
 {
-  const double dist  = std::max(0.01, m_distance);
+  const double dist  = std::max(0.01, glm::length(m_eye));
   const double near_ = std::max(0.001, dist * 0.01);
   const double far_  = std::max(near_ * 10.0, dist + geo::c_earth_radius * 4.0);
   return glm::perspective(m_fovy_rad, aspect, near_, far_);
+}
+
+void Globe_camera::orthonormalize_up_()
+{
+  const glm::dvec3 forward = glm::normalize(m_target - m_eye);
+  m_up                     = m_up - forward * glm::dot(m_up, forward);
+  if (glm::dot(m_up, m_up) < 1e-12)
+  {
+    glm::dvec3 alt(0.0, 0.0, 1.0);
+    if (std::abs(glm::dot(alt, forward)) > 0.9)
+      alt = glm::dvec3(0.0, 1.0, 0.0);
+    m_up = alt - forward * glm::dot(alt, forward);
+  }
+  m_up = glm::normalize(m_up);
+}
+
+void Globe_camera::clamp_eye_outside_globe_()
+{
+  const double len = glm::length(m_eye);
+  if (len < m_min_distance)
+    m_eye *= (m_min_distance / std::max(len, 1e-12));
+  else if (len > m_max_distance)
+    m_eye *= (m_max_distance / len);
 }
 
 bool Globe_camera::unproject_ray_(double x, double y, double viewport_w, double viewport_h, glm::dvec3& origin,
@@ -78,32 +99,29 @@ bool Globe_camera::unproject_ray_(double x, double y, double viewport_w, double 
   const glm::dmat4 inv_view = glm::inverse(view_matrix());
   const glm::dmat4 inv_proj = glm::inverse(projection_matrix(aspect));
 
-  // Point on the near plane in clip space -> view -> world direction from the eye.
   glm::dvec4 view_near = inv_proj * glm::dvec4(ndc_x, ndc_y, -1.0, 1.0);
   if (std::abs(view_near.w) > 1e-12)
     view_near /= view_near.w;
 
-  // Camera is at the origin in view space; use direction through the near-plane point.
-  const glm::dvec3 dir_view = glm::normalize(glm::dvec3(view_near));
+  const glm::dvec3 dir_view  = glm::normalize(glm::dvec3(view_near));
   const glm::dvec4 dir_world = inv_view * glm::dvec4(dir_view, 0.0);
 
-  origin = eye_ecef();
+  origin = m_eye;
   dir    = glm::normalize(glm::dvec3(dir_world));
   return true;
 }
 
 bool Globe_camera::pick_globe_(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out)
 {
-  const double R = geo::c_earth_radius;
-  // |o + t d|^2 = R^2 with |d| = 1  =>  t^2 + 2(o.d)t + (o.o - R^2) = 0
+  const double R    = geo::c_earth_radius;
   const double b    = glm::dot(origin, dir);
   const double c    = glm::dot(origin, origin) - R * R;
   const double disc = b * b - c;
   if (disc < 0.0)
-    return false; // only rotate when the cursor is on the globe
+    return false;
 
   const double s = std::sqrt(disc);
-  double       t = -b - s; // nearer intersection
+  double       t = -b - s;
   if (t < 1e-6)
     t = -b + s;
   if (t < 1e-6)
@@ -116,6 +134,9 @@ bool Globe_camera::pick_globe_(const glm::dvec3& origin, const glm::dvec3& dir, 
 void Globe_camera::arcball(double prev_x, double prev_y, double curr_x, double curr_y, double viewport_w,
                            double viewport_h)
 {
+  if (m_tilt_active)
+    return;
+
   glm::dvec3 o0, d0, o1, d1;
   if (!unproject_ray_(prev_x, prev_y, viewport_w, viewport_h, o0, d0))
     return;
@@ -133,14 +154,78 @@ void Globe_camera::arcball(double prev_x, double prev_y, double curr_x, double c
   if (cos_angle > 0.999999)
     return;
 
-  // Rotation that takes surface point p0 to p1. Apply the inverse to the camera
-  // so the grabbed near-side point stays under the cursor.
-  const glm::dquat q_globe = glm::rotation(p0, p1);
-  m_rotation               = glm::normalize(glm::inverse(q_globe) * m_rotation);
+  const glm::dquat q  = glm::rotation(p0, p1);
+  const glm::dquat qi = glm::inverse(q);
+  m_eye               = qi * m_eye;
+  m_target            = qi * m_target;
+  m_up                = glm::normalize(qi * m_up);
+  clamp_eye_outside_globe_();
+  orthonormalize_up_();
+}
+
+bool Globe_camera::begin_tilt(double x, double y, double viewport_w, double viewport_h)
+{
+  glm::dvec3 origin, dir;
+  if (!unproject_ray_(x, y, viewport_w, viewport_h, origin, dir))
+    return false;
+
+  glm::dvec3 hit;
+  if (!pick_globe_(origin, dir, hit))
+    return false;
+
+  m_tilt_pivot = hit;
+
+  // Screen-horizontal axis through the pick: camera right is cross(forward, up);
+  // "right to left" => opposite direction.
+  const glm::dvec3 forward = glm::normalize(m_target - m_eye);
+  const glm::dvec3 right   = glm::normalize(glm::cross(forward, m_up));
+  m_tilt_axis              = -right;
+
+  // Look at the grabbed surface point for the tilt gesture.
+  m_target      = m_tilt_pivot;
+  m_tilt_active = true;
+  orthonormalize_up_();
+  return true;
+}
+
+void Globe_camera::tilt_drag(double dy_pixels, double viewport_height)
+{
+  if (!m_tilt_active || viewport_height < 1.0)
+    return;
+
+  // Drag down (positive dy) rotates about the right-to-left axis (RH rule).
+  const double angle = dy_pixels * (geo::c_pi / viewport_height);
+  if (std::abs(angle) < 1e-12)
+    return;
+
+  const glm::dquat q = glm::angleAxis(angle, m_tilt_axis);
+
+  m_eye    = m_tilt_pivot + q * (m_eye - m_tilt_pivot);
+  m_target = m_tilt_pivot; // keep the clicked point fixed
+  m_up     = glm::normalize(q * m_up);
+
+  clamp_eye_outside_globe_();
+  orthonormalize_up_();
+}
+
+void Globe_camera::end_tilt()
+{
+  m_tilt_active = false;
 }
 
 void Globe_camera::zoom(double scroll_y)
 {
-  set_distance(m_distance * std::exp(-scroll_y * 0.15));
+  const double factor = std::exp(-scroll_y * 0.15);
+  glm::dvec3   offset = m_eye - m_target;
+  const double len    = glm::length(offset);
+  if (len < 1e-9)
+  {
+    set_distance(glm::length(m_eye) * factor);
+    return;
+  }
+  offset *= factor;
+  m_eye = m_target + offset;
+  clamp_eye_outside_globe_();
+  orthonormalize_up_();
 }
 } // namespace camera
