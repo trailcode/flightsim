@@ -11,6 +11,7 @@ Pointer for AI coding assistants. Details live in [agents/README.md](agents/READ
 ## Always (editing code)
 
 - [agents/conventions/ascii-source.md](agents/conventions/ascii-source.md) for `src/` and `tests/`
+- [agents/conventions/file-naming.md](agents/conventions/file-naming.md) for `src/` / `tests/` stems (`kind_detail`)
 - [docs/code_style.md](docs/code_style.md) for C++ style
 
 ## When needed

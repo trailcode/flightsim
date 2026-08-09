@@ -16,6 +16,7 @@ Use this style when editing or adding C/C++ code in this project (files under `s
 - **Enums**: PascalCase; enum values either PascalCase or descriptive with underscores (e.g. `Full`, `_count` for sentinel).
 - **Member variables**: `m_` prefix (e.g. `m_device`, `m_pipeline`). Static members: `s_` prefix.
 - Prefer clear domain prefixes for related member groups (e.g. `m_surface_*`) instead of mixed short forms.
+- **Source file stems** under `src/` / `tests/`: broad kind then detail (`decoder_imagery`, not `imagery_decoder`). See [agents/conventions/file-naming.md](../agents/conventions/file-naming.md).
 - **Constants** (e.g. lookup arrays for enums): `c_` prefix.
 - **Functions / methods**: snake_case (e.g. `create_pipeline`, `resize_surface`).
 - **Private methods** and **file-local helpers** (anonymous-namespace free functions in a `.cpp`): snake_case with trailing underscore (e.g. `request_adapter_`, `wait_future_`).

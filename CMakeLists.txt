@@ -71,17 +71,27 @@ set(IMGUI_SRCS
   third_party/imgui/imgui_impl_wgpu.cpp
 )
 
+# All project sources under src/ (main.cpp is the app entry; rest go in flightsim_lib).
+file(GLOB_RECURSE _flightsim_src_cpp_abs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.cpp")
+file(GLOB_RECURSE _flightsim_src_h_abs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.h")
+set(FLIGHTSIM_SRC_CPP)
+set(FLIGHTSIM_SRC_H)
+set(FLIGHTSIM_SRC_MAIN)
+foreach(_f ${_flightsim_src_cpp_abs})
+  file(RELATIVE_PATH _rel "${CMAKE_SOURCE_DIR}" "${_f}")
+  if(_rel MATCHES "(^|[/\\\\])main\\.cpp$")
+    set(FLIGHTSIM_SRC_MAIN "${_rel}")
+  else()
+    list(APPEND FLIGHTSIM_SRC_CPP "${_rel}")
+  endif()
+endforeach()
+foreach(_f ${_flightsim_src_h_abs})
+  file(RELATIVE_PATH _rel "${CMAKE_SOURCE_DIR}" "${_f}")
+  list(APPEND FLIGHTSIM_SRC_H "${_rel}")
+endforeach()
+
 set(LIB_SRCS
-  src/renderer.cpp
-  src/camera/globe_camera.cpp
-  src/tiles/http_client.cpp
-  src/tiles/tile_cache.cpp
-  src/tiles/imagery_decoder.cpp
-  src/tiles/lerc_decoder.cpp
-  src/tiles/terrain_mesh.cpp
-  src/globe/tile_obb.cpp
-  src/globe/tile_selector.cpp
-  src/globe/globe_renderer.cpp
+  ${FLIGHTSIM_SRC_CPP}
   ${IMGUI_SRCS}
 )
 
@@ -117,32 +127,8 @@ else()
 endif()
 
 source_group("imgui" FILES ${IMGUI_SRCS})
-source_group("src" FILES
-  src/main.cpp
-  src/renderer.cpp
-  src/renderer.h
-  src/camera/globe_camera.cpp
-  src/camera/globe_camera.h
-  src/tiles/http_client.cpp
-  src/tiles/http_client.h
-  src/tiles/tile_cache.cpp
-  src/tiles/tile_cache.h
-  src/tiles/imagery_decoder.cpp
-  src/tiles/imagery_decoder.h
-  src/tiles/lerc_decoder.cpp
-  src/tiles/lerc_decoder.h
-  src/tiles/terrain_mesh.cpp
-  src/tiles/terrain_mesh.h
-  src/globe/tile_obb.cpp
-  src/globe/tile_obb.h
-  src/globe/tile_selector.cpp
-  src/globe/tile_selector.h
-  src/globe/globe_renderer.cpp
-  src/globe/globe_renderer.h
-  src/geo/constants.h
-  src/geo/ecef.h
-  src/geo/web_mercator.h
-)
+# IDE filter: every *.cpp / *.h under src/ (keeps Solution Explorer in sync with the tree).
+source_group(TREE "${CMAKE_SOURCE_DIR}/src" PREFIX "src" FILES ${_flightsim_src_cpp_abs} ${_flightsim_src_h_abs})
 
 # ---------------------------------------------------------------------------
 # Emscripten (WebAssembly / WebGPU via emdawnwebgpu)
@@ -185,6 +171,8 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Emscripten")
   add_executable(${PROJECT_NAME} src/main.cpp ${LIB_SRCS})
   target_include_directories(${PROJECT_NAME} PRIVATE ${APP_INCLUDE_DIRS})
   target_compile_definitions(${PROJECT_NAME} PRIVATE ${APP_COMPILE_DEFS})
+  target_sources(${PROJECT_NAME} PRIVATE ${FLIGHTSIM_SRC_H})
+  set_source_files_properties(${FLIGHTSIM_SRC_H} PROPERTIES HEADER_FILE_ONLY TRUE)
   target_compile_options(${PROJECT_NAME} PRIVATE "${EMGUI_EMSCRIPTEN_GLFW3}")
   target_link_options(${PROJECT_NAME} PRIVATE ${_em_common_link})
   target_link_libraries(${PROJECT_NAME} PRIVATE webgpu Lerc)
@@ -205,9 +193,11 @@ else()
   add_library(${PROJECT_NAME}_lib STATIC ${LIB_SRCS})
   target_include_directories(${PROJECT_NAME}_lib PUBLIC ${APP_INCLUDE_DIRS})
   target_compile_definitions(${PROJECT_NAME}_lib PUBLIC ${APP_COMPILE_DEFS})
+  target_sources(${PROJECT_NAME}_lib PRIVATE ${FLIGHTSIM_SRC_H})
+  set_source_files_properties(${FLIGHTSIM_SRC_H} PROPERTIES HEADER_FILE_ONLY TRUE)
   target_link_libraries(${PROJECT_NAME}_lib PUBLIC webgpu Lerc)
 
-  add_executable(${PROJECT_NAME} src/main.cpp)
+  add_executable(${PROJECT_NAME} ${FLIGHTSIM_SRC_MAIN})
   target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_lib)
   target_copy_webgpu_binaries(${PROJECT_NAME})
 

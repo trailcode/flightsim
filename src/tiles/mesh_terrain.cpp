@@ -1,4 +1,4 @@
-#include "tiles/terrain_mesh.h"
+#include "tiles/mesh_terrain.h"
 
 #include "geo/constants.h"
 #include "geo/ecef.h"
@@ -43,9 +43,9 @@ float sample_height_(const Elevation_tile* elev, double u, double v)
 }
 } // namespace
 
-Terrain_mesh build_terrain_mesh(const geo::Tile_id& tile, const Elevation_tile* elevation, int mesh_res)
+Mesh_terrain build_mesh_terrain(const geo::Tile_id& tile, const Elevation_tile* elevation, int mesh_res)
 {
-  Terrain_mesh mesh;
+  Mesh_terrain mesh;
   mesh.tile_id = tile;
   if (mesh_res < 1)
     mesh_res = 1;
@@ -73,8 +73,8 @@ Terrain_mesh build_terrain_mesh(const geo::Tile_id& tile, const Elevation_tile* 
       geo::tile_uv_to_lon_lat(tile, u, v, lon, lat);
       const float  h    = sample_height_(elevation, u, v);
       const auto   ecef = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, static_cast<double>(h)});
-      Terrain_vertex& vtx = mesh.vertices[static_cast<std::size_t>(j) * static_cast<std::size_t>(verts) +
-                                          static_cast<std::size_t>(i)];
+      Mesh_terrain_vertex& vtx =
+          mesh.vertices[static_cast<std::size_t>(j) * static_cast<std::size_t>(verts) + static_cast<std::size_t>(i)];
       vtx.px = static_cast<float>(ecef.x - mesh.origin_x);
       vtx.py = static_cast<float>(ecef.y - mesh.origin_y);
       vtx.pz = static_cast<float>(ecef.z - mesh.origin_z);

@@ -1,4 +1,4 @@
-#include "tiles/imagery_decoder.h"
+#include "tiles/decoder_imagery.h"
 
 #define STB_IMAGE_IMPLEMENTATION
 #define STBI_ONLY_JPEG

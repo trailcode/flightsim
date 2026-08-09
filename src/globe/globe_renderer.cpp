@@ -3,8 +3,8 @@
 #include "geo/constants.h"
 #include "globe/tile_obb.h"
 #include "globe/tile_selector.h"
-#include "tiles/imagery_decoder.h"
-#include "tiles/terrain_mesh.h"
+#include "tiles/decoder_imagery.h"
+#include "tiles/mesh_terrain.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -422,7 +422,7 @@ bool Globe_renderer::create_pipeline_(std::string& error)
   attrs[1].shaderLocation      = 1;
 
   WGPUVertexBufferLayout vbl = {};
-  vbl.arrayStride            = sizeof(tiles::Terrain_vertex);
+  vbl.arrayStride            = sizeof(tiles::Mesh_terrain_vertex);
   vbl.stepMode               = WGPUVertexStepMode_Vertex;
   vbl.attributeCount         = 2;
   vbl.attributes             = attrs;
@@ -702,7 +702,7 @@ void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
   tiles::Tile_data* img = m_imagery.try_get(img_key);
 
   // Sea-level sphere mesh (elevation streaming left for a later pass).
-  tiles::Terrain_mesh mesh = tiles::build_terrain_mesh(id, nullptr, m_mesh_res);
+  tiles::Mesh_terrain mesh = tiles::build_mesh_terrain(id, nullptr, m_mesh_res);
 
   Gpu_tile gpu;
   gpu.id       = id;
@@ -717,7 +717,7 @@ void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
     gpu.uniform_buffer       = wgpuDeviceCreateBuffer(m_device, &ubo);
   }
   {
-    const std::size_t    vbytes = mesh.vertices.size() * sizeof(tiles::Terrain_vertex);
+    const std::size_t    vbytes = mesh.vertices.size() * sizeof(tiles::Mesh_terrain_vertex);
     WGPUBufferDescriptor vd     = {};
     vd.usage                    = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
     vd.size                     = vbytes;
