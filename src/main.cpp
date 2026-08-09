@@ -395,6 +395,9 @@ int main(int argc, char** argv)
       bool lock_tiles = renderer.lock_tile_set();
       if (ImGui::Checkbox("Lock tile set", &lock_tiles))
         renderer.set_lock_tile_set(lock_tiles);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "Freeze the current tile set. On enable, draws the camera frustum (yellow) at lock time.");
 
       if (ImGui::Button("Clear tiles"))
         renderer.clear_tiles();

@@ -40,7 +40,7 @@ class Globe_renderer
 
   void set_debug_draw_obbs(bool enabled) { m_debug_draw_obbs = enabled; }
   void set_debug_obb_depth_test(bool enabled) { m_debug_obb_depth_test = enabled; }
-  void set_lock_tile_set(bool locked) { m_lock_tile_set = locked; }
+  void set_lock_tile_set(bool locked);
   void set_lod_multiplier(float m) { m_lod_multiplier = m; }
 
   // Drop GPU tiles and the imagery HTTP cache; next update() refetches/rebuilds.
@@ -84,6 +84,8 @@ class Globe_renderer
   WGPUTexture create_placeholder_texture_();
   void        evict_invisible_();
   void        draw_obb_debug_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
+  void        capture_lock_frustum_(const camera::Globe_camera& cam, float aspect);
+  void        draw_lock_frustum_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
 
   WGPUDevice          m_device{nullptr};
   WGPUQueue           m_queue{nullptr};
@@ -101,6 +103,7 @@ class Globe_renderer
   WGPUBindGroup       m_obb_bind_group{nullptr};
   WGPUBuffer          m_obb_vertex_buffer{nullptr};
   std::uint32_t       m_obb_vertex_capacity = 0;
+  WGPUBuffer          m_frustum_vertex_buffer{nullptr}; // dedicated; never shared with OBB lines
 
   WGPUTexture     m_depth_tex{nullptr};
   WGPUTextureView m_depth_view{nullptr};
@@ -122,8 +125,11 @@ class Globe_renderer
   int         m_max_z    = 15;
   float       m_lod_multiplier = 1.0f;
 
-  bool m_debug_draw_obbs       = false;
-  bool m_debug_obb_depth_test  = true;
-  bool m_lock_tile_set         = false;
+  bool m_debug_draw_obbs          = false;
+  bool m_debug_obb_depth_test     = true;
+  bool m_lock_tile_set            = false;
+  bool m_draw_lock_frustum        = false;
+  bool m_pending_frustum_capture  = false;
+  glm::dvec3 m_lock_frustum_corners[8]{}; // ECEF at lock time
 };
 } // namespace globe

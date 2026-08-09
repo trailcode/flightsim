@@ -8,6 +8,8 @@
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <unordered_set>
 #include <utility>
@@ -147,20 +149,32 @@ void Globe_renderer::clear_tiles()
   m_stats = {};
 }
 
+void Globe_renderer::set_lock_tile_set(bool locked)
+{
+  if (locked && !m_lock_tile_set)
+    m_pending_frustum_capture = true;
+  if (!locked)
+  {
+    m_draw_lock_frustum       = false;
+    m_pending_frustum_capture = false;
+  }
+  m_lock_tile_set = locked;
+}
+
 void Globe_renderer::update(const camera::Globe_camera& cam)
 {
   m_imagery.poll();
 
   if (!m_lock_tile_set)
   {
-    const float        aspect = (m_viewport_h > 0) ? static_cast<float>(m_viewport_w) / static_cast<float>(m_viewport_h) : 1.0f;
-    const glm::dmat4   view_proj = cam.projection_matrix(aspect) * cam.view_matrix();
+    const float      aspect    = (m_viewport_h > 0) ? static_cast<float>(m_viewport_w) / static_cast<float>(m_viewport_h) : 1.0f;
+    const glm::dmat4 view_proj = cam.projection_matrix(aspect) * cam.view_matrix();
 
     Tile_select_params params{};
-    params.cam          = &cam;
-    params.view_proj    = view_proj;
-    params.viewport_w   = m_viewport_w;
-    params.viewport_h   = m_viewport_h;
+    params.cam            = &cam;
+    params.view_proj      = view_proj;
+    params.viewport_w     = m_viewport_w;
+    params.viewport_h     = m_viewport_h;
     params.min_z          = m_min_z;
     params.max_z          = m_max_z;
     params.maximum_sse    = 1.0; // 1 screen px per texel at lod_multiplier 1
@@ -193,7 +207,21 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
     else
       ++loading;
 
-    auto       git = m_gpu_tiles.find(id);
+    auto git = m_gpu_tiles.find(id);
+
+    // While locked, keep existing textured tiles on the GPU. Only create missing ones or
+    // fill/upgrade imagery -- never replace a good draw with a placeholder.
+    if (m_lock_tile_set)
+    {
+      if (git == m_gpu_tiles.end())
+        rebuild_tile_(id);
+      else if (!git->second.has_imagery && src.data)
+        rebuild_tile_(id);
+      else if (src.data && !src.is_fallback && !git->second.has_exact_imagery)
+        rebuild_tile_(id);
+      continue;
+    }
+
     const bool want_exact = src.data && !src.is_fallback;
     const bool want_fb    = src.data && src.is_fallback;
 
@@ -221,6 +249,13 @@ void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera
 {
   if (!m_pipeline || !pass)
     return;
+
+  if (m_pending_frustum_capture)
+  {
+    capture_lock_frustum_(cam, aspect);
+    m_draw_lock_frustum       = true;
+    m_pending_frustum_capture = false;
+  }
 
   // Relative-to-eye: view looks from origin; tile verts are local to tile origin.
   // Each tile needs its own UBO: queue.writeBuffer to a shared buffer before submit
@@ -259,6 +294,8 @@ void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera
 
   if (m_debug_draw_obbs)
     draw_obb_debug_(pass, cam, aspect);
+  if (m_draw_lock_frustum)
+    draw_lock_frustum_(pass, cam, aspect);
 }
 
 void Globe_renderer::shutdown()
@@ -281,6 +318,11 @@ void Globe_renderer::shutdown()
     m_obb_vertex_buffer = nullptr;
   }
   m_obb_vertex_capacity = 0;
+  if (m_frustum_vertex_buffer)
+  {
+    wgpuBufferRelease(m_frustum_vertex_buffer);
+    m_frustum_vertex_buffer = nullptr;
+  }
   if (m_obb_uniform_buffer)
   {
     wgpuBufferRelease(m_obb_uniform_buffer);
@@ -647,6 +689,87 @@ void Globe_renderer::draw_obb_debug_(WGPURenderPassEncoder pass, const camera::G
   wgpuRenderPassEncoderSetBindGroup(pass, 0, m_obb_bind_group, 0, nullptr);
   wgpuRenderPassEncoderSetVertexBuffer(pass, 0, m_obb_vertex_buffer, 0, WGPU_WHOLE_SIZE);
   wgpuRenderPassEncoderDraw(pass, needed, 1, 0, 0);
+}
+
+void Globe_renderer::capture_lock_frustum_(const camera::Globe_camera& cam, float aspect)
+{
+  const double a = (aspect > 0.0f) ? static_cast<double>(aspect) : 1.0;
+  const double alt = cam.range();
+  const double near_z = std::max(0.1, std::min(alt * 0.05, alt * 0.5));
+  const double far_z =
+      std::max(near_z * 100.0, glm::length(cam.eye_ecef()) + geo::c_earth_radius * 2.0);
+
+  const glm::dvec3 eye     = cam.eye_ecef();
+  const glm::dvec3 forward = glm::normalize(cam.target_ecef() - eye);
+  const glm::dvec3 right   = glm::normalize(glm::cross(forward, cam.up_ecef()));
+  const glm::dvec3 up      = glm::normalize(glm::cross(right, forward));
+
+  const double tan_half = std::tan(0.5 * cam.fovy_rad());
+  const double nh       = near_z * tan_half;
+  const double nw       = nh * a;
+  const double fh       = far_z * tan_half;
+  const double fw       = fh * a;
+
+  const glm::dvec3 nc = eye + forward * near_z;
+  const glm::dvec3 fc = eye + forward * far_z;
+
+  // 0-3 near (TL, TR, BL, BR), 4-7 far -- edge table matches c_obb_edge_pairs.
+  m_lock_frustum_corners[0] = nc + up * nh - right * nw;
+  m_lock_frustum_corners[1] = nc + up * nh + right * nw;
+  m_lock_frustum_corners[2] = nc - up * nh - right * nw;
+  m_lock_frustum_corners[3] = nc - up * nh + right * nw;
+  m_lock_frustum_corners[4] = fc + up * fh - right * fw;
+  m_lock_frustum_corners[5] = fc + up * fh + right * fw;
+  m_lock_frustum_corners[6] = fc - up * fh - right * fw;
+  m_lock_frustum_corners[7] = fc - up * fh + right * fw;
+}
+
+void Globe_renderer::draw_lock_frustum_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect)
+{
+  WGPURenderPipeline pipe = m_obb_pipeline_nodepth;
+  if (!pipe || !m_obb_bind_group)
+    return;
+
+  const glm::dvec3 eye    = cam.eye_ecef();
+  const glm::dvec3 target = cam.target_ecef();
+  const glm::dvec3 up     = cam.up_ecef();
+  const glm::dmat4 view   = glm::lookAt(glm::dvec3(0.0), target - eye, up);
+  const glm::dmat4 proj   = cam.projection_matrix(aspect > 0.0f ? aspect : 1.0f);
+  const glm::dmat4 mvp    = proj * view;
+
+  Obb_vertex lines[24];
+  for (int e = 0; e < 12; ++e)
+  {
+    const glm::dvec3 a = m_lock_frustum_corners[c_obb_edge_pairs[e * 2]] - eye;
+    const glm::dvec3 b = m_lock_frustum_corners[c_obb_edge_pairs[e * 2 + 1]] - eye;
+    lines[e * 2]     = Obb_vertex{static_cast<float>(a.x), static_cast<float>(a.y), static_cast<float>(a.z)};
+    lines[e * 2 + 1] = Obb_vertex{static_cast<float>(b.x), static_cast<float>(b.y), static_cast<float>(b.z)};
+  }
+
+  if (!m_frustum_vertex_buffer)
+  {
+    WGPUBufferDescriptor vd = {};
+    vd.usage                = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
+    vd.size                 = sizeof(lines);
+    m_frustum_vertex_buffer = wgpuDeviceCreateBuffer(m_device, &vd);
+    if (!m_frustum_vertex_buffer)
+      return;
+  }
+
+  wgpuQueueWriteBuffer(m_queue, m_frustum_vertex_buffer, 0, lines, sizeof(lines));
+
+  Obb_uniforms u{};
+  fill_mvp_(u.mvp, mvp);
+  u.color[0] = 1.0f;
+  u.color[1] = 0.85f;
+  u.color[2] = 0.15f;
+  u.color[3] = 1.0f;
+  wgpuQueueWriteBuffer(m_queue, m_obb_uniform_buffer, 0, &u, sizeof(u));
+
+  wgpuRenderPassEncoderSetPipeline(pass, pipe);
+  wgpuRenderPassEncoderSetBindGroup(pass, 0, m_obb_bind_group, 0, nullptr);
+  wgpuRenderPassEncoderSetVertexBuffer(pass, 0, m_frustum_vertex_buffer, 0, WGPU_WHOLE_SIZE);
+  wgpuRenderPassEncoderDraw(pass, 24, 1, 0, 0);
 }
 
 WGPUTexture Globe_renderer::create_placeholder_texture_()
