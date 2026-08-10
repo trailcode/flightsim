@@ -16,6 +16,13 @@ enum class Tile_layer
   Elevation,
 };
 
+// Imagery source for Tile_layer::Imagery. Elevation always comes from ArcGIS Terrain3D.
+enum class Basemap
+{
+  WorldImagery, // Esri World Imagery (satellite/aerial)
+  Osm,          // OpenStreetMap standard tile layer
+};
+
 struct Tile_key
 {
   Tile_layer   layer = Tile_layer::Imagery;
@@ -77,6 +84,10 @@ class Tile_cache
   explicit Tile_cache(Http_client& http, std::size_t capacity = 256);
 
   void               set_capacity(std::size_t capacity);
+  // Switches the imagery source; drops cached Imagery entries so stale-provider tiles are not
+  // shown under the new basemap (Elevation entries are unaffected).
+  void               set_basemap(Basemap basemap);
+  Basemap            basemap() const { return m_basemap; }
   Tile_data*         try_get(const Tile_key& key); // nullptr if not Ready; may start fetch
   // Request the desired tile; if not Ready, return nearest Ready ancestor (fallback UVs).
   Tile_render_source find_render_source(const Tile_key& key);
@@ -89,7 +100,7 @@ class Tile_cache
   std::size_t        capacity() const { return m_capacity; }
   std::size_t        entry_count() const { return m_map.size(); }
 
-  static std::string imagery_url(const geo::Tile_id& id);
+  static std::string imagery_url(Basemap basemap, const geo::Tile_id& id);
   static std::string elevation_url(const geo::Tile_id& id);
 
  private:
@@ -101,7 +112,8 @@ class Tile_cache
 
   Http_client&                                           m_http;
   std::size_t                                            m_capacity;
-  std::uint64_t                                          m_frame = 1;
+  std::uint64_t                                          m_frame   = 1;
+  Basemap                                                m_basemap = Basemap::WorldImagery;
   std::unordered_map<Tile_key, Tile_data, Tile_key_hash> m_map;
 };
 } // namespace tiles

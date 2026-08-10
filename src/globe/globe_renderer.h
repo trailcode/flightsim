@@ -51,6 +51,8 @@ class Globe_renderer
   void set_debug_obb_depth_test(bool enabled) { m_debug_obb_depth_test = enabled; }
   void set_lock_tile_set(bool locked);
   void set_lod_multiplier(float m) { m_lod_multiplier = m; }
+  void set_basemap(tiles::Basemap basemap);
+  tiles::Basemap basemap() const { return m_imagery.basemap(); }
 
   // Drop GPU tiles and the imagery HTTP cache; next update() refetches/rebuilds.
   void clear_tiles();
@@ -137,7 +139,7 @@ class Globe_renderer
   double      m_far  = 2.0;
   int         m_mesh_res = 32;
   int         m_min_z    = 0;
-  int         m_max_z    = 18;
+  int         m_max_z    = 22;
   float       m_lod_multiplier = 1.0f;
 
   bool m_debug_draw_obbs          = false;

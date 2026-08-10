@@ -7,8 +7,11 @@ namespace tiles
 {
 namespace
 {
-constexpr const char* c_imagery_base =
+constexpr const char* c_world_imagery_base =
     "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile";
+// See https://www.openstreetmap.org/ tile usage policy: identify with a real User-Agent
+// (Http_client sets one natively) and keep request volume reasonable for casual/dev use.
+constexpr const char* c_osm_base = "https://tile.openstreetmap.org";
 constexpr const char* c_elevation_base =
     "https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer/tile";
 } // namespace
@@ -25,10 +28,36 @@ void Tile_cache::set_capacity(std::size_t capacity)
   evict_();
 }
 
-std::string Tile_cache::imagery_url(const geo::Tile_id& id)
+void Tile_cache::set_basemap(Basemap basemap)
+{
+  if (basemap == m_basemap)
+    return;
+  m_basemap = basemap;
+
+  // Drop cached/in-flight Imagery so the old provider's tiles are not shown under the new one;
+  // Elevation is provider-independent here and stays cached.
+  for (auto it = m_map.begin(); it != m_map.end();)
+  {
+    if (it->first.layer == Tile_layer::Imagery)
+    {
+      cancel_http_(it->second);
+      it = m_map.erase(it);
+    }
+    else
+    {
+      ++it;
+    }
+  }
+}
+
+std::string Tile_cache::imagery_url(Basemap basemap, const geo::Tile_id& id)
 {
   char buf[512];
-  std::snprintf(buf, sizeof(buf), "%s/%d/%d/%d", c_imagery_base, id.z, id.y, id.x);
+  if (basemap == Basemap::Osm)
+    // Standard XYZ: {z}/{x}/{y}.png, row 0 at north (matches this codebase's Tile_id.y).
+    std::snprintf(buf, sizeof(buf), "%s/%d/%d/%d.png", c_osm_base, id.z, id.x, id.y);
+  else
+    std::snprintf(buf, sizeof(buf), "%s/%d/%d/%d", c_world_imagery_base, id.z, id.y, id.x);
   return buf;
 }
 
@@ -106,7 +135,7 @@ void Tile_cache::request(const Tile_key& key)
     return;
 
   const std::string url =
-      (key.layer == Tile_layer::Imagery) ? imagery_url(key.id) : elevation_url(key.id);
+      (key.layer == Tile_layer::Imagery) ? imagery_url(m_basemap, key.id) : elevation_url(key.id);
 
   it->second.http_id =
       m_http.get(url, [this, key](Http_response resp) { on_http_(key, std::move(resp)); });

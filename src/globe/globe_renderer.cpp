@@ -150,6 +150,14 @@ void Globe_renderer::clear_tiles()
   m_stats = {};
 }
 
+void Globe_renderer::set_basemap(tiles::Basemap basemap)
+{
+  if (basemap == m_imagery.basemap())
+    return;
+  m_imagery.set_basemap(basemap); // drops cached Imagery entries for the old provider
+  clear_tiles();                  // GPU textures/meshes also key off the old provider's pixels
+}
+
 void Globe_renderer::set_lock_tile_set(bool locked)
 {
   if (locked && !m_lock_tile_set)
@@ -850,7 +858,7 @@ WGPUTexture Globe_renderer::create_placeholder_texture_()
   td.usage                 = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
   td.dimension             = WGPUTextureDimension_2D;
   td.size                  = {1, 1, 1};
-  td.format                = WGPUTextureFormat_RGBA8Unorm;
+  td.format                = WGPUTextureFormat_RGBA8UnormSrgb;
   td.mipLevelCount         = 1;
   td.sampleCount           = 1;
   WGPUTexture tex          = wgpuDeviceCreateTexture(m_device, &td);
@@ -973,7 +981,10 @@ void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
       td.usage                 = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
       td.dimension             = WGPUTextureDimension_2D;
       td.size                  = {static_cast<std::uint32_t>(image.width), static_cast<std::uint32_t>(image.height), 1};
-      td.format                = WGPUTextureFormat_RGBA8Unorm;
+      // Source bytes (JPEG/PNG) are sRGB-gamma-encoded; an sRGB texture format makes the GPU
+      // linearize them on sample instead of feeding raw gamma-encoded values into shading, which
+      // washes out colors when the swapchain itself is an sRGB format (double gamma encode).
+      td.format                = WGPUTextureFormat_RGBA8UnormSrgb;
       td.mipLevelCount         = 1;
       td.sampleCount           = 1;
       gpu.texture              = wgpuDeviceCreateTexture(m_device, &td);

@@ -376,6 +376,15 @@ int main(int argc, char** argv)
     ImGui::Text("Near/Far %.2f m / %.1f km", renderer.stats().near_m, renderer.stats().far_m / 1000.0);
 
     {
+      static const char* c_basemap_names[] = {"Esri World Imagery", "OpenStreetMap"};
+      int basemap_idx = (renderer.basemap() == tiles::Basemap::Osm) ? 1 : 0;
+      if (ImGui::Combo("Basemap", &basemap_idx, c_basemap_names, IM_ARRAYSIZE(c_basemap_names)))
+        renderer.set_basemap(basemap_idx == 1 ? tiles::Basemap::Osm : tiles::Basemap::WorldImagery);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Switching reloads imagery tiles from the new source.");
+    }
+
+    {
       float lod_mul = renderer.lod_multiplier();
       if (ImGui::SliderFloat("LoD multiplier", &lod_mul, 0.25f, 4.0f, "%.2f"))
         renderer.set_lod_multiplier(lod_mul);
@@ -412,7 +421,10 @@ int main(int argc, char** argv)
 
     ImGui::Separator();
     ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom (under cursor)");
-    ImGui::TextWrapped("Imagery: Esri, Maxar, Earthstar Geographics, GIS User Community");
+    if (renderer.basemap() == tiles::Basemap::Osm)
+      ImGui::TextWrapped("Imagery: (c) OpenStreetMap contributors, https://www.openstreetmap.org/");
+    else
+      ImGui::TextWrapped("Imagery: Esri, Maxar, Earthstar Geographics, GIS User Community");
     ImGui::End();
 
     if (show_demo)

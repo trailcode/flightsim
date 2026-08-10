@@ -21,12 +21,17 @@ Zoom keeps the picked globe point fixed under the original cursor/press position
 
 ## Data sources
 
-| Layer     | URL pattern                                                                                         |
-| --------- | --------------------------------------------------------------------------------------------------- |
-| Imagery   | `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}`      |
-| Elevation | `https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer/tile/{z}/{y}/{x}` |
+The ImGui **Basemap** combo switches the Imagery layer between two sources (Elevation is unaffected):
 
-Attribution: Esri, Maxar, Earthstar Geographics, and the GIS User Community (imagery); Vantor, Airbus DS, USGS, NGA, NASA, CGIAR, GEBCO, and others (elevation). See Esri service terms for production use.
+| Layer               | URL pattern                                                                                         |
+| ------------------- | --------------------------------------------------------------------------------------------------- |
+| Imagery (Esri, default) | `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}`  |
+| Imagery (OpenStreetMap) | `https://tile.openstreetmap.org/{z}/{x}/{y}.png`                                                 |
+| Elevation           | `https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer/tile/{z}/{y}/{x}` |
+
+Switching basemap drops cached/GPU imagery tiles from the previous provider so nothing stale is shown.
+
+Attribution: Esri, Maxar, Earthstar Geographics, and the GIS User Community (Esri imagery); (c) [OpenStreetMap](https://www.openstreetmap.org/) contributors (OSM imagery); Vantor, Airbus DS, USGS, NGA, NASA, CGIAR, GEBCO, and others (elevation). See Esri service terms and the [OSM tile usage policy](https://operations.osmfoundation.org/policies/tiles/) for production use.
 
 ## Tech stack
 
