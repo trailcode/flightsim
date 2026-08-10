@@ -9,7 +9,8 @@
 
 namespace camera
 {
-constexpr double c_default_fovy_rad = 0.7853981633974483; // 45 deg
+constexpr double c_default_fovy_rad     = 0.7853981633974483; // 45 deg
+constexpr double c_min_camera_altitude_m = 3.0;                // closest allowed distance above sea level
 
 // Arcball about ECEF origin; RMB pivots about a picked surface point.
 class Globe_camera
@@ -84,7 +85,7 @@ class Globe_camera
   bool       m_zoom_has_pivot = false;
 
   double m_fovy_rad     = c_default_fovy_rad;
-  double m_min_distance = geo::c_earth_radius + 500.0;
+  double m_min_distance = geo::c_earth_radius + c_min_camera_altitude_m;
   double m_max_distance = geo::c_earth_radius + 2.5e7;
 };
 } // namespace camera
