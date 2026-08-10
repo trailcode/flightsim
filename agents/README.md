@@ -11,7 +11,7 @@ Root markers: [AGENTS.md](../AGENTS.md) / [agents.md](../agents.md).
 | ASCII / `src/` edits     | [conventions/ascii-source.md](conventions/ascii-source.md) — `scripts/check-nonascii-src.ps1`                   |
 | File naming              | [conventions/file-naming.md](conventions/file-naming.md) — broad scope then detail (`decoder_imagery`)          |
 | Tile HTTP concurrency    | [conventions/tile-download.md](conventions/tile-download.md) — `config_download.h`, Workers not pthreads        |
-| C++ style (full)         | [docs/code_style.md](../docs/code_style.md) — bulk `format-src.ps1` discouraged for multi-person / mature trees |
+| C++ style (full)         | [docs/code_style.md](../docs/code_style.md) — improbable `if` / usual `else`; bulk `format-src.ps1` discouraged |
 | Windows native build     | [conventions/windows-build.md](conventions/windows-build.md) — VS 2026 / `Visual Studio 18 2026` / v145         |
 | Docs when UI changes     | [conventions/user-docs-sync.md](conventions/user-docs-sync.md)                                                  |
 | Issue/PR drafts          | [drafts/](drafts/) — [github-drafts.md](conventions/github-drafts.md)                                           |

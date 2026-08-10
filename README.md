@@ -2,7 +2,7 @@
 
 ECEF globe viewer (Google Earth-like foundation for a flight simulator): **CMake**, **Dear ImGui**, **WebGPU**, **GLM**.
 
-Streams ArcGIS **World Imagery** onto a spherical Earth (WGS84 mean radius). Tile LOD uses a quadtree (horizon then frustum cull) and imagery SSE so tile texels aim to match screen pixels; the ImGui **LoD multiplier** sharpens or softens that target. Missing fine tiles fall back to coarser ancestors already in the cache (UV remapped) until the desired level loads. Tile downloads run concurrently (native thread pool / WASM Web Workers; limit in `src/tiles/config_download.h`). Camera uses surface-pick arcball, tilt/spin, and cursor-anchored zoom. **Elevation is off** for now (sea-level meshes). Native Windows is the primary target.
+Streams ArcGIS **World Imagery** onto a spherical Earth (WGS84 mean radius). Tile LOD uses a quadtree (horizon then frustum cull) and imagery SSE so tile texels aim to match screen pixels; the ImGui **LoD multiplier** sharpens or softens that target. Missing fine tiles fall back to coarser ancestors already in the cache (UV remapped) until the desired level loads. The ImGui panel reports selection, **tile cache** (entries / ready / loading / failed / MB), and GPU tile counts. Tile downloads run concurrently (native thread pool / WASM Web Workers; limit in `src/tiles/config_download.h`). Camera uses surface-pick arcball, tilt/spin, and cursor-anchored zoom. **Elevation is off** for now (sea-level meshes). Native Windows is the primary target.
 
 NuGet supplies GLFW on MSVC; ImGui/GLM/stb are vendored under `third_party/`. WebGPU and Esri LERC come from FetchContent.
 
@@ -38,7 +38,7 @@ Attribution: Esri, Maxar, Earthstar Geographics, and the GIS User Community (ima
 | GLFW (native) | NuGet via CMake (MSVC) |
 | WebGPU | FetchContent → WebGPU-distribution (`WGPU` default, optional `DAWN`) |
 | LERC | FetchContent → Esri/lerc |
-| HTTP | WinHTTP (native) / `emscripten_fetch` (WASM) |
+| HTTP | WinHTTP (native) / Web Workers + `fetch` (WASM) |
 | Google Test (native) | FetchContent → `flightsim_tests` |
 
 ### ImGui Emscripten HiDPI patch
@@ -95,7 +95,7 @@ cmake --build build-em
 python -m http.server 8000 --directory build-em
 ```
 
-Open **http://localhost:8000/flightsim.html** — that is the generated page (`emcc` fills in the shell). Use a browser with WebGPU enabled (recent Chrome/Edge). Tile fetches use the browser (`emscripten_fetch`) against ArcGIS CDN (CORS).
+Open **http://localhost:8000/flightsim.html** — that is the generated page (`emcc` fills in the shell). Use a browser with WebGPU enabled (recent Chrome/Edge). The Wasm link uses **ASYNCIFY** so emdawn `WaitAny` can resolve `requestAdapter` / `requestDevice` (Release link can take a minute or two on `wasm-opt`). Tile fetches use browser Web Workers + `fetch` against ArcGIS CDN (CORS).
 
 ### Remote / LAN access (WebGPU secure context)
 

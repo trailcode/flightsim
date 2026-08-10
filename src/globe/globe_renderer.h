@@ -17,14 +17,21 @@ namespace globe
 {
 struct Globe_stats
 {
-  int lod_level_min  = 0;
-  int lod_level_max  = 0;
-  int tiles_drawn    = 0;
-  int tiles_loading  = 0;
-  int tiles_ready    = 0;
-  int tiles_visible  = 0;
-  int culled_horizon = 0;
-  int culled_frustum = 0;
+  int         lod_level_min     = 0;
+  int         lod_level_max     = 0;
+  int         tiles_drawn       = 0;
+  int         tiles_loading     = 0;
+  int         tiles_ready       = 0;
+  int         tiles_visible     = 0;
+  int         culled_horizon    = 0;
+  int         culled_frustum    = 0;
+  int         cache_capacity    = 0;
+  int         cache_entries     = 0;
+  int         cache_ready       = 0;
+  int         cache_loading     = 0;
+  int         cache_failed      = 0;
+  int         gpu_tiles         = 0;
+  std::size_t cache_ready_bytes = 0;
 };
 
 // Streams ArcGIS World Imagery into sea-level ECEF tile meshes (elevation off for now).
@@ -113,7 +120,7 @@ class Globe_renderer
   int             m_viewport_h = 0;
 
   tiles::Http_client m_http;
-  tiles::Tile_cache  m_imagery{m_http, 384};
+  tiles::Tile_cache  m_imagery{m_http, 2048};
 
   std::unordered_map<geo::Tile_id, Gpu_tile, geo::Tile_id_hash> m_gpu_tiles;
   std::vector<geo::Tile_id>                                     m_visible;

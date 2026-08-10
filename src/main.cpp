@@ -369,6 +369,10 @@ int main(int argc, char** argv)
     ImGui::Text("Tiles drawn %d  ready %d/%d  loading %d  cull H/F %d/%d", renderer.stats().tiles_drawn,
                 renderer.stats().tiles_ready, renderer.stats().tiles_visible, renderer.stats().tiles_loading,
                 renderer.stats().culled_horizon, renderer.stats().culled_frustum);
+    ImGui::Text("Cache %d/%d  ready %d  loading %d  failed %d  (%.1f MB)", renderer.stats().cache_entries,
+                renderer.stats().cache_capacity, renderer.stats().cache_ready, renderer.stats().cache_loading,
+                renderer.stats().cache_failed, renderer.stats().cache_ready_bytes / (1024.0 * 1024.0));
+    ImGui::Text("GPU tiles %d", renderer.stats().gpu_tiles);
 
     {
       float lod_mul = renderer.lod_multiplier();
@@ -555,8 +559,12 @@ WGPUAdapter request_adapter_(wgpu::Instance& instance)
 
   wgpu::Future wait_adapter_func{
       instance.RequestAdapter(&adapter_options, wgpu::CallbackMode::WaitAnyOnly, on_request_adapter)};
-  wgpu::WaitStatus wait_status_adapter = instance.WaitAny(wait_adapter_func, UINT64_MAX);
-  IM_ASSERT(acquired_adapter != nullptr && wait_status_adapter == wgpu::WaitStatus::Success && "Error on Adapter request");
+  const wgpu::WaitStatus wait_status_adapter = instance.WaitAny(wait_adapter_func, UINT64_MAX);
+  if (acquired_adapter == nullptr || wait_status_adapter != wgpu::WaitStatus::Success)
+  {
+    std::fprintf(stderr, "WebGPU RequestAdapter failed (wait_status=%d)\n", (int)wait_status_adapter);
+    return nullptr;
+  }
   return acquired_adapter.MoveToCHandle();
 }
 
@@ -585,8 +593,12 @@ WGPUDevice request_device_(wgpu::Instance& instance, wgpu::Adapter& adapter)
   };
 
   wgpu::Future     wait_device_func{adapter.RequestDevice(&device_desc, wgpu::CallbackMode::WaitAnyOnly, on_request_device)};
-  wgpu::WaitStatus wait_status_device = instance.WaitAny(wait_device_func, UINT64_MAX);
-  IM_ASSERT(acquired_device != nullptr && wait_status_device == wgpu::WaitStatus::Success && "Error on Device request");
+  const wgpu::WaitStatus wait_status_device = instance.WaitAny(wait_device_func, UINT64_MAX);
+  if (acquired_device == nullptr || wait_status_device != wgpu::WaitStatus::Success)
+  {
+    std::fprintf(stderr, "WebGPU RequestDevice failed (wait_status=%d)\n", (int)wait_status_device);
+    return nullptr;
+  }
   return acquired_device.MoveToCHandle();
 }
 #elif defined(IMGUI_IMPL_WEBGPU_BACKEND_WGPU)
@@ -649,8 +661,13 @@ bool init_wgpu_(GLFWwindow* window)
   wgpu::Instance instance                       = wgpu::CreateInstance(&instance_desc);
 
   wgpu::Adapter adapter = request_adapter_(instance);
+  if (!adapter)
+    return false;
+
   ImGui_ImplWGPU_DebugPrintAdapterInfo(adapter.Get());
   g_device = request_device_(instance, adapter);
+  if (!g_device)
+    return false;
 
 #ifdef __EMSCRIPTEN__
   wgpu::EmscriptenSurfaceSourceCanvasHTMLSelector canvas_desc = {};

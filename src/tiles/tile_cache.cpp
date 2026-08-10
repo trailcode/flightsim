@@ -39,7 +39,13 @@ std::string Tile_cache::elevation_url(const geo::Tile_id& id)
   return buf;
 }
 
-void Tile_cache::touch_(const Tile_key& key)
+void Tile_cache::touch_(Tile_data& data)
+{
+  data.last_used = m_frame;
+}
+
+#if 0 // Previous strategy: classic LRU list (front = most recent, evict from back).
+void Tile_cache::touch_lru_(const Tile_key& key)
 {
   auto it = m_lru_it.find(key);
   if (it != m_lru_it.end())
@@ -55,7 +61,7 @@ void Tile_cache::touch_(const Tile_key& key)
   }
 }
 
-void Tile_cache::evict_()
+void Tile_cache::evict_lru_()
 {
   while (m_map.size() > m_capacity && !m_lru.empty())
   {
@@ -63,13 +69,11 @@ void Tile_cache::evict_()
     auto           mit    = m_map.find(victim);
     if (mit != m_map.end() && mit->second.status == Tile_status::Loading)
     {
-      // Skip in-flight; move to front temporarily.
       m_lru.pop_back();
       m_lru.push_front(victim);
       m_lru_it[victim] = m_lru.begin();
       if (m_map.size() <= m_capacity)
         break;
-      // If everything is loading, stop.
       bool only_loading = true;
       for (const auto& kv : m_map)
       {
@@ -88,6 +92,53 @@ void Tile_cache::evict_()
     m_map.erase(victim);
   }
 }
+#endif
+
+// Frame-stamp eviction: drop Failed first, then Ready with the oldest last_used.
+// Never evict Loading. Tiles touched this frame (visible / fallback chain) stay.
+void Tile_cache::evict_()
+{
+  while (m_map.size() > m_capacity)
+  {
+    auto            victim = m_map.end();
+    std::uint64_t   best_age = UINT64_MAX;
+    bool            prefer_failed = false;
+
+    for (auto it = m_map.begin(); it != m_map.end(); ++it)
+    {
+      if (it->second.status == Tile_status::Loading)
+        continue;
+
+      const bool failed = (it->second.status == Tile_status::Failed);
+      if (victim == m_map.end())
+      {
+        victim        = it;
+        best_age      = it->second.last_used;
+        prefer_failed = failed;
+        continue;
+      }
+
+      if (failed && !prefer_failed)
+      {
+        victim        = it;
+        best_age      = it->second.last_used;
+        prefer_failed = true;
+        continue;
+      }
+
+      if (failed == prefer_failed && it->second.last_used < best_age)
+      {
+        victim   = it;
+        best_age = it->second.last_used;
+      }
+    }
+
+    if (victim == m_map.end())
+      break; // only Loading left
+
+    m_map.erase(victim);
+  }
+}
 
 void Tile_cache::request(const Tile_key& key)
 {
@@ -96,15 +147,15 @@ void Tile_cache::request(const Tile_key& key)
   {
     if (it->second.status == Tile_status::Ready || it->second.status == Tile_status::Loading)
     {
-      touch_(key);
+      touch_(it->second);
       return;
     }
   }
 
   Tile_data data;
   data.status = Tile_status::Loading;
-  m_map[key]  = std::move(data);
-  touch_(key);
+  touch_(data);
+  m_map[key] = std::move(data);
   evict_();
 
   const std::string url =
@@ -118,7 +169,7 @@ Tile_data* Tile_cache::peek_ready_(const Tile_key& key)
   auto it = m_map.find(key);
   if (it == m_map.end() || it->second.status != Tile_status::Ready)
     return nullptr;
-  touch_(key);
+  touch_(it->second);
   return &it->second;
 }
 
@@ -130,7 +181,7 @@ Tile_data* Tile_cache::try_get(const Tile_key& key)
     request(key);
     return nullptr;
   }
-  touch_(key);
+  touch_(it->second);
   if (it->second.status == Tile_status::Ready)
     return &it->second;
   if (it->second.status == Tile_status::Failed || it->second.status == Tile_status::Missing)
@@ -195,18 +246,45 @@ void Tile_cache::on_http_(Tile_key key, Http_response resp)
     it->second.status = Tile_status::Failed;
     it->second.bytes.clear();
   }
-  touch_(key);
+  touch_(it->second);
 }
 
 void Tile_cache::poll()
 {
+  ++m_frame;
+  if (m_frame == 0)
+    m_frame = 1;
   m_http.poll();
 }
 
 void Tile_cache::clear()
 {
   m_map.clear();
-  m_lru.clear();
-  m_lru_it.clear();
+}
+
+Tile_cache_stats Tile_cache::stats() const
+{
+  Tile_cache_stats s;
+  s.capacity = static_cast<int>(m_capacity);
+  s.entries  = static_cast<int>(m_map.size());
+  for (const auto& kv : m_map)
+  {
+    switch (kv.second.status)
+    {
+    case Tile_status::Ready:
+      ++s.ready;
+      s.ready_bytes += kv.second.bytes.size();
+      break;
+    case Tile_status::Loading:
+      ++s.loading;
+      break;
+    case Tile_status::Failed:
+      ++s.failed;
+      break;
+    case Tile_status::Missing:
+      break;
+    }
+  }
+  return s;
 }
 } // namespace tiles

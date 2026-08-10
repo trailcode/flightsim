@@ -152,7 +152,8 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Emscripten")
     "${EMGUI_EMSCRIPTEN_GLFW3}"
     "-sALLOW_MEMORY_GROWTH=1"
     "-sNO_EXIT_RUNTIME=0"
-    "-sASSERTIONS=1"
+    # emdawn WaitAny (RequestAdapter/Device) needs async imports. Required for browser.
+    # (JSPI is faster to link but still experimental / not everywhere.)
     "-sASYNCIFY=1"
     # Tile HTTP: Web Workers + fetch (Http_client). No pthreads / -sFETCH.
     "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString']"
@@ -162,9 +163,11 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Emscripten")
 
   if(CMAKE_BUILD_TYPE STREQUAL "Release")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fexceptions -O3")
+    list(APPEND _em_common_link "-sASSERTIONS=0")
   else()
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fexceptions -gsource-map -O0")
     list(APPEND _em_common_link
+      "-sASSERTIONS=1"
       "-gsource-map"
       "--source-map-base" "http://localhost:8000/")
   endif()

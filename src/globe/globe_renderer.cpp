@@ -243,6 +243,15 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
 
   m_stats.tiles_loading = loading;
   m_stats.tiles_ready   = ready;
+
+  const tiles::Tile_cache_stats cache = m_imagery.stats();
+  m_stats.cache_capacity    = cache.capacity;
+  m_stats.cache_entries     = cache.entries;
+  m_stats.cache_ready       = cache.ready;
+  m_stats.cache_loading     = cache.loading;
+  m_stats.cache_failed      = cache.failed;
+  m_stats.cache_ready_bytes = cache.ready_bytes;
+  m_stats.gpu_tiles         = static_cast<int>(m_gpu_tiles.size());
 }
 
 void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect)

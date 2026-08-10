@@ -155,17 +155,15 @@ std::vector<geo::Tile_id> select_tiles(const Tile_select_params& params, Tile_se
   ctx.stats       = &local;
 
   // Web Mercator has 1x1 at level 0. If min_z > 0, start with the full set at min_z.
-  if (min_z == 0)
-  {
-    visit_tile_(geo::Tile_id{0, 0, 0}, ctx);
-  }
-  else
+  if (min_z != 0)
   {
     const int n = geo::tile_count_at_level(min_z);
     for (int y = 0; y < n; ++y)
       for (int x = 0; x < n; ++x)
         visit_tile_(geo::Tile_id{min_z, y, x}, ctx);
   }
+  else
+    visit_tile_(geo::Tile_id{0, 0, 0}, ctx);
 
   // Never return an empty set when the camera looks at the globe (close-up over-cull guard).
   if (selected.empty())
