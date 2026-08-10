@@ -44,57 +44,20 @@ void Tile_cache::touch_(Tile_data& data)
   data.last_used = m_frame;
 }
 
-#if 0 // Previous strategy: classic LRU list (front = most recent, evict from back).
-void Tile_cache::touch_lru_(const Tile_key& key)
+void Tile_cache::cancel_http_(Tile_data& data)
 {
-  auto it = m_lru_it.find(key);
-  if (it != m_lru_it.end())
-  {
-    m_lru.erase(it->second);
-    m_lru.push_front(key);
-    it->second = m_lru.begin();
-  }
-  else
-  {
-    m_lru.push_front(key);
-    m_lru_it.emplace(key, m_lru.begin());
-  }
+  if (data.http_id == 0)
+    return;
+  m_http.cancel(data.http_id);
+  data.http_id = 0;
 }
 
-void Tile_cache::evict_lru_()
-{
-  while (m_map.size() > m_capacity && !m_lru.empty())
-  {
-    const Tile_key victim = m_lru.back();
-    auto           mit    = m_map.find(victim);
-    if (mit != m_map.end() && mit->second.status == Tile_status::Loading)
-    {
-      m_lru.pop_back();
-      m_lru.push_front(victim);
-      m_lru_it[victim] = m_lru.begin();
-      if (m_map.size() <= m_capacity)
-        break;
-      bool only_loading = true;
-      for (const auto& kv : m_map)
-      {
-        if (kv.second.status != Tile_status::Loading)
-        {
-          only_loading = false;
-          break;
-        }
-      }
-      if (only_loading)
-        break;
-      continue;
-    }
-    m_lru.pop_back();
-    m_lru_it.erase(victim);
-    m_map.erase(victim);
-  }
-}
+#if 0 // Previous strategy: classic LRU list (front = most recent, evict from back).
+void Tile_cache::touch_lru_(const Tile_key& key) { /* ... */ }
+void Tile_cache::evict_lru_() { /* ... */ }
 #endif
 
-// Evict by last access (last_used): oldest first. Never drop Loading.
+// Evict by last access (last_used): oldest first. Loading entries are cancelled then dropped.
 void Tile_cache::evict_()
 {
   while (m_map.size() > m_capacity)
@@ -104,9 +67,6 @@ void Tile_cache::evict_()
 
     for (auto it = m_map.begin(); it != m_map.end(); ++it)
     {
-      if (it->second.status == Tile_status::Loading)
-        continue;
-
       if (victim == m_map.end() || it->second.last_used < best_age)
       {
         victim   = it;
@@ -115,8 +75,9 @@ void Tile_cache::evict_()
     }
 
     if (victim == m_map.end())
-      break; // only Loading left
+      break;
 
+    cancel_http_(victim->second);
     m_map.erase(victim);
   }
 }
@@ -139,10 +100,16 @@ void Tile_cache::request(const Tile_key& key)
   m_map[key] = std::move(data);
   evict_();
 
+  // Re-find: eviction may have run (should not remove the key we just inserted if capacity > 0).
+  it = m_map.find(key);
+  if (it == m_map.end())
+    return;
+
   const std::string url =
       (key.layer == Tile_layer::Imagery) ? imagery_url(key.id) : elevation_url(key.id);
 
-  m_http.get(url, [this, key](Http_response resp) { on_http_(key, std::move(resp)); });
+  it->second.http_id =
+      m_http.get(url, [this, key](Http_response resp) { on_http_(key, std::move(resp)); });
 }
 
 Tile_data* Tile_cache::peek_ready_(const Tile_key& key)
@@ -217,6 +184,14 @@ void Tile_cache::on_http_(Tile_key key, Http_response resp)
   if (it == m_map.end())
     return;
 
+  it->second.http_id = 0;
+
+  if (resp.error == "cancelled")
+  {
+    m_map.erase(it);
+    return;
+  }
+
   if (resp.status == 200 && !resp.body.empty() && resp.error.empty())
   {
     it->second.status = Tile_status::Ready;
@@ -238,8 +213,26 @@ void Tile_cache::poll()
   m_http.poll();
 }
 
+void Tile_cache::cancel_unneeded_downloads()
+{
+  for (auto it = m_map.begin(); it != m_map.end();)
+  {
+    if (it->second.status == Tile_status::Loading && it->second.last_used < m_frame)
+    {
+      cancel_http_(it->second);
+      it = m_map.erase(it);
+    }
+    else
+    {
+      ++it;
+    }
+  }
+}
+
 void Tile_cache::clear()
 {
+  for (auto& kv : m_map)
+    cancel_http_(kv.second);
   m_map.clear();
 }
 

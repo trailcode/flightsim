@@ -273,6 +273,32 @@ void Http_client::enqueue_completion(std::uint64_t id, Http_response response, H
   m_completed.push_back(std::move(pending));
 }
 
+void Http_client::cancel(std::uint64_t request_id)
+{
+  if (request_id == 0 || m_shutdown)
+    return;
+  std::lock_guard<std::mutex> lock(m_mutex);
+  m_cancelled.insert(request_id);
+}
+
+bool Http_client::take_cancelled_(std::uint64_t id)
+{
+  std::lock_guard<std::mutex> lock(m_mutex);
+  auto                        it = m_cancelled.find(id);
+  if (it == m_cancelled.end())
+    return false;
+  m_cancelled.erase(it);
+  return true;
+}
+
+void Http_client::complete_cancelled_(std::uint64_t id, Http_callback callback)
+{
+  Http_response resp;
+  resp.request_id = id;
+  resp.error      = "cancelled";
+  enqueue_completion(id, std::move(resp), std::move(callback));
+}
+
 std::uint64_t Http_client::get(const std::string& url, Http_callback callback)
 {
   if (m_shutdown)
@@ -318,15 +344,41 @@ void Http_client::pump_wasm_()
 {
   while (!m_queued.empty())
   {
-    Work_item& front = m_queued.front();
-    if (!flightsim_http_worker_try_start(static_cast<double>(front.id), front.url.c_str()))
-      break;
+    Work_item item = std::move(m_queued.front());
     m_queued.pop_front();
+
+    if (take_cancelled_(item.id))
+    {
+      Http_callback cb;
+      auto          it = m_callbacks.find(item.id);
+      if (it != m_callbacks.end())
+      {
+        cb = std::move(it->second);
+        m_callbacks.erase(it);
+      }
+      complete_cancelled_(item.id, std::move(cb));
+      continue;
+    }
+
+    if (!flightsim_http_worker_try_start(static_cast<double>(item.id), item.url.c_str()))
+    {
+      m_queued.push_front(std::move(item));
+      break;
+    }
   }
 }
 
 void Http_client::on_worker_done_(int /*slot*/, std::uint64_t id, int status, bool ok)
 {
+  // In-flight cancel: drop result, skip callback (cache entry already removed).
+  if (take_cancelled_(id))
+  {
+    flightsim_http_result_copy_and_clear(static_cast<double>(id), nullptr);
+    m_callbacks.erase(id);
+    pump_wasm_();
+    return;
+  }
+
   Http_callback cb;
   {
     auto it = m_callbacks.find(id);
@@ -382,8 +434,22 @@ void Http_client::worker_main_()
       m_work.pop_front();
     }
 
+    if (take_cancelled_(item.id))
+    {
+      complete_cancelled_(item.id, std::move(item.callback));
+      continue;
+    }
+
     Http_response resp = winhttp_get_(item.url);
     resp.request_id    = item.id;
+
+    // Cancelled while in flight: discard body, still complete so the cache can drop the entry.
+    if (take_cancelled_(item.id))
+    {
+      complete_cancelled_(item.id, std::move(item.callback));
+      continue;
+    }
+
     enqueue_completion(item.id, std::move(resp), std::move(item.callback));
   }
 }

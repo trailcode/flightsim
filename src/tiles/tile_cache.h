@@ -47,6 +47,7 @@ struct Tile_data
 {
   Tile_status               status    = Tile_status::Missing;
   std::uint64_t             last_used = 0; // access stamp (older = smaller); see Tile_cache::touch_
+  std::uint64_t             http_id   = 0; // Http_client request id while Loading
   std::vector<std::uint8_t> bytes;
 };
 
@@ -81,7 +82,9 @@ class Tile_cache
   Tile_render_source find_render_source(const Tile_key& key);
   void               request(const Tile_key& key);
   void               poll(); // Advances frame stamp, then drains HTTP completions.
-  void               clear(); // Drop all entries (Ready/Loading/Failed); in-flight HTTP is ignored on completion.
+  // After visible tiles are touched: cancel Loading downloads not used this frame.
+  void               cancel_unneeded_downloads();
+  void               clear(); // Drop all entries; cancels in-flight / queued HTTP.
   Tile_cache_stats   stats() const;
   std::size_t        capacity() const { return m_capacity; }
   std::size_t        entry_count() const { return m_map.size(); }
@@ -92,6 +95,7 @@ class Tile_cache
  private:
   void       touch_(Tile_data& data);
   void       evict_();
+  void       cancel_http_(Tile_data& data);
   void       on_http_(Tile_key key, Http_response resp);
   Tile_data* peek_ready_(const Tile_key& key);
 

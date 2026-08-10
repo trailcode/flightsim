@@ -244,6 +244,8 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
   m_stats.tiles_loading = loading;
   m_stats.tiles_ready   = ready;
 
+  m_imagery.cancel_unneeded_downloads();
+
   const tiles::Tile_cache_stats cache = m_imagery.stats();
   m_stats.cache_capacity    = cache.capacity;
   m_stats.cache_entries     = cache.entries;
