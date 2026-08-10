@@ -52,6 +52,7 @@ double Globe_camera::look_at_lat() const
   // Prefer surface/target pick when target is away from Earth center; else eye nadir.
   if (glm::length(m_target) > geo::c_earth_radius * 0.1)
     return geo::ecef_to_geodetic(m_target).lat_rad;
+
   return eye_lat();
 }
 
@@ -59,6 +60,7 @@ double Globe_camera::look_at_lon() const
 {
   if (glm::length(m_target) > geo::c_earth_radius * 0.1)
     return geo::ecef_to_geodetic(m_target).lon_rad;
+
   return eye_lon();
 }
 
