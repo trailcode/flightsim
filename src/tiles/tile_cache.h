@@ -46,7 +46,7 @@ enum class Tile_status
 struct Tile_data
 {
   Tile_status               status    = Tile_status::Missing;
-  std::uint64_t             last_used = 0; // frame stamp from Tile_cache::poll / touch
+  std::uint64_t             last_used = 0; // access stamp (older = smaller); see Tile_cache::touch_
   std::vector<std::uint8_t> bytes;
 };
 

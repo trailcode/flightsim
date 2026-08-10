@@ -94,39 +94,20 @@ void Tile_cache::evict_lru_()
 }
 #endif
 
-// Frame-stamp eviction: drop Failed first, then Ready with the oldest last_used.
-// Never evict Loading. Tiles touched this frame (visible / fallback chain) stay.
+// Evict by last access (last_used): oldest first. Never drop Loading.
 void Tile_cache::evict_()
 {
   while (m_map.size() > m_capacity)
   {
-    auto            victim = m_map.end();
-    std::uint64_t   best_age = UINT64_MAX;
-    bool            prefer_failed = false;
+    auto          victim   = m_map.end();
+    std::uint64_t best_age = UINT64_MAX;
 
     for (auto it = m_map.begin(); it != m_map.end(); ++it)
     {
       if (it->second.status == Tile_status::Loading)
         continue;
 
-      const bool failed = (it->second.status == Tile_status::Failed);
-      if (victim == m_map.end())
-      {
-        victim        = it;
-        best_age      = it->second.last_used;
-        prefer_failed = failed;
-        continue;
-      }
-
-      if (failed && !prefer_failed)
-      {
-        victim        = it;
-        best_age      = it->second.last_used;
-        prefer_failed = true;
-        continue;
-      }
-
-      if (failed == prefer_failed && it->second.last_used < best_age)
+      if (victim == m_map.end() || it->second.last_used < best_age)
       {
         victim   = it;
         best_age = it->second.last_used;
