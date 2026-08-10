@@ -373,6 +373,7 @@ int main(int argc, char** argv)
                 renderer.stats().cache_capacity, renderer.stats().cache_ready, renderer.stats().cache_loading,
                 renderer.stats().cache_failed, renderer.stats().cache_ready_bytes / (1024.0 * 1024.0));
     ImGui::Text("GPU tiles %d", renderer.stats().gpu_tiles);
+    ImGui::Text("Near/Far %.2f m / %.1f km", renderer.stats().near_m, renderer.stats().far_m / 1000.0);
 
     {
       float lod_mul = renderer.lod_multiplier();

@@ -25,6 +25,8 @@ struct Globe_stats
   int         tiles_visible     = 0;
   int         culled_horizon    = 0;
   int         culled_frustum    = 0;
+  double      near_m            = 0.0;
+  double      far_m             = 0.0;
   int         cache_capacity    = 0;
   int         cache_entries     = 0;
   int         cache_ready       = 0;
@@ -93,6 +95,10 @@ class Globe_renderer
   void        draw_obb_debug_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
   void        capture_lock_frustum_(const camera::Globe_camera& cam, float aspect);
   void        draw_lock_frustum_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
+  // Tighten near/far to the currently selected tile set (cheap: reuses OBBs already made for
+  // culling, dot product per corner). Falls back to the altitude heuristic when nothing is visible.
+  void        compute_near_far_(const camera::Globe_camera& cam);
+  glm::dmat4  active_projection_(const camera::Globe_camera& cam, float aspect) const;
 
   WGPUDevice          m_device{nullptr};
   WGPUQueue           m_queue{nullptr};
@@ -127,6 +133,8 @@ class Globe_renderer
 
   glm::vec4   m_clear_color{0.0f, 0.0f, 0.0f, 1.0f};
   Globe_stats m_stats{};
+  double      m_near = 1.0;
+  double      m_far  = 2.0;
   int         m_mesh_res = 32;
   int         m_min_z    = 0;
   int         m_max_z    = 18;

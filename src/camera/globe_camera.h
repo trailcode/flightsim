@@ -36,7 +36,10 @@ class Globe_camera
   glm::dvec3 target_ecef() const { return m_target; }
   glm::dvec3 up_ecef() const { return m_up; }
   glm::dmat4 view_matrix() const;
+  // Altitude-heuristic near/far (used for picking and before any tiles are known).
   glm::dmat4 projection_matrix(double aspect) const;
+  // Explicit near/far in meters (e.g. tightened to the current tile set); near/far are clamped sane.
+  glm::dmat4 projection_matrix(double aspect, double near_m, double far_m) const;
 
   void arcball(double prev_x, double prev_y, double curr_x, double curr_y, double viewport_w, double viewport_h);
 

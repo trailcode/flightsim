@@ -85,6 +85,13 @@ glm::dmat4 Globe_camera::projection_matrix(double aspect) const
   return glm::perspective(m_fovy_rad, aspect, near_, far_);
 }
 
+glm::dmat4 Globe_camera::projection_matrix(double aspect, double near_m, double far_m) const
+{
+  const double near_ = std::max(0.01, near_m);
+  const double far_  = std::max(near_ * 1.01, far_m);
+  return glm::perspective(m_fovy_rad, aspect, near_, far_);
+}
+
 void Globe_camera::orthonormalize_up_()
 {
   const glm::dvec3 forward = glm::normalize(m_target - m_eye);

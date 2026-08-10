@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -244,6 +245,10 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
   m_stats.tiles_loading = loading;
   m_stats.tiles_ready   = ready;
 
+  compute_near_far_(cam);
+  m_stats.near_m = m_near;
+  m_stats.far_m  = m_far;
+
   m_imagery.cancel_unneeded_downloads();
 
   const tiles::Tile_cache_stats cache = m_imagery.stats();
@@ -254,6 +259,61 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
   m_stats.cache_failed      = cache.failed;
   m_stats.cache_ready_bytes = cache.ready_bytes;
   m_stats.gpu_tiles         = static_cast<int>(m_gpu_tiles.size());
+}
+
+// The near/far actually used for a draw call this frame: tightened to the visible tile set when
+// available (set by compute_near_far_ in update()), else the camera's altitude-heuristic default.
+glm::dmat4 Globe_renderer::active_projection_(const camera::Globe_camera& cam, float aspect) const
+{
+  const float a = aspect > 0.0f ? aspect : 1.0f;
+  return cam.projection_matrix(a, m_near, m_far);
+}
+
+void Globe_renderer::compute_near_far_(const camera::Globe_camera& cam)
+{
+  const glm::dvec3 eye     = cam.eye_ecef();
+  const glm::dvec3 forward = glm::normalize(cam.target_ecef() - eye);
+
+  double min_z = std::numeric_limits<double>::max();
+  double max_z = 0.0;
+
+  auto consider = [&](const glm::dvec3& corner)
+  {
+    const double z = glm::dot(corner - eye, forward); // view-space depth along look direction
+    if (z <= 0.0)
+      return; // behind the eye; irrelevant to near/far
+    min_z = std::min(min_z, z);
+    max_z = std::max(max_z, z);
+  };
+
+  for (const geo::Tile_id& id : m_visible)
+  {
+    const Tile_obb obb = make_tile_obb(id);
+    for (const glm::dvec3& corner : obb.corners)
+      consider(corner);
+  }
+
+  // Keep the frozen frustum wireframe (Lock tile set) from clipping if the camera has since
+  // moved farther from the tiles it was captured against.
+  if (m_draw_lock_frustum)
+  {
+    for (const glm::dvec3& corner : m_lock_frustum_corners)
+      consider(corner);
+  }
+
+  if (max_z <= 0.0 || min_z == std::numeric_limits<double>::max())
+  {
+    // Nothing selected yet (e.g. first frame): fall back to the altitude heuristic.
+    const double alt = cam.range();
+    m_near = std::max(0.05, std::min(alt * 0.02, alt * 0.25));
+    m_far  = std::max(m_near * 100.0, glm::length(eye) + geo::c_earth_radius * 2.0);
+    return;
+  }
+
+  // Margin: OBBs are axis boxes around a curved tile surface and debug wireframes draw slightly
+  // outside them, so pad both planes rather than clip exactly at the tile set's extent.
+  m_near = std::max(0.05, min_z * 0.5);
+  m_far  = std::max(max_z * 1.5, m_near * 2.0);
 }
 
 void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect)
@@ -275,7 +335,7 @@ void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera
   const glm::dvec3 target = cam.target_ecef();
   const glm::dvec3 up     = cam.up_ecef();
   const glm::dmat4 view   = glm::lookAt(glm::dvec3(0.0), target - eye, up);
-  const glm::dmat4 proj   = cam.projection_matrix(aspect > 0.0f ? aspect : 1.0f);
+  const glm::dmat4 proj   = active_projection_(cam, aspect);
 
   wgpuRenderPassEncoderSetPipeline(pass, m_pipeline);
 
@@ -650,7 +710,7 @@ void Globe_renderer::draw_obb_debug_(WGPURenderPassEncoder pass, const camera::G
   const glm::dvec3 target = cam.target_ecef();
   const glm::dvec3 up     = cam.up_ecef();
   const glm::dmat4 view   = glm::lookAt(glm::dvec3(0.0), target - eye, up);
-  const glm::dmat4 proj   = cam.projection_matrix(aspect > 0.0f ? aspect : 1.0f);
+  const glm::dmat4 proj   = active_projection_(cam, aspect);
   const glm::dmat4 mvp    = proj * view;
 
   std::vector<Obb_vertex> lines;
@@ -745,7 +805,7 @@ void Globe_renderer::draw_lock_frustum_(WGPURenderPassEncoder pass, const camera
   const glm::dvec3 target = cam.target_ecef();
   const glm::dvec3 up     = cam.up_ecef();
   const glm::dmat4 view   = glm::lookAt(glm::dvec3(0.0), target - eye, up);
-  const glm::dmat4 proj   = cam.projection_matrix(aspect > 0.0f ? aspect : 1.0f);
+  const glm::dmat4 proj   = active_projection_(cam, aspect);
   const glm::dmat4 mvp    = proj * view;
 
   Obb_vertex lines[24];
