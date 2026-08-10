@@ -78,9 +78,9 @@ glm::dmat4 Globe_camera::view_matrix() const
 
 glm::dmat4 Globe_camera::projection_matrix(double aspect) const
 {
-  const double alt   = range();
-  // Keep near plane well inside the altitude so close surface tiles are not clipped away.
-  const double near_ = std::max(0.1, std::min(alt * 0.05, alt * 0.5));
+  const double alt = range();
+  // Soft near plane when close so sea-level tiles under the camera are not clipped away.
+  const double near_ = std::max(0.05, std::min(alt * 0.02, alt * 0.25));
   const double far_  = std::max(near_ * 100.0, glm::length(m_eye) + geo::c_earth_radius * 2.0);
   return glm::perspective(m_fovy_rad, aspect, near_, far_);
 }

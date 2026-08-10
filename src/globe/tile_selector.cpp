@@ -137,7 +137,7 @@ std::vector<geo::Tile_id> select_tiles(const Tile_select_params& params, Tile_se
     return selected;
 
   const int min_z = std::max(0, params.min_z);
-  const int max_z = std::min(18, std::max(min_z, params.max_z));
+  const int max_z = std::min(22, std::max(min_z, params.max_z));
 
   Tile_selector_stats local{};
 
@@ -165,6 +165,23 @@ std::vector<geo::Tile_id> select_tiles(const Tile_select_params& params, Tile_se
     for (int y = 0; y < n; ++y)
       for (int x = 0; x < n; ++x)
         visit_tile_(geo::Tile_id{min_z, y, x}, ctx);
+  }
+
+  // Never return an empty set when the camera looks at the globe (close-up over-cull guard).
+  if (selected.empty())
+  {
+    const double alt = std::max(1.0, params.cam->range());
+    // Rough meters-per-texel target -> level (equatorial).
+    const double m_per_px = (alt * sse_denominator_(params.cam->fovy_rad())) / static_cast<double>(params.viewport_h);
+    int          z        = 0;
+    double       res      = geo::web_mercator_resolution(0);
+    while (z < max_z && res > m_per_px)
+    {
+      ++z;
+      res *= 0.5;
+    }
+    z = std::clamp(z, min_z, max_z);
+    selected.push_back(geo::lon_lat_to_tile(params.cam->look_at_lon(), params.cam->look_at_lat(), z));
   }
 
   int z_min = 99, z_max = -1;

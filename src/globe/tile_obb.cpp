@@ -191,8 +191,16 @@ bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm
       return false;
   }
 
+  const double eye_dist = distance_to_obb_(eye_ecef, obb);
+  const double tile_r   = std::max(obb.half.x, std::max(obb.half.y, obb.half.z));
+  const double alt_m    = std::max(1.0, glm::length(eye_ecef) - geo::c_earth_radius);
+
+  // Close-up / underfoot: surface samples often straddle the near plane or sit behind the eye
+  // when tilted. After side-plane broadphase passes, keep the tile.
+  if (eye_dist <= std::max(tile_r * 1.5, alt_m * 2.0))
+    return true;
+
   // Narrowphase: project sea-level surface samples; require NDC AABB overlap with the viewport.
-  // Fat OBBs for coarse tiles often intersect the frustum volume while the surface is elsewhere.
   constexpr double c_uvs[5][2] = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}, {0.5, 0.5}};
   bool             any_front = false;
   double           min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
@@ -203,7 +211,7 @@ bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm
     geo::tile_uv_to_lon_lat(id, uv[0], uv[1], lon, lat);
     const glm::dvec3 p    = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, 0.0});
     const glm::dvec4 clip = view_proj * glm::dvec4(p, 1.0);
-    if (clip.w <= 1e-6)
+    if (clip.w <= 1e-9)
       continue;
 
     const double inv_w = 1.0 / clip.w;
@@ -225,12 +233,9 @@ bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm
   }
 
   if (!any_front)
-  {
-    // All samples behind the near plane: keep only if the camera is on/near the tile OBB.
-    return distance_to_obb_(eye_ecef, obb) < std::max(obb.half.x, obb.half.y) * 0.25;
-  }
+    return eye_dist <= tile_r * 2.0;
 
-  constexpr double c_margin = 0.02; // small NDC slack
+  constexpr double c_margin = 0.15;
   return max_x >= -1.0 - c_margin && min_x <= 1.0 + c_margin && max_y >= -1.0 - c_margin &&
          min_y <= 1.0 + c_margin;
 }

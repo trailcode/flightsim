@@ -27,7 +27,7 @@ struct Tile_select_params
   int                         viewport_w = 0;
   int                         viewport_h = 0;
   int                         min_z      = 0;
-  int                         max_z      = 15;
+  int                         max_z      = 18;
   // Refine while imagery SSE (screen px per texel) > maximum_sse / lod_multiplier.
   // maximum_sse=1 -> aim for ~1 screen pixel per texture texel at lod_multiplier=1.
   double                      maximum_sse    = 1.0;

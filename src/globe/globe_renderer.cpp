@@ -179,7 +179,7 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
     params.max_z          = m_max_z;
     params.maximum_sse    = 1.0; // 1 screen px per texel at lod_multiplier 1
     params.lod_multiplier = static_cast<double>(m_lod_multiplier);
-    params.max_tiles      = 768;
+    params.max_tiles      = 1024;
 
     Tile_selector_stats sel_stats{};
     m_visible                 = select_tiles(params, &sel_stats);

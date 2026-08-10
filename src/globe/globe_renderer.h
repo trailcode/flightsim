@@ -122,7 +122,7 @@ class Globe_renderer
   Globe_stats m_stats{};
   int         m_mesh_res = 32;
   int         m_min_z    = 0;
-  int         m_max_z    = 15;
+  int         m_max_z    = 18;
   float       m_lod_multiplier = 1.0f;
 
   bool m_debug_draw_obbs          = false;

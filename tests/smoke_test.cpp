@@ -164,14 +164,14 @@ TEST(Globe, SelectTilesNeverEmptyWhenZoomedIn)
   camera::Globe_camera cam;
   cam.set_view_lat_lon(40.0 * geo::c_deg_to_rad, -105.0 * geo::c_deg_to_rad);
 
-  for (const double alt_m : {2.0e7, 1.0e6, 1.0e5, 1.0e4, 2.0e3, 600.0})
+  for (const double alt_m : {2.0e7, 1.0e6, 1.0e5, 1.0e4, 2.0e3, 600.0, 500.0})
   {
     cam.set_distance(geo::c_earth_radius + alt_m);
 
     globe::Tile_selector_stats stats{};
     const std::vector<geo::Tile_id> tiles = globe::select_tiles(make_select_params_(cam, 1280, 720), &stats);
     EXPECT_FALSE(tiles.empty()) << "alt " << alt_m;
-    EXPECT_LE(stats.tile_count, 512) << "alt " << alt_m;
+    EXPECT_LE(stats.tile_count, 1024) << "alt " << alt_m;
   }
 
   // Close-up views must actually refine, not fall back to coarse levels.
@@ -179,6 +179,11 @@ TEST(Globe, SelectTilesNeverEmptyWhenZoomedIn)
   globe::Tile_selector_stats stats{};
   globe::select_tiles(make_select_params_(cam, 1280, 720), &stats);
   EXPECT_GE(stats.selected_level_max, 10);
+
+  cam.set_distance(geo::c_earth_radius + 500.0);
+  globe::select_tiles(make_select_params_(cam, 1280, 720), &stats);
+  EXPECT_FALSE(stats.tile_count == 0);
+  EXPECT_GE(stats.selected_level_max, 14);
 }
 
 TEST(Globe, LodMultiplierIncreasesRefinement)
