@@ -69,7 +69,7 @@ void visit_tile_(const geo::Tile_id& id, Visit_ctx& ctx)
   if (ctx.stats)
     ++ctx.stats->tiles_visited;
 
-  // Hemisphere/horizon cull first (cheap, rectangle vs visible cap), then frustum.
+  // Hemisphere/horizon cull first, then frustum (OBB broadphase + surface NDC overlap).
   if (!tile_horizon_visible(id, ctx.eye))
   {
     if (ctx.stats)
@@ -78,7 +78,7 @@ void visit_tile_(const geo::Tile_id& id, Visit_ctx& ctx)
   }
 
   const Tile_obb obb = make_tile_obb(id);
-  if (!tile_obb_frustum_visible(obb, ctx.params->view_proj))
+  if (!tile_frustum_visible(id, obb, ctx.params->view_proj, ctx.eye))
   {
     if (ctx.stats)
       ++ctx.stats->culled_frustum;
@@ -90,6 +90,13 @@ void visit_tile_(const geo::Tile_id& id, Visit_ctx& ctx)
   // Meets SSE (or at max level) -> select. Else refine children.
   const bool meets_sse = sse <= ctx.maximum_sse;
   if (meets_sse || id.z >= ctx.max_z)
+  {
+    ctx.selected->push_back(id);
+    return;
+  }
+
+  // Budget exhausted: keep this tile instead of refining (avoids holes from a hard cap).
+  if (static_cast<int>(ctx.selected->size()) >= ctx.max_tiles)
   {
     ctx.selected->push_back(id);
     return;
@@ -116,8 +123,9 @@ void visit_tile_(const geo::Tile_id& id, Visit_ctx& ctx)
   for (int i = 0; i < 4; ++i)
     visit_tile_(children[order[i]], ctx);
 
-  // If every child was culled, keep the parent (avoid holes).
-  if (ctx.selected->size() == before)
+  // If children produced nothing only because the tile budget filled mid-refine, keep parent.
+  // Do NOT keep parent when children were horizon/frustum culled -- that reintroduced off-screen tiles.
+  if (ctx.selected->size() == before && static_cast<int>(ctx.selected->size()) >= ctx.max_tiles)
     ctx.selected->push_back(id);
 }
 } // namespace

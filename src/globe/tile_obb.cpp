@@ -14,6 +14,15 @@ void sample_surface_(double lat, double lon, glm::dvec3& out)
 {
   out = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, 0.0});
 }
+
+double distance_to_obb_(const glm::dvec3& eye, const Tile_obb& obb)
+{
+  const glm::dvec3 d(glm::dot(eye - obb.center, obb.axis[0]), glm::dot(eye - obb.center, obb.axis[1]),
+                     glm::dot(eye - obb.center, obb.axis[2]));
+  const glm::dvec3 q(std::clamp(d.x, -obb.half.x, obb.half.x), std::clamp(d.y, -obb.half.y, obb.half.y),
+                     std::clamp(d.z, -obb.half.z, obb.half.z));
+  return glm::length(d - q);
+}
 } // namespace
 
 Tile_obb make_tile_obb(const geo::Tile_id& id)
@@ -160,34 +169,69 @@ double tile_obb_sse_pixels(const Tile_obb& obb, const glm::dmat4& view_proj, int
   return std::max(w, h);
 }
 
-bool tile_obb_frustum_visible(const Tile_obb& obb, const glm::dmat4& view_proj)
+bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm::dmat4& view_proj,
+                          const glm::dvec3& eye_ecef)
 {
-  // Conservative OBB vs frustum planes (Gribb-Hartmann extraction). Testing corners in NDC
-  // is wrong when corners straddle the near plane, which happens constantly for coarse tiles
-  // with the camera close to the surface.
-  //
-  // glm is column-major: row i of the matrix is (m[0][i], m[1][i], m[2][i], m[3][i]).
+  // Broadphase: OBB vs frustum side planes (Gribb-Hartmann).
+  // glm is column-major: row i is (m[0][i], m[1][i], m[2][i], m[3][i]).
   const glm::dvec4 row0(view_proj[0][0], view_proj[1][0], view_proj[2][0], view_proj[3][0]);
   const glm::dvec4 row1(view_proj[0][1], view_proj[1][1], view_proj[2][1], view_proj[3][1]);
   const glm::dvec4 row3(view_proj[0][3], view_proj[1][3], view_proj[2][3], view_proj[3][3]);
 
-  // Side planes only (left/right/bottom/top). Near/far skipped: near culls almost nothing
-  // for a globe and depends on depth-range convention; far is beyond the planet.
   const glm::dvec4 planes[4] = {row3 + row0, row3 - row0, row3 + row1, row3 - row1};
 
   for (const glm::dvec4& plane : planes)
   {
     const glm::dvec3 n(plane.x, plane.y, plane.z);
-
-    // Projected radius of the OBB onto the plane normal.
-    const double r = obb.half.x * std::abs(glm::dot(n, obb.axis[0])) +
+    const double     r = obb.half.x * std::abs(glm::dot(n, obb.axis[0])) +
                      obb.half.y * std::abs(glm::dot(n, obb.axis[1])) +
                      obb.half.z * std::abs(glm::dot(n, obb.axis[2]));
-
     const double dist = glm::dot(n, obb.center) + plane.w;
     if (dist < -r)
-      return false; // fully outside this plane
+      return false;
   }
-  return true;
+
+  // Narrowphase: project sea-level surface samples; require NDC AABB overlap with the viewport.
+  // Fat OBBs for coarse tiles often intersect the frustum volume while the surface is elsewhere.
+  constexpr double c_uvs[5][2] = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}, {0.5, 0.5}};
+  bool             any_front = false;
+  double           min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
+
+  for (const auto& uv : c_uvs)
+  {
+    double lon = 0.0, lat = 0.0;
+    geo::tile_uv_to_lon_lat(id, uv[0], uv[1], lon, lat);
+    const glm::dvec3 p    = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, 0.0});
+    const glm::dvec4 clip = view_proj * glm::dvec4(p, 1.0);
+    if (clip.w <= 1e-6)
+      continue;
+
+    const double inv_w = 1.0 / clip.w;
+    const double ndc_x = clip.x * inv_w;
+    const double ndc_y = clip.y * inv_w;
+    if (!any_front)
+    {
+      min_x = max_x = ndc_x;
+      min_y = max_y = ndc_y;
+      any_front     = true;
+    }
+    else
+    {
+      min_x = std::min(min_x, ndc_x);
+      max_x = std::max(max_x, ndc_x);
+      min_y = std::min(min_y, ndc_y);
+      max_y = std::max(max_y, ndc_y);
+    }
+  }
+
+  if (!any_front)
+  {
+    // All samples behind the near plane: keep only if the camera is on/near the tile OBB.
+    return distance_to_obb_(eye_ecef, obb) < std::max(obb.half.x, obb.half.y) * 0.25;
+  }
+
+  constexpr double c_margin = 0.02; // small NDC slack
+  return max_x >= -1.0 - c_margin && min_x <= 1.0 + c_margin && max_y >= -1.0 - c_margin &&
+         min_y <= 1.0 + c_margin;
 }
 } // namespace globe

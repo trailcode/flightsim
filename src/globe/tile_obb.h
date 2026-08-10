@@ -28,6 +28,9 @@ bool project_tile_obb_screen(const Tile_obb& obb, const glm::dmat4& view_proj, i
 // Screen-space error proxy: max projected OBB AABB extent in pixels.
 double tile_obb_sse_pixels(const Tile_obb& obb, const glm::dmat4& view_proj, int viewport_w, int viewport_h);
 
-// True if the OBB may intersect the view frustum (conservative plane test, side planes only).
-bool tile_obb_frustum_visible(const Tile_obb& obb, const glm::dmat4& view_proj);
+// True if the tile may intersect the view frustum. Broadphase: OBB vs side planes.
+// Narrowphase: sea-level surface samples must overlap the NDC viewport (rejects fat OBBs
+// that poke into the frustum while the tile surface is off-screen).
+bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm::dmat4& view_proj,
+                          const glm::dvec3& eye_ecef);
 } // namespace globe
