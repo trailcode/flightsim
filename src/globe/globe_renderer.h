@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 namespace globe
@@ -51,8 +52,12 @@ class Globe_renderer
   void set_debug_obb_depth_test(bool enabled) { m_debug_obb_depth_test = enabled; }
   void set_lock_tile_set(bool locked);
   void set_lod_multiplier(float m) { m_lod_multiplier = m; }
-  void set_basemap(tiles::Basemap basemap);
-  tiles::Basemap basemap() const { return m_imagery.basemap(); }
+  // Sets the selectable basemap list (see data/basemaps.json); index 0 becomes current.
+  void set_basemap_catalog(std::vector<tiles::Basemap_def> catalog) { m_imagery.set_basemap_catalog(std::move(catalog)); }
+  void set_basemap(int index);
+  int  basemap_index() const { return m_imagery.basemap_index(); }
+  const std::vector<tiles::Basemap_def>& basemap_catalog() const { return m_imagery.basemap_catalog(); }
+  const tiles::Basemap_def*              current_basemap() const { return m_imagery.current_basemap(); }
 
   // Drop GPU tiles and the imagery HTTP cache; next update() refetches/rebuilds.
   void clear_tiles();
@@ -94,6 +99,11 @@ class Globe_renderer
   bool        create_obb_debug_pipelines_(std::string& error);
   WGPUTexture create_placeholder_texture_();
   void        evict_invisible_();
+  // sRGB texture format if the swapchain is sRGB (so the GPU decodes JPEG/PNG's gamma-encoded
+  // bytes correctly on sample), else plain Unorm passthrough. Native (wgpu-native/Dawn) surfaces
+  // are typically sRGB; browser WebGPU canvases are typically not, so this must be a runtime
+  // check against the actual negotiated surface format rather than one hardcoded choice.
+  WGPUTextureFormat tile_texture_format_() const;
   void        draw_obb_debug_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
   void        capture_lock_frustum_(const camera::Globe_camera& cam, float aspect);
   void        draw_lock_frustum_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);

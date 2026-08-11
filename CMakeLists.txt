@@ -114,6 +114,8 @@ set(APP_COMPILE_DEFS
   LERC_STATIC
   # Dev fallback so native finds DroidSans even when cwd is not the exe dir.
   "EMGUI_FONT_DIR=\"${CMAKE_SOURCE_DIR}/third_party/imgui/fonts\""
+  # Dev fallback so native finds data/basemaps.json even when cwd is not the exe dir.
+  "EMGUI_DATA_DIR=\"${CMAKE_SOURCE_DIR}/data\""
 )
 
 # Map WebGPU-distribution backend -> Dear ImGui wgpu backend define
@@ -157,7 +159,10 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Emscripten")
     "-sASYNCIFY=1"
     # Tile HTTP: Web Workers + fetch (Http_client). No pthreads / -sFETCH.
     "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString']"
-    "--preload-file" "${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf@/DroidSans.ttf"
+    # "flag=value" (not "flag" "value") so CMake doesn't collapse the two identical "--preload-file"
+    # list entries down to a single flag (leaving both paths glued to it, which broke em++'s parser).
+    "--preload-file=${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf@/DroidSans.ttf"
+    "--preload-file=${CMAKE_SOURCE_DIR}/data/basemaps.json@/basemaps.json"
     "--shell-file" "${CMAKE_SOURCE_DIR}/web/shell.html"
   )
 
@@ -228,18 +233,22 @@ else()
       "-framework Cocoa" "-framework IOKit" "-framework CoreVideo" "-framework QuartzCore" "-framework Metal")
   endif()
 
-  # Stage DroidSans next to the executable.
+  # Stage DroidSans and the basemap catalog next to the executable.
   add_custom_command(
     TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       ${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf
       $<TARGET_FILE_DIR:${PROJECT_NAME}>/DroidSans.ttf
-    COMMENT "Copying DroidSans.ttf for native run")
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      ${CMAKE_SOURCE_DIR}/data/basemaps.json
+      $<TARGET_FILE_DIR:${PROJECT_NAME}>/basemaps.json
+    COMMENT "Copying DroidSans.ttf and basemaps.json for native run")
 
   if(MSVC_VERSION AND NOT CMAKE_TOOLCHAIN_FILE)
     set(_runtime_dlls
       ${BINARY_DIR}/thirdParty/glfw.${GLFW_VERSION}/build/native/bin/dynamic/v142/x64/glfw3.dll)
     set(_font_file ${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf)
+    set(_basemaps_file ${CMAKE_SOURCE_DIR}/data/basemaps.json)
     foreach(_dll ${_runtime_dlls})
       foreach(_cfg Release RelWithDebInfo MinSizeRel Debug)
         if(EXISTS "${_dll}")
@@ -250,6 +259,9 @@ else()
     foreach(_cfg Release RelWithDebInfo MinSizeRel Debug)
       if(EXISTS "${_font_file}")
         file(COPY "${_font_file}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/${_cfg}")
+      endif()
+      if(EXISTS "${_basemaps_file}")
+        file(COPY "${_basemaps_file}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/${_cfg}")
       endif()
     endforeach()
   endif()

@@ -150,12 +150,12 @@ void Globe_renderer::clear_tiles()
   m_stats = {};
 }
 
-void Globe_renderer::set_basemap(tiles::Basemap basemap)
+void Globe_renderer::set_basemap(int index)
 {
-  if (basemap == m_imagery.basemap())
+  if (index == m_imagery.basemap_index())
     return;
-  m_imagery.set_basemap(basemap); // drops cached Imagery entries for the old provider
-  clear_tiles();                  // GPU textures/meshes also key off the old provider's pixels
+  m_imagery.set_basemap(index); // drops cached Imagery entries for the old provider
+  clear_tiles();                // GPU textures/meshes also key off the old provider's pixels
 }
 
 void Globe_renderer::set_lock_tile_set(bool locked)
@@ -185,7 +185,10 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
     params.viewport_w     = m_viewport_w;
     params.viewport_h     = m_viewport_h;
     params.min_z          = m_min_z;
-    params.max_z          = m_max_z;
+    // Cap to the current basemap's native max zoom too: beyond that, tiles 404 and the cache's
+    // ancestor fallback kicks in anyway, so there is no point requesting them.
+    const tiles::Basemap_def* basemap = m_imagery.current_basemap();
+    params.max_z                      = basemap ? std::min(m_max_z, basemap->max_z) : m_max_z;
     params.maximum_sse    = 1.0; // 1 screen px per texel at lod_multiplier 1
     params.lod_multiplier = static_cast<double>(m_lod_multiplier);
     params.max_tiles      = 1024;
@@ -851,6 +854,13 @@ void Globe_renderer::draw_lock_frustum_(WGPURenderPassEncoder pass, const camera
   wgpuRenderPassEncoderDraw(pass, 24, 1, 0, 0);
 }
 
+WGPUTextureFormat Globe_renderer::tile_texture_format_() const
+{
+  return (m_surface_format == WGPUTextureFormat_RGBA8UnormSrgb || m_surface_format == WGPUTextureFormat_BGRA8UnormSrgb)
+             ? WGPUTextureFormat_RGBA8UnormSrgb
+             : WGPUTextureFormat_RGBA8Unorm;
+}
+
 WGPUTexture Globe_renderer::create_placeholder_texture_()
 {
   const std::uint8_t px[4] = {40, 80, 120, 255};
@@ -858,7 +868,7 @@ WGPUTexture Globe_renderer::create_placeholder_texture_()
   td.usage                 = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
   td.dimension             = WGPUTextureDimension_2D;
   td.size                  = {1, 1, 1};
-  td.format                = WGPUTextureFormat_RGBA8UnormSrgb;
+  td.format                = tile_texture_format_();
   td.mipLevelCount         = 1;
   td.sampleCount           = 1;
   WGPUTexture tex          = wgpuDeviceCreateTexture(m_device, &td);
@@ -981,10 +991,11 @@ void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
       td.usage                 = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
       td.dimension             = WGPUTextureDimension_2D;
       td.size                  = {static_cast<std::uint32_t>(image.width), static_cast<std::uint32_t>(image.height), 1};
-      // Source bytes (JPEG/PNG) are sRGB-gamma-encoded; an sRGB texture format makes the GPU
-      // linearize them on sample instead of feeding raw gamma-encoded values into shading, which
-      // washes out colors when the swapchain itself is an sRGB format (double gamma encode).
-      td.format                = WGPUTextureFormat_RGBA8UnormSrgb;
+      // Source bytes (JPEG/PNG) are sRGB-gamma-encoded. Only decode on sample (sRGB texture
+      // format) when the swapchain itself is sRGB, so the GPU's automatic re-encode on store
+      // round-trips correctly; on a non-sRGB swapchain (e.g. typical browser WebGPU canvases),
+      // decoding here without a matching re-encode washes/banding the image instead of fixing it.
+      td.format                = tile_texture_format_();
       td.mipLevelCount         = 1;
       td.sampleCount           = 1;
       gpu.texture              = wgpuDeviceCreateTexture(m_device, &td);

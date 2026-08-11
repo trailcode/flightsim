@@ -1,0 +1,68 @@
+{
+  "basemaps": [
+    {
+      "id": "esri_world_imagery",
+      "name": "Esri World Imagery",
+      "url_template": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+      "attribution": "Esri, Maxar, Earthstar Geographics, GIS User Community",
+      "attribution_url": "https://www.esri.com/",
+      "max_z": 22
+    },
+    {
+      "id": "osm",
+      "name": "OpenStreetMap",
+      "url_template": "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+      "attribution": "(c) OpenStreetMap contributors",
+      "attribution_url": "https://www.openstreetmap.org/",
+      "max_z": 19
+    },
+    {
+      "id": "esri_world_street",
+      "name": "Esri World Street Map",
+      "url_template": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
+      "attribution": "Esri, HERE, Garmin, FAO, NOAA, USGS",
+      "attribution_url": "https://www.esri.com/",
+      "max_z": 19
+    },
+    {
+      "id": "esri_world_topo",
+      "name": "Esri World Topo Map",
+      "url_template": "https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}",
+      "attribution": "Esri, HERE, Garmin, FAO, NOAA, USGS",
+      "attribution_url": "https://www.esri.com/",
+      "max_z": 19
+    },
+    {
+      "id": "opentopomap",
+      "name": "OpenTopoMap",
+      "url_template": "https://tile.opentopomap.org/{z}/{x}/{y}.png",
+      "attribution": "(c) OpenStreetMap contributors, SRTM | (c) OpenTopoMap (CC-BY-SA)",
+      "attribution_url": "https://opentopomap.org/",
+      "max_z": 17
+    },
+    {
+      "id": "carto_positron",
+      "name": "CARTO Positron",
+      "url_template": "https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png",
+      "attribution": "(c) OpenStreetMap contributors (c) CARTO",
+      "attribution_url": "https://carto.com/attributions/",
+      "max_z": 20
+    },
+    {
+      "id": "carto_dark_matter",
+      "name": "CARTO Dark Matter",
+      "url_template": "https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
+      "attribution": "(c) OpenStreetMap contributors (c) CARTO",
+      "attribution_url": "https://carto.com/attributions/",
+      "max_z": 20
+    },
+    {
+      "id": "eox_s2cloudless",
+      "name": "Sentinel-2 Cloudless (EOX)",
+      "url_template": "https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg",
+      "attribution": "Sentinel-2 cloudless by EOX IT Services GmbH (s2maps.eu)",
+      "attribution_url": "https://s2maps.eu/",
+      "max_z": 14
+    }
+  ]
+}

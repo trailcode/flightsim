@@ -7,11 +7,6 @@ namespace tiles
 {
 namespace
 {
-constexpr const char* c_world_imagery_base =
-    "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile";
-// See https://www.openstreetmap.org/ tile usage policy: identify with a real User-Agent
-// (Http_client sets one natively) and keep request volume reasonable for casual/dev use.
-constexpr const char* c_osm_base = "https://tile.openstreetmap.org";
 constexpr const char* c_elevation_base =
     "https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer/tile";
 } // namespace
@@ -28,11 +23,17 @@ void Tile_cache::set_capacity(std::size_t capacity)
   evict_();
 }
 
-void Tile_cache::set_basemap(Basemap basemap)
+void Tile_cache::set_basemap_catalog(std::vector<Basemap_def> catalog)
 {
-  if (basemap == m_basemap)
+  m_catalog       = std::move(catalog);
+  m_basemap_index = 0;
+}
+
+void Tile_cache::set_basemap(int index)
+{
+  if (index < 0 || index >= static_cast<int>(m_catalog.size()) || index == m_basemap_index)
     return;
-  m_basemap = basemap;
+  m_basemap_index = index;
 
   // Drop cached/in-flight Imagery so the old provider's tiles are not shown under the new one;
   // Elevation is provider-independent here and stays cached.
@@ -50,15 +51,19 @@ void Tile_cache::set_basemap(Basemap basemap)
   }
 }
 
-std::string Tile_cache::imagery_url(Basemap basemap, const geo::Tile_id& id)
+const Basemap_def* Tile_cache::current_basemap() const
 {
-  char buf[512];
-  if (basemap == Basemap::Osm)
-    // Standard XYZ: {z}/{x}/{y}.png, row 0 at north (matches this codebase's Tile_id.y).
-    std::snprintf(buf, sizeof(buf), "%s/%d/%d/%d.png", c_osm_base, id.z, id.x, id.y);
-  else
-    std::snprintf(buf, sizeof(buf), "%s/%d/%d/%d", c_world_imagery_base, id.z, id.y, id.x);
-  return buf;
+  if (m_basemap_index < 0 || m_basemap_index >= static_cast<int>(m_catalog.size()))
+    return nullptr;
+  return &m_catalog[m_basemap_index];
+}
+
+std::string Tile_cache::imagery_url(const geo::Tile_id& id) const
+{
+  const Basemap_def* def = current_basemap();
+  if (!def)
+    return {};
+  return expand_tile_url(def->url_template, id.z, id.x, id.y);
 }
 
 std::string Tile_cache::elevation_url(const geo::Tile_id& id)
@@ -135,7 +140,7 @@ void Tile_cache::request(const Tile_key& key)
     return;
 
   const std::string url =
-      (key.layer == Tile_layer::Imagery) ? imagery_url(m_basemap, key.id) : elevation_url(key.id);
+      (key.layer == Tile_layer::Imagery) ? imagery_url(key.id) : elevation_url(key.id);
 
   it->second.http_id =
       m_http.get(url, [this, key](Http_response resp) { on_http_(key, std::move(resp)); });

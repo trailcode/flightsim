@@ -5,6 +5,7 @@
 #include "camera/globe_camera.h"
 #include "geo/constants.h"
 #include "globe/globe_renderer.h"
+#include "tiles/basemap_config.h"
 
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
@@ -56,6 +57,7 @@ int                      g_surface_height = 800;
 void glfw_error_callback_(int error, const char* description);
 void resize_surface_(int width, int height);
 bool init_wgpu_(GLFWwindow* window);
+std::vector<tiles::Basemap_def> load_basemaps_or_default_();
 #ifndef __EMSCRIPTEN__
 WGPUSurface create_wgpu_surface_(const WGPUInstance& instance, GLFWwindow* window);
 #endif
@@ -204,6 +206,7 @@ int main(int argc, char** argv)
     return 1;
   }
   renderer.resize(g_surface_width, g_surface_height);
+  renderer.set_basemap_catalog(load_basemaps_or_default_());
 
   camera::Globe_camera camera;
 
@@ -376,10 +379,22 @@ int main(int argc, char** argv)
     ImGui::Text("Near/Far %.2f m / %.1f km", renderer.stats().near_m, renderer.stats().far_m / 1000.0);
 
     {
-      static const char* c_basemap_names[] = {"Esri World Imagery", "OpenStreetMap"};
-      int basemap_idx = (renderer.basemap() == tiles::Basemap::Osm) ? 1 : 0;
-      if (ImGui::Combo("Basemap", &basemap_idx, c_basemap_names, IM_ARRAYSIZE(c_basemap_names)))
-        renderer.set_basemap(basemap_idx == 1 ? tiles::Basemap::Osm : tiles::Basemap::WorldImagery);
+      const auto& catalog     = renderer.basemap_catalog();
+      int         basemap_idx = renderer.basemap_index();
+      if (ImGui::BeginCombo("Basemap", basemap_idx >= 0 && basemap_idx < static_cast<int>(catalog.size())
+                                            ? catalog[basemap_idx].name.c_str()
+                                            : "(none)"))
+      {
+        for (int i = 0; i < static_cast<int>(catalog.size()); ++i)
+        {
+          const bool selected = (i == basemap_idx);
+          if (ImGui::Selectable(catalog[i].name.c_str(), selected))
+            renderer.set_basemap(i);
+          if (selected)
+            ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+      }
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Switching reloads imagery tiles from the new source.");
     }
@@ -421,10 +436,23 @@ int main(int argc, char** argv)
 
     ImGui::Separator();
     ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom (under cursor)");
-    if (renderer.basemap() == tiles::Basemap::Osm)
-      ImGui::TextWrapped("Imagery: (c) OpenStreetMap contributors, https://www.openstreetmap.org/");
-    else
-      ImGui::TextWrapped("Imagery: Esri, Maxar, Earthstar Geographics, GIS User Community");
+    if (const tiles::Basemap_def* basemap = renderer.current_basemap())
+    {
+      if (basemap->attribution_url.empty())
+        ImGui::TextWrapped("Imagery: %s", basemap->attribution.c_str());
+      else
+        ImGui::TextWrapped("Imagery: %s, %s", basemap->attribution.c_str(), basemap->attribution_url.c_str());
+#ifdef __EMSCRIPTEN__
+      // Browsers forbid scripts from setting a custom User-Agent (unlike the native WinHTTP path),
+      // so requests here can't self-identify per OSM's tile usage policy; combined with a
+      // localhost Referer this commonly trips their automatic 403 block. Not fixable in-app
+      // without violating that policy - pick another basemap for WASM/browser use instead.
+      if (basemap->id == "osm")
+        ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.2f, 1.0f),
+                            "Note: browsers can't send a custom User-Agent, so OpenStreetMap's tile "
+                            "servers may 403-block this basemap here. Try another basemap in a browser.");
+#endif
+    }
     ImGui::End();
 
     if (show_demo)
@@ -553,6 +581,55 @@ void resize_surface_(int width, int height)
   g_surface_config.width = g_surface_width = width;
   g_surface_config.height = g_surface_height = height;
   wgpuSurfaceConfigure(g_surface, &g_surface_config);
+}
+
+// data/basemaps.json defines the selectable imagery sources (see tiles/basemap_config.h). If it
+// cannot be found/parsed, fall back to a minimal built-in catalog so the app still runs.
+std::vector<tiles::Basemap_def> load_basemaps_or_default_()
+{
+  std::vector<std::filesystem::path> candidates;
+#ifdef __EMSCRIPTEN__
+  candidates.emplace_back("/basemaps.json"); // --preload-file, mounted at the virtual FS root
+#else
+  candidates.emplace_back("basemaps.json");
+  candidates.emplace_back("data/basemaps.json");
+#if defined(_WIN32)
+  {
+    wchar_t module_path[MAX_PATH] = {};
+    DWORD   n                     = GetModuleFileNameW(nullptr, module_path, MAX_PATH);
+    if (n > 0 && n < MAX_PATH)
+      candidates.emplace_back(std::filesystem::path(module_path).parent_path() / "basemaps.json");
+  }
+#endif
+#ifdef EMGUI_DATA_DIR
+  candidates.emplace_back(std::filesystem::path(EMGUI_DATA_DIR) / "basemaps.json");
+#endif
+  candidates.emplace_back("../data/basemaps.json");
+  candidates.emplace_back("../../data/basemaps.json");
+#endif
+
+  for (const auto& candidate : candidates)
+  {
+    std::vector<tiles::Basemap_def> catalog;
+    std::string                     error;
+    if (tiles::load_basemap_config(candidate.string(), catalog, error))
+    {
+      std::fprintf(stderr, "Loaded basemap catalog: %s (%zu entries)\n", candidate.string().c_str(), catalog.size());
+      return catalog;
+    }
+  }
+
+  std::fprintf(stderr, "basemaps.json not found/invalid; using built-in default catalog\n");
+  return {
+      {"esri_world_imagery",
+       "Esri World Imagery",
+       "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+       "Esri, Maxar, Earthstar Geographics, GIS User Community",
+       "https://www.esri.com/",
+       22},
+      {"osm", "OpenStreetMap", "https://tile.openstreetmap.org/{z}/{x}/{y}.png", "(c) OpenStreetMap contributors",
+       "https://www.openstreetmap.org/", 19},
+  };
 }
 
 #if defined(IMGUI_IMPL_WEBGPU_BACKEND_DAWN)

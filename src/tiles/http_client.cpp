@@ -128,10 +128,16 @@ Http_response winhttp_get_(const std::string& url)
 // Blob Web Workers that fetch URLs (no pthreads / SharedArrayBuffer).
 // EM_JS bodies are JavaScript: use + to join strings (C++ adjacent "" "" is invalid JS).
 EM_JS(void, flightsim_http_workers_init, (int n, intptr_t client), {
+  // A blob: URL worker's own `self.location` is the blob URL, not this page - fetches issued from
+  // inside it would otherwise carry a blob:/missing Referer, which looks bot-like and is one of
+  // OSM's documented tile-block triggers (see https://wiki.openstreetmap.org/wiki/Blocked). Capture
+  // the real page URL here (main-thread `location`) and bake it into the worker's fetch() calls via
+  // the `referrer` option so tile servers see a real, valid Referer identifying this app/page.
+  const pageReferrer = JSON.stringify(location.href);
   const code = "self.onmessage=async(e)=>{" +
                "const{id,url,slot}=e.data;" +
                "try{" +
-               "const res=await fetch(url,{credentials:'omit'});" +
+               "const res=await fetch(url,{credentials:'omit',referrer:" + pageReferrer + "});" +
                "const status=res.status;" +
                "const buf=await res.arrayBuffer();" +
                "self.postMessage({id,slot,status,ok:true,buf},[buf]);" +

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "geo/web_mercator.h"
+#include "tiles/basemap_config.h"
 #include "tiles/http_client.h"
 
 #include <cstdint>
@@ -14,13 +15,6 @@ enum class Tile_layer
 {
   Imagery,
   Elevation,
-};
-
-// Imagery source for Tile_layer::Imagery. Elevation always comes from ArcGIS Terrain3D.
-enum class Basemap
-{
-  WorldImagery, // Esri World Imagery (satellite/aerial)
-  Osm,          // OpenStreetMap standard tile layer
 };
 
 struct Tile_key
@@ -84,10 +78,15 @@ class Tile_cache
   explicit Tile_cache(Http_client& http, std::size_t capacity = 256);
 
   void               set_capacity(std::size_t capacity);
-  // Switches the imagery source; drops cached Imagery entries so stale-provider tiles are not
-  // shown under the new basemap (Elevation entries are unaffected).
-  void               set_basemap(Basemap basemap);
-  Basemap            basemap() const { return m_basemap; }
+  // Sets the selectable basemap list (see data/basemaps.json). Index 0 becomes current.
+  void               set_basemap_catalog(std::vector<Basemap_def> catalog);
+  // Switches the imagery source by catalog index; drops cached Imagery entries so stale-provider
+  // tiles are not shown under the new basemap (Elevation entries are unaffected).
+  void               set_basemap(int index);
+  int                basemap_index() const { return m_basemap_index; }
+  const std::vector<Basemap_def>& basemap_catalog() const { return m_catalog; }
+  // nullptr if no catalog has been set yet.
+  const Basemap_def* current_basemap() const;
   Tile_data*         try_get(const Tile_key& key); // nullptr if not Ready; may start fetch
   // Request the desired tile; if not Ready, return nearest Ready ancestor (fallback UVs).
   Tile_render_source find_render_source(const Tile_key& key);
@@ -100,7 +99,7 @@ class Tile_cache
   std::size_t        capacity() const { return m_capacity; }
   std::size_t        entry_count() const { return m_map.size(); }
 
-  static std::string imagery_url(Basemap basemap, const geo::Tile_id& id);
+  std::string        imagery_url(const geo::Tile_id& id) const;
   static std::string elevation_url(const geo::Tile_id& id);
 
  private:
@@ -112,8 +111,9 @@ class Tile_cache
 
   Http_client&                                           m_http;
   std::size_t                                            m_capacity;
-  std::uint64_t                                          m_frame   = 1;
-  Basemap                                                m_basemap = Basemap::WorldImagery;
+  std::uint64_t                                          m_frame         = 1;
+  std::vector<Basemap_def>                               m_catalog;
+  int                                                     m_basemap_index = 0;
   std::unordered_map<Tile_key, Tile_data, Tile_key_hash> m_map;
 };
 } // namespace tiles

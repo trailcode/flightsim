@@ -7,10 +7,13 @@
 #include "globe/tile_obb.h"
 #include "globe/tile_selector.h"
 #include "renderer.h"
+#include "tiles/basemap_config.h"
 #include "tiles/config_download.h"
 #include "tiles/http_client.h"
 
 #include <cmath>
+#include <cstdio>
+#include <fstream>
 #include <glm/glm.hpp>
 
 TEST(flightsimSmoke, Truth) { EXPECT_TRUE(true); }
@@ -212,4 +215,45 @@ TEST(Tiles, DownloadConcurrencyConfig)
   tiles::Http_client http;
   EXPECT_EQ(http.max_concurrent_downloads(), tiles::c_max_concurrent_tile_downloads);
   http.shutdown();
+}
+
+TEST(Tiles, ExpandTileUrl)
+{
+  EXPECT_EQ(tiles::expand_tile_url("https://x/{z}/{x}/{y}.png", 5, 3, 9), "https://x/5/3/9.png");
+  EXPECT_EQ(tiles::expand_tile_url("https://x/tile/{z}/{y}/{x}", 5, 3, 9), "https://x/tile/5/9/3");
+}
+
+TEST(Tiles, LoadBasemapConfigParsesCatalog)
+{
+  const char*   path = "test_basemaps.json";
+  std::ofstream file(path);
+  file << R"({
+    "basemaps": [
+      {"id": "a", "name": "A", "url_template": "https://a/{z}/{x}/{y}.png",
+       "attribution": "Attr A", "attribution_url": "https://a/", "max_z": 12},
+      {"id": "b", "name": "B", "url_template": "https://b/{z}/{y}/{x}"}
+    ]
+  })";
+  file.close();
+
+  std::vector<tiles::Basemap_def> catalog;
+  std::string                     error;
+  ASSERT_TRUE(tiles::load_basemap_config(path, catalog, error)) << error;
+  ASSERT_EQ(catalog.size(), 2u);
+  EXPECT_EQ(catalog[0].id, "a");
+  EXPECT_EQ(catalog[0].name, "A");
+  EXPECT_EQ(catalog[0].max_z, 12);
+  EXPECT_EQ(catalog[0].attribution, "Attr A");
+  EXPECT_EQ(catalog[1].id, "b");
+  EXPECT_EQ(catalog[1].max_z, 19); // default when omitted
+
+  std::remove(path);
+}
+
+TEST(Tiles, LoadBasemapConfigMissingFileFails)
+{
+  std::vector<tiles::Basemap_def> catalog;
+  std::string                     error;
+  EXPECT_FALSE(tiles::load_basemap_config("does_not_exist.json", catalog, error));
+  EXPECT_TRUE(catalog.empty());
 }
