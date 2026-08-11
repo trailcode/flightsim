@@ -81,10 +81,12 @@ GPU and ImGui work stay on the thread that calls `Http_client::poll()` (the rend
 
 ## Tile streaming pipeline
 
-1. **Select** -- [tile_selector.md](tile_selector.md) + [tile_obb.md](tile_obb.md): horizon -> frustum -> imagery SSE refine.
-2. **Fetch / cache** -- [tile_cache.md](tile_cache.md) + [http_client.md](http_client.md): Ready tile or ancestor fallback; cancel unneeded downloads.
-3. **Decode / mesh** -- [decoder_imagery.md](decoder_imagery.md) + [mesh_terrain.md](mesh_terrain.md).
-4. **GPU** -- [globe_renderer.md](globe_renderer.md): upload, sRGB-aware textures, draw, near/far from OBBs.
+| Stage         | Docs                                                                              | What happens                                               |
+| ------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Select        | [tile_selector.md](tile_selector.md) + [tile_obb.md](tile_obb.md)                 | Horizon -> frustum -> imagery SSE refine                   |
+| Fetch / cache | [tile_cache.md](tile_cache.md) + [http_client.md](http_client.md)                 | Ready tile or ancestor fallback; cancel unneeded downloads |
+| Decode / mesh | [decoder_imagery.md](decoder_imagery.md) + [mesh_terrain.md](mesh_terrain.md)     | Decode imagery; build sea-level mesh                       |
+| GPU           | [globe_renderer.md](globe_renderer.md)                                            | Upload, sRGB-aware textures, draw, near/far from OBBs      |
 
 ## Coordinate systems
 
