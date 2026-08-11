@@ -1,7 +1,7 @@
 #pragma once
 
-#include "geo/web_mercator.h"
-#include "tiles/lerc_decoder.h"
+#include "web_mercator.h"
+#include "lerc_decoder.h"
 
 #include <cstdint>
 #include <vector>

@@ -1,10 +1,10 @@
-#include "globe/globe_renderer.h"
+#include "globe_renderer.h"
 
-#include "geo/constants.h"
-#include "globe/tile_obb.h"
-#include "globe/tile_selector.h"
-#include "tiles/decoder_imagery.h"
-#include "tiles/mesh_terrain.h"
+#include "constants.h"
+#include "tile_obb.h"
+#include "tile_selector.h"
+#include "decoder_imagery.h"
+#include "mesh_terrain.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 

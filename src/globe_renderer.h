@@ -1,8 +1,8 @@
 #pragma once
 
-#include "camera/globe_camera.h"
-#include "geo/web_mercator.h"
-#include "tiles/tile_cache.h"
+#include "globe_camera.h"
+#include "web_mercator.h"
+#include "tile_cache.h"
 
 #include <webgpu/webgpu.h>
 

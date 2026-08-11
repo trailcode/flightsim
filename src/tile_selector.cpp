@@ -1,7 +1,7 @@
-#include "globe/tile_selector.h"
+#include "tile_selector.h"
 
-#include "geo/constants.h"
-#include "globe/tile_obb.h"
+#include "constants.h"
+#include "tile_obb.h"
 
 #include <algorithm>
 #include <cmath>

@@ -1,16 +1,17 @@
 # Documentation style
 
-Use this guide when editing **user-facing Markdown** in `docs/`, the root `README.md`, and (if present) `CHANGELOG.md`. For C++ in `src/` / `tests/`, see **[code_style.md](code_style.md)**.
+Use this guide when editing **user-facing Markdown** in `docs/`, the root `README.md`, and (if present) `CHANGELOG.md`. Developer module notes live under **`src/doc/`** (not this style guide's primary audience). For C++ in `src/` / `tests/`, see **[code_style.md](code_style.md)**.
 
 ## Canonical files (edit these)
 
-| File                  | Purpose                                                         |
-| --------------------- | --------------------------------------------------------------- |
-| `README.md` (root)    | Project overview, build/run, scaffold                           |
-| `docs/code_style.md`  | C++ style (in `src/` / `tests/`)                                |
-| `docs/doc_style.md`   | This file — Markdown / user docs style                          |
-| `agents/README.md`    | Agent / contributor index                                       |
-| `CHANGELOG.md` (root) | Release notes ([Keep a Changelog](https://keepachangelog.com/)) when present |
+| File                 | Purpose                                                                                |
+| -------------------- | -------------------------------------------------------------------------------------- |
+| `README.md` (root)   | Project overview, build/run, scaffold                                                  |
+| `src/doc/`           | Developer module notes (stems match `src/`; overview `architecture.md` / **arch**)     |
+| `docs/code_style.md` | C++ style (in `src/` / `tests/`)                                                       |
+| `docs/doc_style.md`  | This file — Markdown / user docs style                                                 |
+| `agents/README.md`   | Agent / contributor index                                                              |
+| `CHANGELOG.md` (root)| Release notes ([Keep a Changelog](https://keepachangelog.com/)) when present           |
 
 ## Writing conventions
 
@@ -32,5 +33,6 @@ Follow [agents/conventions/user-docs-sync.md](../agents/conventions/user-docs-sy
 
 ## Related
 
+- **[src/doc/architecture.md](../src/doc/architecture.md)** — Developer overview (`arch`); sibling pages named after `src/` stems.
 - **[code_style.md](code_style.md)** — C++ style.
 - **[../agents/conventions/user-docs-sync.md](../agents/conventions/user-docs-sync.md)** — Checklist for which docs to update when features change.

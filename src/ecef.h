@@ -1,6 +1,6 @@
 #pragma once
 
-#include "geo/constants.h"
+#include "constants.h"
 
 #include <glm/glm.hpp>
 

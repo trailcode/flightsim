@@ -1,0 +1,43 @@
+# `main.cpp`
+
+Developer reference for the host app: GLFW window, WebGPU device/surface, Dear ImGui, camera input, and the render pass that draws the globe. Entry point: [`main.cpp`](../main.cpp).
+
+Maintainers: update this file when startup, the frame loop, or ImGui/host wiring change (see [agents/conventions/token-lean.md](../../agents/conventions/token-lean.md#developer-docs-in-srcdoc)). Overview: [architecture.md](architecture.md) (`arch`).
+
+## Owns
+
+- `camera::Globe_camera`
+- `globe::Globe_renderer`
+- Global WebGPU handles (`WGPUInstance` / device / surface / queue) and surface size
+
+## Startup
+
+1. Init GLFW (`GLFW_NO_API`), create window (scaled by monitor content scale on native).
+2. `init_wgpu_` -- adapter/device/surface; configure swapchain format.
+3. ImGui context + GLFW/WebGPU backends (docking on; multi-viewport off -- not supported by `imgui_impl_wgpu`).
+4. `Globe_renderer::init` with the negotiated surface format.
+5. Load basemap catalog via `load_basemaps_or_default_` (`tiles::load_basemap_config`, else built-in Esri + OSM).
+
+## Frame loop
+
+Native: `while (!glfwWindowShouldClose)`. Emscripten: `EMSCRIPTEN_MAINLOOP_*` stub.
+
+Per frame:
+
+1. Poll GLFW; acquire surface texture; ImGui NewFrame.
+2. If ImGui does not want the mouse: drive camera (LMB arcball, RMB tilt/spin, scroll/MMB zoom).
+3. ImGui **flightsim** panel (stats, basemap combo, LoD multiplier, debug toggles).
+4. `renderer.update(camera)`.
+5. Begin color+depth pass -> `renderer.draw` -> ImGui draw data -> submit; `wgpuSurfacePresent` on native only.
+
+## Design notes
+
+- GPU and ImGui run only on the render thread (same thread that calls `Http_client::poll` inside `update`).
+- Font / DPI scaling differs native vs WASM so CSS-pixel DisplaySize + FramebufferScale are not double-counted on Emscripten.
+- WASM OSM basemap may 403 (browsers cannot set a custom User-Agent); the panel shows a warning when that basemap is selected.
+
+## Related
+
+- [globe_camera.md](globe_camera.md) -- input semantics
+- [globe_renderer.md](globe_renderer.md) -- update/draw
+- [basemap_config.md](basemap_config.md) -- catalog load

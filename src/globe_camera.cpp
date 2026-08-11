@@ -1,6 +1,6 @@
-#include "camera/globe_camera.h"
+#include "globe_camera.h"
 
-#include "geo/constants.h"
+#include "constants.h"
 
 #include <algorithm>
 #include <cmath>

@@ -2,7 +2,7 @@
 
 ECEF globe viewer (Google Earth-like foundation for a flight simulator): **CMake**, **Dear ImGui**, **WebGPU**, **GLM**.
 
-Streams ArcGIS **World Imagery** onto a spherical Earth (WGS84 mean radius). Tile LOD uses a quadtree (horizon then frustum cull) and imagery SSE so tile texels aim to match screen pixels; the ImGui **LoD multiplier** sharpens or softens that target. Missing fine tiles fall back to coarser ancestors already in the cache (UV remapped) until the desired level loads. The ImGui panel reports selection, **tile cache** (entries / ready / loading / failed / MB), and GPU tile counts. Tile downloads run concurrently (native thread pool / WASM Web Workers; limit in `src/tiles/config_download.h`). Camera uses surface-pick arcball, tilt/spin, and cursor-anchored zoom. **Elevation is off** for now (sea-level meshes). Native Windows is the primary target.
+Streams ArcGIS **World Imagery** onto a spherical Earth (WGS84 mean radius). Tile LOD uses a quadtree (horizon then frustum cull) and imagery SSE so tile texels aim to match screen pixels; the ImGui **LoD multiplier** sharpens or softens that target. Missing fine tiles fall back to coarser ancestors already in the cache (UV remapped) until the desired level loads. The ImGui panel reports selection, **tile cache** (entries / ready / loading / failed / MB), and GPU tile counts. Tile downloads run concurrently (native thread pool / WASM Web Workers; limit in `src/config_download.h`). Camera uses surface-pick arcball, tilt/spin, and cursor-anchored zoom. **Elevation is off** for now (sea-level meshes). Native Windows is the primary target.
 
 NuGet supplies GLFW on MSVC; ImGui/GLM/stb are vendored under `third_party/`. WebGPU and Esri LERC come from FetchContent.
 
@@ -138,10 +138,13 @@ cmake/modules/    FindGLFW3 (native)
 data/             Runtime config (basemaps.json), staged/preloaded alongside the app
 docs/             C++ and Markdown style guides
 scripts/          format-src.*; check-nonascii-src.*
-src/              ECEF geo, Cesium-style camera, tile HTTP/cache, globe renderer
+src/              Flat C++ sources (globe, tiles, camera, geo) + src/doc/ module notes
+src/doc/          Developer module notes (named after src stems; overview `architecture.md` / `arch`)
 tests/            Google Test (geo + smoke)
 third_party/      imgui, glm, stb
 web/shell.html    Emscripten HTML shell template (used via --shell-file)
 ```
+
+Architecture (modules, frame loop, tile streaming): [src/doc/architecture.md](src/doc/architecture.md) (`arch`).
 
 Agent entry point: [agents.md](agents.md).

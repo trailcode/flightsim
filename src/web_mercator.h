@@ -1,7 +1,7 @@
 #pragma once
 
-#include "geo/constants.h"
-#include "geo/ecef.h"
+#include "constants.h"
+#include "ecef.h"
 
 #include <cmath>
 #include <cstdint>

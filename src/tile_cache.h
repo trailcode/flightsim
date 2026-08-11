@@ -1,8 +1,8 @@
 #pragma once
 
-#include "geo/web_mercator.h"
-#include "tiles/basemap_config.h"
-#include "tiles/http_client.h"
+#include "web_mercator.h"
+#include "basemap_config.h"
+#include "http_client.h"
 
 #include <cstdint>
 #include <string>
