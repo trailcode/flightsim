@@ -145,6 +145,7 @@ void Globe_renderer::clear_tiles()
 {
   for (auto& kv : m_gpu_tiles)
     release_gpu_tile_(kv.second);
+
   m_gpu_tiles.clear();
   m_imagery.clear();
   m_stats = {};
@@ -162,11 +163,13 @@ void Globe_renderer::set_lock_tile_set(bool locked)
 {
   if (locked && !m_lock_tile_set)
     m_pending_frustum_capture = true;
+
   if (!locked)
   {
     m_draw_lock_frustum       = false;
     m_pending_frustum_capture = false;
   }
+
   m_lock_tile_set = locked;
 }
 

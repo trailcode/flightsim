@@ -21,17 +21,25 @@ Zoom keeps the picked globe point fixed under the original cursor/press position
 
 ## Data sources
 
-The ImGui **Basemap** combo switches the Imagery layer between two sources (Elevation is unaffected):
+The ImGui **Basemap** combo lists the Imagery sources defined in [`data/basemaps.json`](data/basemaps.json) (Elevation is unaffected and always Esri):
 
-| Layer               | URL pattern                                                                                         |
-| ------------------- | --------------------------------------------------------------------------------------------------- |
-| Imagery (Esri, default) | `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}`  |
-| Imagery (OpenStreetMap) | `https://tile.openstreetmap.org/{z}/{x}/{y}.png`                                                 |
-| Elevation           | `https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer/tile/{z}/{y}/{x}` |
+| Basemap                       | URL pattern                                                                                                    |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------- |
+| Esri World Imagery (default)   | `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}`                 |
+| OpenStreetMap                   | `https://tile.openstreetmap.org/{z}/{x}/{y}.png`                                                                |
+| Esri World Street Map           | `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}`              |
+| Esri World Topo Map             | `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/{z}/{y}/{x}`                |
+| OpenTopoMap                     | `https://tile.opentopomap.org/{z}/{x}/{y}.png`                                                                  |
+| CARTO Positron                  | `https://basemaps.cartocdn.com/light_all/{z}/{x}/{y}.png`                                                       |
+| CARTO Dark Matter               | `https://basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png`                                                        |
+| Sentinel-2 Cloudless (EOX)      | `https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless-2020_3857/default/g/{z}/{y}/{x}.jpg`                          |
+| Elevation                       | `https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer/tile/{z}/{y}/{x}`   |
 
-Switching basemap drops cached/GPU imagery tiles from the previous provider so nothing stale is shown.
+Each entry also carries a per-provider `max_z` (native max zoom) and attribution text/link, shown under the ImGui panel. Switching basemap drops cached/GPU imagery tiles from the previous provider so nothing stale is shown. Native loads `data/basemaps.json` from disk (copied next to the executable); WASM gets it via `--preload-file`. If the file can't be found/parsed, the app falls back to a built-in 2-entry catalog (Esri + OSM).
 
-Attribution: Esri, Maxar, Earthstar Geographics, and the GIS User Community (Esri imagery); (c) [OpenStreetMap](https://www.openstreetmap.org/) contributors (OSM imagery); Vantor, Airbus DS, USGS, NGA, NASA, CGIAR, GEBCO, and others (elevation). See Esri service terms and the [OSM tile usage policy](https://operations.osmfoundation.org/policies/tiles/) for production use.
+**Note on OSM in the WASM build**: browsers forbid scripts from setting a custom `User-Agent` header (unlike the native WinHTTP path, which sends `flightsim/1.0`), so OpenStreetMap's tile servers may occasionally 403-block WASM tile requests under their [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) / [blocking rules](https://wiki.openstreetmap.org/wiki/Blocked). The Web Worker fetches set an explicit `referrer` (the page URL) to avoid the worst of this, but it isn't fully fixable from a browser — prefer another basemap for WASM/browser deployments if you hit this.
+
+Attribution: Esri, Maxar, Earthstar Geographics, and the GIS User Community (Esri imagery); (c) [OpenStreetMap](https://www.openstreetmap.org/) contributors (OSM, OpenTopoMap); (c) [CARTO](https://carto.com/attributions/); Sentinel-2 cloudless by [EOX IT Services GmbH](https://s2maps.eu/); Vantor, Airbus DS, USGS, NGA, NASA, CGIAR, GEBCO, and others (elevation). See each provider's usage policy for production use.
 
 ## Tech stack
 
@@ -127,6 +135,7 @@ Google Test is native-only (not built for Emscripten).
 ```
 agents/           AI/contributor conventions (style, docs, GitHub drafts)
 cmake/modules/    FindGLFW3 (native)
+data/             Runtime config (basemaps.json), staged/preloaded alongside the app
 docs/             C++ and Markdown style guides
 scripts/          format-src.*; check-nonascii-src.*
 src/              ECEF geo, Cesium-style camera, tile HTTP/cache, globe renderer
@@ -136,4 +145,3 @@ web/shell.html    Emscripten HTML shell template (used via --shell-file)
 ```
 
 Agent entry point: [agents.md](agents.md).
-"# flightsim" 
