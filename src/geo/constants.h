@@ -4,11 +4,11 @@
 
 namespace geo
 {
-// Active globe radius for rendering/camera (unit sphere while debugging).
-constexpr double c_earth_radius = 1.0;
-
-// WGS84 mean radius in meters (for later real-world scale).
+// WGS84 mean radius in meters (spherical ECEF).
 constexpr double c_wgs84_mean_radius_m = 6371008.8;
+
+// Active globe radius for rendering/camera.
+constexpr double c_earth_radius = c_wgs84_mean_radius_m;
 
 constexpr double c_pi      = 3.14159265358979323846;
 constexpr double c_two_pi  = 6.28318530717958647692;

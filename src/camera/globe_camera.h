@@ -9,7 +9,8 @@
 
 namespace camera
 {
-constexpr double c_default_fovy_rad = 0.7853981633974483; // 45 deg
+constexpr double c_default_fovy_rad     = 0.7853981633974483; // 45 deg
+constexpr double c_min_camera_altitude_m = 3.0;                // closest allowed distance above sea level
 
 // Arcball about ECEF origin; RMB pivots about a picked surface point.
 class Globe_camera
@@ -22,20 +23,24 @@ class Globe_camera
   void set_view_lat_lon(double lat_rad, double lon_rad);
 
   double distance() const { return glm::length(m_eye); }
-  double range() const { return distance(); }
+  // Approximate altitude above the sphere (meters); used for imagery LOD.
+  double range() const;
   double fovy_rad() const { return m_fovy_rad; }
   double tilt_deg() const;
 
   double eye_lat() const;
   double eye_lon() const;
-  double look_at_lat() const { return eye_lat(); }
-  double look_at_lon() const { return eye_lon(); }
+  double look_at_lat() const;
+  double look_at_lon() const;
 
   glm::dvec3 eye_ecef() const { return m_eye; }
   glm::dvec3 target_ecef() const { return m_target; }
   glm::dvec3 up_ecef() const { return m_up; }
   glm::dmat4 view_matrix() const;
+  // Altitude-heuristic near/far (used for picking and before any tiles are known).
   glm::dmat4 projection_matrix(double aspect) const;
+  // Explicit near/far in meters (e.g. tightened to the current tile set); near/far are clamped sane.
+  glm::dmat4 projection_matrix(double aspect, double near_m, double far_m) const;
 
   void arcball(double prev_x, double prev_y, double curr_x, double curr_y, double viewport_w, double viewport_h);
 
@@ -57,12 +62,13 @@ class Globe_camera
   bool        unproject_ray_(double x, double y, double viewport_w, double viewport_h, glm::dvec3& origin,
                              glm::dvec3& dir) const;
   static bool pick_globe_(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out);
+  bool        pick_globe_or_horizon_(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out) const;
   void        clamp_eye_outside_globe_();
   void        orthonormalize_up_();
   void        zoom_about_pivot_(const glm::dvec3& pivot, double factor);
   void        zoom_toward_target_(double factor);
 
-  glm::dvec3 m_eye{3.0, 0.0, 0.0};
+  glm::dvec3 m_eye{geo::c_earth_radius * 2.5, 0.0, 0.0};
   glm::dvec3 m_target{0.0, 0.0, 0.0};
   glm::dvec3 m_up{0.0, 0.0, 1.0};
 
@@ -73,13 +79,13 @@ class Globe_camera
   glm::dvec3 m_zoom_eye0{0.0, 0.0, 0.0};
   glm::dvec3 m_zoom_target0{0.0, 0.0, 0.0};
   glm::dvec3 m_zoom_up0{0.0, 0.0, 1.0};
-  double     m_zoom_start_x    = 0.0;
-  double     m_zoom_start_y    = 0.0;
-  bool       m_zoom_active     = false;
-  bool       m_zoom_has_pivot  = false;
+  double     m_zoom_start_x   = 0.0;
+  double     m_zoom_start_y   = 0.0;
+  bool       m_zoom_active    = false;
+  bool       m_zoom_has_pivot = false;
 
   double m_fovy_rad     = c_default_fovy_rad;
-  double m_min_distance = 1.15;
-  double m_max_distance = 20.0;
+  double m_min_distance = geo::c_earth_radius + c_min_camera_altitude_m;
+  double m_max_distance = geo::c_earth_radius + 2.5e7;
 };
 } // namespace camera

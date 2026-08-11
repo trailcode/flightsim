@@ -71,16 +71,27 @@ set(IMGUI_SRCS
   third_party/imgui/imgui_impl_wgpu.cpp
 )
 
+# All project sources under src/ (main.cpp is the app entry; rest go in flightsim_lib).
+file(GLOB_RECURSE _flightsim_src_cpp_abs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.cpp")
+file(GLOB_RECURSE _flightsim_src_h_abs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.h")
+set(FLIGHTSIM_SRC_CPP)
+set(FLIGHTSIM_SRC_H)
+set(FLIGHTSIM_SRC_MAIN)
+foreach(_f ${_flightsim_src_cpp_abs})
+  file(RELATIVE_PATH _rel "${CMAKE_SOURCE_DIR}" "${_f}")
+  if(_rel MATCHES "(^|[/\\\\])main\\.cpp$")
+    set(FLIGHTSIM_SRC_MAIN "${_rel}")
+  else()
+    list(APPEND FLIGHTSIM_SRC_CPP "${_rel}")
+  endif()
+endforeach()
+foreach(_f ${_flightsim_src_h_abs})
+  file(RELATIVE_PATH _rel "${CMAKE_SOURCE_DIR}" "${_f}")
+  list(APPEND FLIGHTSIM_SRC_H "${_rel}")
+endforeach()
+
 set(LIB_SRCS
-  src/renderer.cpp
-  src/camera/globe_camera.cpp
-  src/tiles/http_client.cpp
-  src/tiles/tile_cache.cpp
-  src/tiles/imagery_decoder.cpp
-  src/tiles/lerc_decoder.cpp
-  src/tiles/terrain_mesh.cpp
-  src/globe/tile_selector.cpp
-  src/globe/globe_renderer.cpp
+  ${FLIGHTSIM_SRC_CPP}
   ${IMGUI_SRCS}
 )
 
@@ -103,6 +114,8 @@ set(APP_COMPILE_DEFS
   LERC_STATIC
   # Dev fallback so native finds DroidSans even when cwd is not the exe dir.
   "EMGUI_FONT_DIR=\"${CMAKE_SOURCE_DIR}/third_party/imgui/fonts\""
+  # Dev fallback so native finds data/basemaps.json even when cwd is not the exe dir.
+  "EMGUI_DATA_DIR=\"${CMAKE_SOURCE_DIR}/data\""
 )
 
 # Map WebGPU-distribution backend -> Dear ImGui wgpu backend define
@@ -116,30 +129,8 @@ else()
 endif()
 
 source_group("imgui" FILES ${IMGUI_SRCS})
-source_group("src" FILES
-  src/main.cpp
-  src/renderer.cpp
-  src/renderer.h
-  src/camera/globe_camera.cpp
-  src/camera/globe_camera.h
-  src/tiles/http_client.cpp
-  src/tiles/http_client.h
-  src/tiles/tile_cache.cpp
-  src/tiles/tile_cache.h
-  src/tiles/imagery_decoder.cpp
-  src/tiles/imagery_decoder.h
-  src/tiles/lerc_decoder.cpp
-  src/tiles/lerc_decoder.h
-  src/tiles/terrain_mesh.cpp
-  src/tiles/terrain_mesh.h
-  src/globe/tile_selector.cpp
-  src/globe/tile_selector.h
-  src/globe/globe_renderer.cpp
-  src/globe/globe_renderer.h
-  src/geo/constants.h
-  src/geo/ecef.h
-  src/geo/web_mercator.h
-)
+# IDE filter: every *.cpp / *.h under src/ (keeps Solution Explorer in sync with the tree).
+source_group(TREE "${CMAKE_SOURCE_DIR}/src" PREFIX "src" FILES ${_flightsim_src_cpp_abs} ${_flightsim_src_h_abs})
 
 # ---------------------------------------------------------------------------
 # Emscripten (WebAssembly / WebGPU via emdawnwebgpu)
@@ -163,18 +154,25 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Emscripten")
     "${EMGUI_EMSCRIPTEN_GLFW3}"
     "-sALLOW_MEMORY_GROWTH=1"
     "-sNO_EXIT_RUNTIME=0"
-    "-sASSERTIONS=1"
+    # emdawn WaitAny (RequestAdapter/Device) needs async imports. Required for browser.
+    # (JSPI is faster to link but still experimental / not everywhere.)
     "-sASYNCIFY=1"
-    "-sFETCH=1"
-    "--preload-file" "${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf@/DroidSans.ttf"
+    # Tile HTTP: Web Workers + fetch (Http_client). No pthreads / -sFETCH.
+    "-sEXPORTED_RUNTIME_METHODS=['UTF8ToString']"
+    # "flag=value" (not "flag" "value") so CMake doesn't collapse the two identical "--preload-file"
+    # list entries down to a single flag (leaving both paths glued to it, which broke em++'s parser).
+    "--preload-file=${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf@/DroidSans.ttf"
+    "--preload-file=${CMAKE_SOURCE_DIR}/data/basemaps.json@/basemaps.json"
     "--shell-file" "${CMAKE_SOURCE_DIR}/web/shell.html"
   )
 
   if(CMAKE_BUILD_TYPE STREQUAL "Release")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fexceptions -O3")
+    list(APPEND _em_common_link "-sASSERTIONS=0")
   else()
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fexceptions -gsource-map -O0")
     list(APPEND _em_common_link
+      "-sASSERTIONS=1"
       "-gsource-map"
       "--source-map-base" "http://localhost:8000/")
   endif()
@@ -182,6 +180,8 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Emscripten")
   add_executable(${PROJECT_NAME} src/main.cpp ${LIB_SRCS})
   target_include_directories(${PROJECT_NAME} PRIVATE ${APP_INCLUDE_DIRS})
   target_compile_definitions(${PROJECT_NAME} PRIVATE ${APP_COMPILE_DEFS})
+  target_sources(${PROJECT_NAME} PRIVATE ${FLIGHTSIM_SRC_H})
+  set_source_files_properties(${FLIGHTSIM_SRC_H} PROPERTIES HEADER_FILE_ONLY TRUE)
   target_compile_options(${PROJECT_NAME} PRIVATE "${EMGUI_EMSCRIPTEN_GLFW3}")
   target_link_options(${PROJECT_NAME} PRIVATE ${_em_common_link})
   target_link_libraries(${PROJECT_NAME} PRIVATE webgpu Lerc)
@@ -202,9 +202,11 @@ else()
   add_library(${PROJECT_NAME}_lib STATIC ${LIB_SRCS})
   target_include_directories(${PROJECT_NAME}_lib PUBLIC ${APP_INCLUDE_DIRS})
   target_compile_definitions(${PROJECT_NAME}_lib PUBLIC ${APP_COMPILE_DEFS})
+  target_sources(${PROJECT_NAME}_lib PRIVATE ${FLIGHTSIM_SRC_H})
+  set_source_files_properties(${FLIGHTSIM_SRC_H} PROPERTIES HEADER_FILE_ONLY TRUE)
   target_link_libraries(${PROJECT_NAME}_lib PUBLIC webgpu Lerc)
 
-  add_executable(${PROJECT_NAME} src/main.cpp)
+  add_executable(${PROJECT_NAME} ${FLIGHTSIM_SRC_MAIN})
   target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_lib)
   target_copy_webgpu_binaries(${PROJECT_NAME})
 
@@ -231,18 +233,22 @@ else()
       "-framework Cocoa" "-framework IOKit" "-framework CoreVideo" "-framework QuartzCore" "-framework Metal")
   endif()
 
-  # Stage DroidSans next to the executable.
+  # Stage DroidSans and the basemap catalog next to the executable.
   add_custom_command(
     TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       ${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf
       $<TARGET_FILE_DIR:${PROJECT_NAME}>/DroidSans.ttf
-    COMMENT "Copying DroidSans.ttf for native run")
+    COMMAND ${CMAKE_COMMAND} -E copy_if_different
+      ${CMAKE_SOURCE_DIR}/data/basemaps.json
+      $<TARGET_FILE_DIR:${PROJECT_NAME}>/basemaps.json
+    COMMENT "Copying DroidSans.ttf and basemaps.json for native run")
 
   if(MSVC_VERSION AND NOT CMAKE_TOOLCHAIN_FILE)
     set(_runtime_dlls
       ${BINARY_DIR}/thirdParty/glfw.${GLFW_VERSION}/build/native/bin/dynamic/v142/x64/glfw3.dll)
     set(_font_file ${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf)
+    set(_basemaps_file ${CMAKE_SOURCE_DIR}/data/basemaps.json)
     foreach(_dll ${_runtime_dlls})
       foreach(_cfg Release RelWithDebInfo MinSizeRel Debug)
         if(EXISTS "${_dll}")
@@ -253,6 +259,9 @@ else()
     foreach(_cfg Release RelWithDebInfo MinSizeRel Debug)
       if(EXISTS "${_font_file}")
         file(COPY "${_font_file}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/${_cfg}")
+      endif()
+      if(EXISTS "${_basemaps_file}")
+        file(COPY "${_basemaps_file}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/${_cfg}")
       endif()
     endforeach()
   endif()

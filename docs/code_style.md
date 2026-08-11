@@ -16,6 +16,7 @@ Use this style when editing or adding C/C++ code in this project (files under `s
 - **Enums**: PascalCase; enum values either PascalCase or descriptive with underscores (e.g. `Full`, `_count` for sentinel).
 - **Member variables**: `m_` prefix (e.g. `m_device`, `m_pipeline`). Static members: `s_` prefix.
 - Prefer clear domain prefixes for related member groups (e.g. `m_surface_*`) instead of mixed short forms.
+- **Source file stems** under `src/` / `tests/`: broad kind then detail (`decoder_imagery`, not `imagery_decoder`). See [agents/conventions/file-naming.md](../agents/conventions/file-naming.md).
 - **Constants** (e.g. lookup arrays for enums): `c_` prefix.
 - **Functions / methods**: snake_case (e.g. `create_pipeline`, `resize_surface`).
 - **Private methods** and **file-local helpers** (anonymous-namespace free functions in a `.cpp`): snake_case with trailing underscore (e.g. `request_adapter_`, `wait_future_`).
@@ -91,18 +92,35 @@ Do not sprinkle blank lines inside a tight expression or a one-line `if` body; t
 
 ### Control flow polarity
 
-When both branches are short and one is the normal success path, prefer **happy-path first**:
+**More improbable events first — no other way.** When one branch is rare/special and the other is usual, test the uncommon case in the `if`; put the usual path in the `else` (or after the `if`). Do not invert this for "happy-path first," early-return style, or personal taste.
+
+```cpp
+// Common case is min_z == 0 (single root). Improbable case in if; usual path in else.
+if (min_z != 0)
+{
+  const int n = geo::tile_count_at_level(min_z);
+  for (int y = 0; y < n; ++y)
+    for (int x = 0; x < n; ++x)
+      visit_tile_(geo::Tile_id{min_z, y, x}, ctx);
+}
+else
+  visit_tile_(geo::Tile_id{0, 0, 0}, ctx);
+```
+
+Wrong: `if (min_z == 0) { ... } else { /* full min_z grid */ }`.
+
+Same rule for success/failure:
 
 ```cpp
 if (!error.empty())
+  show_message("Failed...");
+else
 {
   // apply / succeed
 }
-else
-  show_message("Failed...");
 ```
 
-rather than leading with the failure `if` and putting the main work in `else`, unless an early-return failure keeps the success path flatter.
+Wrong: success work in the `if` and failure in the `else`.
 
 ### Other conventions (not enforced by clang-format)
 

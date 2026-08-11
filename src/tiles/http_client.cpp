@@ -4,11 +4,10 @@
 #include <chrono>
 #include <cstdio>
 #include <cstring>
-#include <thread>
 #include <utility>
 
 #if defined(__EMSCRIPTEN__)
-#include <emscripten/fetch.h>
+#include <emscripten.h>
 #else
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -124,12 +123,119 @@ Http_response winhttp_get_(const std::string& url)
   return resp;
 }
 #endif
+
+#if defined(__EMSCRIPTEN__)
+// Blob Web Workers that fetch URLs (no pthreads / SharedArrayBuffer).
+// EM_JS bodies are JavaScript: use + to join strings (C++ adjacent "" "" is invalid JS).
+EM_JS(void, flightsim_http_workers_init, (int n, intptr_t client), {
+  // A blob: URL worker's own `self.location` is the blob URL, not this page - fetches issued from
+  // inside it would otherwise carry a blob:/missing Referer, which looks bot-like and is one of
+  // OSM's documented tile-block triggers (see https://wiki.openstreetmap.org/wiki/Blocked). Capture
+  // the real page URL here (main-thread `location`) and bake it into the worker's fetch() calls via
+  // the `referrer` option so tile servers see a real, valid Referer identifying this app/page.
+  const pageReferrer = JSON.stringify(location.href);
+  const code = "self.onmessage=async(e)=>{" +
+               "const{id,url,slot}=e.data;" +
+               "try{" +
+               "const res=await fetch(url,{credentials:'omit',referrer:" + pageReferrer + "});" +
+               "const status=res.status;" +
+               "const buf=await res.arrayBuffer();" +
+               "self.postMessage({id,slot,status,ok:true,buf},[buf]);" +
+               "}catch(err){" +
+               "self.postMessage({id,slot,status:0,ok:false,error:String(err)});" +
+               "}" +
+               "};";
+  const blob = new Blob([code], {type: "application/javascript"});
+  const workerUrl = URL.createObjectURL(blob);
+  if (!Module.flightsimHttp)
+    Module.flightsimHttp = {};
+  const st = Module.flightsimHttp;
+  st.client = client;
+  st.workers = [];
+  st.free = [];
+  st.results = {};
+  for (let i = 0; i < n; ++i) {
+    const w = new Worker(workerUrl);
+    w.onmessage = function(ev) {
+      const d = ev.data;
+      const slot = d.slot | 0;
+      const status = d.status | 0;
+      const ok = d.ok ? 1 : 0;
+      const id = d.id;
+      st.results[id] = {
+        status: status,
+        ok: ok,
+        bytes: (ok && d.buf) ? new Uint8Array(d.buf) : null
+      };
+      st.free.push(slot);
+      Module._flightsim_http_worker_done(st.client, slot, id, status, ok);
+    };
+    st.workers.push(w);
+    st.free.push(i);
+  }
+  URL.revokeObjectURL(workerUrl);
+});
+
+EM_JS(int, flightsim_http_worker_try_start, (double id, const char* url), {
+  const st = Module.flightsimHttp;
+  if (!st || !st.free.length)
+    return 0;
+  const slot = st.free.pop();
+  st.workers[slot].postMessage({id: id, url: UTF8ToString(url), slot: slot});
+  return 1;
+});
+
+EM_JS(int, flightsim_http_result_size, (double id), {
+  const st = Module.flightsimHttp;
+  if (!st || !st.results[id] || !st.results[id].bytes)
+    return 0;
+  return st.results[id].bytes.length;
+});
+
+EM_JS(void, flightsim_http_result_copy_and_clear, (double id, uint8_t* dst), {
+  const st = Module.flightsimHttp;
+  if (!st || !st.results[id])
+    return;
+  const bytes = st.results[id].bytes;
+  if (bytes && dst)
+    HEAPU8.set(bytes, dst);
+  delete st.results[id];
+});
+
+EM_JS(void, flightsim_http_workers_shutdown, (), {
+  const st = Module.flightsimHttp;
+  if (!st)
+    return;
+  for (let i = 0; i < st.workers.length; ++i)
+    st.workers[i].terminate();
+  st.workers = [];
+  st.free = [];
+  st.results = {};
+});
+#endif
 } // namespace
+
+#if defined(__EMSCRIPTEN__)
+extern "C" {
+EMSCRIPTEN_KEEPALIVE
+void flightsim_http_worker_done(intptr_t client_ptr, int slot, double id_d, int status, int ok)
+{
+  auto* client = reinterpret_cast<Http_client*>(client_ptr);
+  if (!client)
+    return;
+  client->on_worker_done_(slot, static_cast<std::uint64_t>(id_d), status, ok != 0);
+}
+}
+#endif
 
 Http_client::Http_client()
 {
-#if !defined(__EMSCRIPTEN__)
-  m_thread = new std::thread([this]() { worker_main_(); });
+#if defined(__EMSCRIPTEN__)
+  flightsim_http_workers_init(static_cast<int>(c_max_concurrent_tile_downloads), reinterpret_cast<intptr_t>(this));
+#else
+  m_threads.reserve(c_max_concurrent_tile_downloads);
+  for (unsigned i = 0; i < c_max_concurrent_tile_downloads; ++i)
+    m_threads.emplace_back([this]() { worker_main_(); });
 #endif
 }
 
@@ -144,19 +250,22 @@ void Http_client::shutdown()
     return;
   m_shutdown = true;
 
-#if !defined(__EMSCRIPTEN__)
+#if defined(__EMSCRIPTEN__)
+  flightsim_http_workers_shutdown();
+  m_queued.clear();
+  m_callbacks.clear();
+#else
   {
     std::lock_guard<std::mutex> lock(m_work_mutex);
     m_worker_stop = true;
   }
-  if (m_thread)
+  m_cv.notify_all();
+  for (std::thread& t : m_threads)
   {
-    auto* t = static_cast<std::thread*>(m_thread);
-    if (t->joinable())
-      t->join();
-    delete t;
-    m_thread = nullptr;
+    if (t.joinable())
+      t.join();
   }
+  m_threads.clear();
 #endif
 }
 
@@ -170,6 +279,32 @@ void Http_client::enqueue_completion(std::uint64_t id, Http_response response, H
   m_completed.push_back(std::move(pending));
 }
 
+void Http_client::cancel(std::uint64_t request_id)
+{
+  if (request_id == 0 || m_shutdown)
+    return;
+  std::lock_guard<std::mutex> lock(m_mutex);
+  m_cancelled.insert(request_id);
+}
+
+bool Http_client::take_cancelled_(std::uint64_t id)
+{
+  std::lock_guard<std::mutex> lock(m_mutex);
+  auto                        it = m_cancelled.find(id);
+  if (it == m_cancelled.end())
+    return false;
+  m_cancelled.erase(it);
+  return true;
+}
+
+void Http_client::complete_cancelled_(std::uint64_t id, Http_callback callback)
+{
+  Http_response resp;
+  resp.request_id = id;
+  resp.error      = "cancelled";
+  enqueue_completion(id, std::move(resp), std::move(callback));
+}
+
 std::uint64_t Http_client::get(const std::string& url, Http_callback callback)
 {
   if (m_shutdown)
@@ -178,57 +313,26 @@ std::uint64_t Http_client::get(const std::string& url, Http_callback callback)
   const std::uint64_t id = m_next_id++;
 
 #if defined(__EMSCRIPTEN__)
-  struct Fetch_ctx
-  {
-    Http_client*  client = nullptr;
-    std::uint64_t id     = 0;
-    Http_callback callback;
-  };
-  auto* ctx      = new Fetch_ctx();
-  ctx->client    = this;
-  ctx->id        = id;
-  ctx->callback  = std::move(callback);
-
-  emscripten_fetch_attr_t attr;
-  emscripten_fetch_attr_init(&attr);
-  strcpy(attr.requestMethod, "GET");
-  attr.attributes = EMSCRIPTEN_FETCH_LOAD_TO_MEMORY;
-  attr.userData   = ctx;
-  attr.onsuccess  = [](emscripten_fetch_t* fetch)
-  {
-    auto*         c = static_cast<Fetch_ctx*>(fetch->userData);
-    Http_response resp;
-    resp.request_id = c->id;
-    resp.status     = fetch->status;
-    resp.body.assign(reinterpret_cast<const std::uint8_t*>(fetch->data),
-                     reinterpret_cast<const std::uint8_t*>(fetch->data) + fetch->numBytes);
-    c->client->enqueue_completion(c->id, std::move(resp), std::move(c->callback));
-    delete c;
-    emscripten_fetch_close(fetch);
-  };
-  attr.onerror = [](emscripten_fetch_t* fetch)
-  {
-    auto*         c = static_cast<Fetch_ctx*>(fetch->userData);
-    Http_response resp;
-    resp.request_id = c->id;
-    resp.status     = fetch->status;
-    resp.error      = "emscripten_fetch failed";
-    c->client->enqueue_completion(c->id, std::move(resp), std::move(c->callback));
-    delete c;
-    emscripten_fetch_close(fetch);
-  };
-  emscripten_fetch(&attr, url.c_str());
+  m_callbacks.emplace(id, std::move(callback));
+  m_queued.push_back(Work_item{id, url, {}});
+  pump_wasm_();
 #else
   {
     std::lock_guard<std::mutex> lock(m_work_mutex);
     m_work.push_back(Work_item{id, url, std::move(callback)});
   }
+  m_cv.notify_one();
 #endif
   return id;
 }
 
 void Http_client::poll()
 {
+#if defined(__EMSCRIPTEN__)
+  if (!m_shutdown)
+    pump_wasm_();
+#endif
+
   std::vector<Pending> done;
   {
     std::lock_guard<std::mutex> lock(m_mutex);
@@ -241,6 +345,86 @@ void Http_client::poll()
   }
 }
 
+#if defined(__EMSCRIPTEN__)
+void Http_client::pump_wasm_()
+{
+  while (!m_queued.empty())
+  {
+    Work_item item = std::move(m_queued.front());
+    m_queued.pop_front();
+
+    if (take_cancelled_(item.id))
+    {
+      Http_callback cb;
+      auto          it = m_callbacks.find(item.id);
+      if (it != m_callbacks.end())
+      {
+        cb = std::move(it->second);
+        m_callbacks.erase(it);
+      }
+      complete_cancelled_(item.id, std::move(cb));
+      continue;
+    }
+
+    if (!flightsim_http_worker_try_start(static_cast<double>(item.id), item.url.c_str()))
+    {
+      m_queued.push_front(std::move(item));
+      break;
+    }
+  }
+}
+
+void Http_client::on_worker_done_(int /*slot*/, std::uint64_t id, int status, bool ok)
+{
+  // In-flight cancel: drop result, skip callback (cache entry already removed).
+  if (take_cancelled_(id))
+  {
+    flightsim_http_result_copy_and_clear(static_cast<double>(id), nullptr);
+    m_callbacks.erase(id);
+    pump_wasm_();
+    return;
+  }
+
+  Http_callback cb;
+  {
+    auto it = m_callbacks.find(id);
+    if (it == m_callbacks.end())
+    {
+      flightsim_http_result_copy_and_clear(static_cast<double>(id), nullptr);
+      pump_wasm_();
+      return;
+    }
+    cb = std::move(it->second);
+    m_callbacks.erase(it);
+  }
+
+  Http_response resp;
+  resp.request_id = id;
+  resp.status     = status;
+  if (ok)
+  {
+    const int n = flightsim_http_result_size(static_cast<double>(id));
+    if (n > 0)
+    {
+      resp.body.resize(static_cast<std::size_t>(n));
+      flightsim_http_result_copy_and_clear(static_cast<double>(id), resp.body.data());
+    }
+    else
+    {
+      flightsim_http_result_copy_and_clear(static_cast<double>(id), nullptr);
+    }
+  }
+  else
+  {
+    flightsim_http_result_copy_and_clear(static_cast<double>(id), nullptr);
+    resp.error = "worker fetch failed";
+  }
+
+  enqueue_completion(id, std::move(resp), std::move(cb));
+  pump_wasm_();
+}
+#endif
+
 #if !defined(__EMSCRIPTEN__)
 void Http_client::worker_main_()
 {
@@ -248,24 +432,30 @@ void Http_client::worker_main_()
   {
     Work_item item;
     {
-      std::lock_guard<std::mutex> lock(m_work_mutex);
+      std::unique_lock<std::mutex> lock(m_work_mutex);
+      m_cv.wait(lock, [this]() { return m_worker_stop || !m_work.empty(); });
       if (m_worker_stop && m_work.empty())
         return;
-      if (!m_work.empty())
-      {
-        item = std::move(m_work.front());
-        m_work.erase(m_work.begin());
-      }
+      item = std::move(m_work.front());
+      m_work.pop_front();
     }
 
-    if (item.id == 0)
+    if (take_cancelled_(item.id))
     {
-      std::this_thread::sleep_for(std::chrono::milliseconds(2));
+      complete_cancelled_(item.id, std::move(item.callback));
       continue;
     }
 
     Http_response resp = winhttp_get_(item.url);
     resp.request_id    = item.id;
+
+    // Cancelled while in flight: discard body, still complete so the cache can drop the entry.
+    if (take_cancelled_(item.id))
+    {
+      complete_cancelled_(item.id, std::move(item.callback));
+      continue;
+    }
+
     enqueue_completion(item.id, std::move(resp), std::move(item.callback));
   }
 }

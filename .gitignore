@@ -10,6 +10,7 @@ _ref/
 *.suo
 CMakeUserPresets.json
 thirdParty/
+third_party/cesium/
 *.wasm
 *.js
 *.data

@@ -32,6 +32,11 @@ void Globe_camera::set_view_lat_lon(double lat_rad, double lon_rad)
   end_zoom();
 }
 
+double Globe_camera::range() const
+{
+  return std::max(1.0, glm::length(m_eye) - geo::c_earth_radius);
+}
+
 double Globe_camera::eye_lat() const
 {
   return geo::ecef_to_geodetic(m_eye).lat_rad;
@@ -40,6 +45,23 @@ double Globe_camera::eye_lat() const
 double Globe_camera::eye_lon() const
 {
   return geo::ecef_to_geodetic(m_eye).lon_rad;
+}
+
+double Globe_camera::look_at_lat() const
+{
+  // Prefer surface/target pick when target is away from Earth center; else eye nadir.
+  if (glm::length(m_target) > geo::c_earth_radius * 0.1)
+    return geo::ecef_to_geodetic(m_target).lat_rad;
+
+  return eye_lat();
+}
+
+double Globe_camera::look_at_lon() const
+{
+  if (glm::length(m_target) > geo::c_earth_radius * 0.1)
+    return geo::ecef_to_geodetic(m_target).lon_rad;
+
+  return eye_lon();
 }
 
 double Globe_camera::tilt_deg() const
@@ -58,9 +80,17 @@ glm::dmat4 Globe_camera::view_matrix() const
 
 glm::dmat4 Globe_camera::projection_matrix(double aspect) const
 {
-  const double dist  = std::max(0.01, glm::length(m_eye));
-  const double near_ = std::max(0.001, dist * 0.01);
-  const double far_  = std::max(near_ * 10.0, dist + geo::c_earth_radius * 4.0);
+  const double alt = range();
+  // Soft near plane when close so sea-level tiles under the camera are not clipped away.
+  const double near_ = std::max(0.05, std::min(alt * 0.02, alt * 0.25));
+  const double far_  = std::max(near_ * 100.0, glm::length(m_eye) + geo::c_earth_radius * 2.0);
+  return glm::perspective(m_fovy_rad, aspect, near_, far_);
+}
+
+glm::dmat4 Globe_camera::projection_matrix(double aspect, double near_m, double far_m) const
+{
+  const double near_ = std::max(0.01, near_m);
+  const double far_  = std::max(near_ * 1.01, far_m);
   return glm::perspective(m_fovy_rad, aspect, near_, far_);
 }
 
@@ -134,6 +164,34 @@ bool Globe_camera::pick_globe_(const glm::dvec3& origin, const glm::dvec3& dir, 
   return true;
 }
 
+// Sphere pick, or tangent plane at the current look point (keeps close-up LMB pan alive when a
+// ray grazes past the limb / into the sky).
+bool Globe_camera::pick_globe_or_horizon_(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out) const
+{
+  if (pick_globe_(origin, dir, hit_out))
+    return true;
+
+  const double R = geo::c_earth_radius;
+  glm::dvec3   anchor = m_target;
+  if (glm::length(anchor) < R * 0.1)
+    anchor = m_eye;
+  const double al = glm::length(anchor);
+  if (al < 1e-12)
+    return false;
+  anchor                 = (anchor / al) * R;
+  const glm::dvec3 normal = anchor / R;
+
+  const double denom = glm::dot(normal, dir);
+  if (std::abs(denom) < 1e-12)
+    return false;
+  const double t = glm::dot(normal, anchor - origin) / denom;
+  if (t < 1e-6)
+    return false;
+
+  hit_out = origin + dir * t;
+  return true;
+}
+
 void Globe_camera::arcball(double prev_x, double prev_y, double curr_x, double curr_y, double viewport_w,
                            double viewport_h)
 {
@@ -154,16 +212,19 @@ void Globe_camera::arcball(double prev_x, double prev_y, double curr_x, double c
     return;
 
   glm::dvec3 p0, p1;
-  if (!pick_globe_(o0, d0, p0) || !pick_globe_(o1, d1, p1))
+  if (!pick_globe_or_horizon_(o0, d0, p0) || !pick_globe_or_horizon_(o1, d1, p1))
     return;
 
   // Directions from Earth center to each surface hit (unit sphere => normalize of hit).
   p0 = glm::normalize(p0);
   p1 = glm::normalize(p1);
 
-  const double cos_angle = std::clamp(glm::dot(p0, p1), -1.0, 1.0);
-  if (cos_angle > 0.999999)
-    return; // negligible motion
+  // Skip only truly degenerate samples. A cos threshold like 0.999999 rejects ~9 km of
+  // ground motion -- when zoomed in that drops almost every LMB drag frame.
+  const glm::dvec3 axis = glm::cross(p0, p1);
+  const double     sin_a = glm::length(axis);
+  if (sin_a < 1e-15)
+    return;
 
   const glm::dquat q  = glm::rotation(p0, p1); // globe motion under the finger
   const glm::dquat qi = glm::inverse(q);       // same relative motion via the camera
