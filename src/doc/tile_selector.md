@@ -6,9 +6,11 @@ Maintainers: update this file when selection policy, SSE, or fallbacks change (s
 
 ## API
 
-- `Tile_select_params` -- camera, `view_proj`, viewport size, `min_z` / `max_z`, `maximum_sse`, `lod_multiplier`, `max_tiles`
-- `Tile_selector_stats` -- level range, visited/culled/refined counts
-- `select_tiles(params, stats)` -> `std::vector<geo::Tile_id>`
+| Symbol                        | Contents / result                                                                              |
+| ----------------------------- | ---------------------------------------------------------------------------------------------- |
+| `Tile_select_params`          | Camera, `view_proj`, viewport size, `min_z` / `max_z`, `maximum_sse`, `lod_multiplier`, `max_tiles` |
+| `Tile_selector_stats`         | Level range, visited/culled/refined counts                                                     |
+| `select_tiles(params, stats)` | `std::vector<geo::Tile_id>`                                                                    |
 
 The renderer typically passes `maximum_sse = 1` (aim ~1 screen pixel per texel at `lod_multiplier = 1`) and caps `max_tiles` (e.g. 1024). Per-basemap `max_z` is applied by the renderer before calling.
 
@@ -16,10 +18,12 @@ The renderer typically passes `maximum_sse = 1` (aim ~1 screen pixel per texel a
 
 DFS (near-to-far children when refining):
 
-1. **Horizon** -- `tile_horizon_visible` (lon/lat rect intersect spherical cap).
-2. **Frustum** -- `tile_frustum_visible` (OBB + sea-level narrowphase).
-3. **SSE** -- if imagery error > `maximum_sse / lod_multiplier` and z < `max_z` and budget allows -> refine into four children; else **select** this tile.
-4. If refining would exceed `max_tiles`, keep the parent instead of partial children.
+| Step    | Action                                                                                         |
+| ------- | ---------------------------------------------------------------------------------------------- |
+| Horizon | `tile_horizon_visible` (lon/lat rect intersect spherical cap)                                  |
+| Frustum | `tile_frustum_visible` (OBB + sea-level narrowphase)                                           |
+| SSE     | If imagery error > `maximum_sse / lod_multiplier` and z < `max_z` and budget allows -> refine into four children; else **select** this tile |
+| Budget  | If refining would exceed `max_tiles`, keep the parent instead of partial children              |
 
 SSE combines a geometric meters-per-texel estimate with projected OBB extent / 256 ([tile_obb.md](tile_obb.md)).
 
