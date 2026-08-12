@@ -28,7 +28,7 @@ struct Http_response
 
 using Http_callback = std::function<void(Http_response)>;
 
-// Async GET with a fixed concurrency pool (see config_download.h).
+// Async GET with a resizable concurrency pool (see config_download.h).
 // Completions run on the thread that calls poll() (main/render thread).
 // Native: std::thread pool. WASM: Web Workers + fetch (no pthreads).
 // cancel(id) marks a queued job; when a worker pulls it, the download is skipped.
@@ -46,7 +46,9 @@ class Http_client
   void          poll();
   void          shutdown();
 
-  unsigned max_concurrent_downloads() const { return c_max_concurrent_tile_downloads; }
+  unsigned max_concurrent_downloads() const { return m_max_concurrent; }
+  // Clamp to [c_min, c_max] in config_download.h. Native extra threads park; WASM idle extras terminate.
+  void set_max_concurrent_downloads(unsigned n);
 
   // Used by platform backends to deliver completions (thread-safe).
   void enqueue_completion(std::uint64_t id, Http_response response, Http_callback callback);
@@ -77,8 +79,9 @@ class Http_client
   std::mutex                        m_mutex;
   std::vector<Pending>              m_completed;
   std::unordered_set<std::uint64_t> m_cancelled;
-  std::uint64_t                     m_next_id  = 1;
-  bool                              m_shutdown = false;
+  std::uint64_t                     m_next_id        = 1;
+  bool                              m_shutdown       = false;
+  unsigned                          m_max_concurrent = c_default_concurrent_tile_downloads;
 
 #if defined(__EMSCRIPTEN__)
   void pump_wasm_();
@@ -86,7 +89,7 @@ class Http_client
   std::deque<Work_item>                            m_queued;
   std::unordered_map<std::uint64_t, Http_callback> m_callbacks;
 #else
-  void worker_main_();
+  void worker_main_(unsigned index);
 
   std::mutex               m_work_mutex;
   std::condition_variable  m_cv;

@@ -26,7 +26,7 @@ Per frame:
 
 1. Poll GLFW; acquire surface texture; ImGui NewFrame.
 2. If ImGui does not want the mouse: drive camera (LMB arcball, RMB tilt/spin, scroll/MMB zoom).
-3. ImGui **flightsim** panel (stats, basemap combo, LoD multiplier, debug toggles).
+3. ImGui **flightsim** panel (stats, basemap combo, LoD multiplier, worker threads, debug toggles).
 4. `renderer.update(camera)`.
 5. Begin color+depth pass -> `renderer.draw` -> ImGui draw data -> submit; `wgpuSurfacePresent` on native only.
 

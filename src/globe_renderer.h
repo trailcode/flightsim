@@ -52,6 +52,7 @@ class Globe_renderer
   void set_debug_obb_depth_test(bool enabled) { m_debug_obb_depth_test = enabled; }
   void set_lock_tile_set(bool locked);
   void set_lod_multiplier(float m) { m_lod_multiplier = m; }
+  void set_max_concurrent_downloads(unsigned n) { m_http.set_max_concurrent_downloads(n); }
   // Sets the selectable basemap list (see data/basemaps.json); index 0 becomes current.
   void set_basemap_catalog(std::vector<tiles::Basemap_def> catalog) { m_imagery.set_basemap_catalog(std::move(catalog)); }
   void set_basemap(int index);
@@ -62,10 +63,11 @@ class Globe_renderer
   // Drop GPU tiles and the imagery HTTP cache; next update() refetches/rebuilds.
   void clear_tiles();
 
-  bool  debug_draw_obbs() const { return m_debug_draw_obbs; }
-  bool  debug_obb_depth_test() const { return m_debug_obb_depth_test; }
-  bool  lock_tile_set() const { return m_lock_tile_set; }
-  float lod_multiplier() const { return m_lod_multiplier; }
+  bool     debug_draw_obbs() const { return m_debug_draw_obbs; }
+  bool     debug_obb_depth_test() const { return m_debug_obb_depth_test; }
+  bool     lock_tile_set() const { return m_lock_tile_set; }
+  float    lod_multiplier() const { return m_lod_multiplier; }
+  unsigned max_concurrent_downloads() const { return m_http.max_concurrent_downloads(); }
 
   void update(const camera::Globe_camera& cam);
   void draw(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);

@@ -240,8 +240,8 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
     params.viewport_w     = m_viewport_w;
     params.viewport_h     = m_viewport_h;
     params.min_z          = m_min_z;
-    // Cap to the current basemap's native max zoom too: beyond that, tiles 404 and the cache's
-    // ancestor fallback kicks in anyway, so there is no point requesting them.
+    // Cap to the current basemap's native max zoom too: beyond that there is no coverage
+    // (404 or Esri's no-data JPEG) and the cache falls back to ancestors.
     const tiles::Basemap_def* basemap = m_imagery.current_basemap();
     params.max_z                      = basemap ? std::min(m_max_z, basemap->max_z) : m_max_z;
     params.maximum_sse    = 1.0; // 1 screen px per texel at lod_multiplier 1

@@ -1,5 +1,7 @@
 #include "tile_cache.h"
 
+#include "decoder_imagery.h"
+
 #include <cstdio>
 #include <utility>
 
@@ -121,7 +123,7 @@ void Tile_cache::request(const Tile_key& key)
   auto it = m_map.find(key);
   if (it != m_map.end())
   {
-    if (it->second.status == Tile_status::Ready || it->second.status == Tile_status::Loading)
+    if (it->second.status != Tile_status::Missing)
     {
       touch_(it->second);
       return;
@@ -177,7 +179,8 @@ Tile_render_source Tile_cache::find_render_source(const Tile_key& key)
   out.request_id = key.id;
   out.source_id  = key.id;
 
-  // Always pull the desired tile; refine when it arrives.
+  // Always pull the desired tile; refine when it arrives. Failed (including Esri's
+  // "Map data not yet available" JPEG) is not Ready, so ancestors are used instead.
   request(key);
 
   if (Tile_data* exact = peek_ready_(key))
@@ -228,8 +231,16 @@ void Tile_cache::on_http_(Tile_key key, Http_response resp)
 
   if (resp.status == 200 && !resp.body.empty() && resp.error.empty())
   {
-    it->second.status = Tile_status::Ready;
-    it->second.bytes  = std::move(resp.body);
+    if (key.layer == Tile_layer::Imagery && is_no_data_imagery(resp.body.data(), resp.body.size()))
+    {
+      it->second.status = Tile_status::Failed;
+      it->second.bytes.clear();
+    }
+    else
+    {
+      it->second.status = Tile_status::Ready;
+      it->second.bytes  = std::move(resp.body);
+    }
   }
   else
   {
