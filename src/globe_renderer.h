@@ -97,6 +97,7 @@ class Globe_renderer
   void        rebuild_tile_(const geo::Tile_id& id);
   bool        create_pipeline_(std::string& error);
   bool        create_obb_debug_pipelines_(std::string& error);
+  bool        create_earth_sphere_pipeline_(std::string& error);
   WGPUTexture create_placeholder_texture_();
   void        evict_invisible_();
   // sRGB texture format if the swapchain is sRGB (so the GPU decodes JPEG/PNG's gamma-encoded
@@ -107,6 +108,8 @@ class Globe_renderer
   void        draw_obb_debug_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
   void        capture_lock_frustum_(const camera::Globe_camera& cam, float aspect);
   void        draw_lock_frustum_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
+  // Ghost sphere (very transparent) while Lock tile set is on -- orientation context for frozen tiles.
+  void        draw_lock_earth_sphere_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
   // Tighten near/far to the currently selected tile set (cheap: reuses OBBs already made for
   // culling, dot product per corner). Falls back to the altitude heuristic when nothing is visible.
   void        compute_near_far_(const camera::Globe_camera& cam);
@@ -129,6 +132,12 @@ class Globe_renderer
   WGPUBuffer          m_obb_vertex_buffer{nullptr};
   std::uint32_t       m_obb_vertex_capacity = 0;
   WGPUBuffer          m_frustum_vertex_buffer{nullptr}; // dedicated; never shared with OBB lines
+
+  // Unit-sphere mesh + alpha pipeline for Lock tile set ghost Earth (reuses OBB UBO/bind group).
+  WGPURenderPipeline m_earth_pipeline{nullptr};
+  WGPUBuffer         m_earth_vertex_buffer{nullptr};
+  WGPUBuffer         m_earth_index_buffer{nullptr};
+  std::uint32_t      m_earth_index_count = 0;
 
   WGPUTexture     m_depth_tex{nullptr};
   WGPUTextureView m_depth_view{nullptr};

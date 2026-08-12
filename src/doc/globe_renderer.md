@@ -13,7 +13,7 @@ Maintainers: update this file when update/draw, GPU tile lifetime, or near/far p
 | GPU tiles    | Per-id mesh, texture, UBO, bind group; evict when invisible   |
 | Color        | `tile_texture_format_()` -- sRGB texture iff swapchain is sRGB |
 | Near / far   | `compute_near_far_` from selected tile OBBs; else altitude heuristic |
-| Debug        | Draw tile OBBs; lock frustum capture; clear tiles             |
+| Debug        | Draw tile OBBs; lock frustum; faint Earth sphere while locked |
 
 Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU tile count, near/far.
 
@@ -34,7 +34,7 @@ Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU t
 
 ## `draw(pass, cam, aspect)`
 
-Relative-to-eye look-at; per-tile MVP in UBO; optional OBB / lock-frustum line overlays after the globe.
+Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is on (drawn first, very transparent); per-tile MVP in UBO; optional OBB / lock-frustum line overlays after the globe.
 
 ## Public knobs (from `main`)
 
