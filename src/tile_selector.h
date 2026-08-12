@@ -1,7 +1,7 @@
 #pragma once
 
-#include "camera/globe_camera.h"
-#include "geo/web_mercator.h"
+#include "globe_camera.h"
+#include "web_mercator.h"
 
 #include <glm/glm.hpp>
 

@@ -1,10 +1,10 @@
-#include "globe/globe_renderer.h"
+#include "globe_renderer.h"
 
-#include "geo/constants.h"
-#include "globe/tile_obb.h"
-#include "globe/tile_selector.h"
-#include "tiles/decoder_imagery.h"
-#include "tiles/mesh_terrain.h"
+#include "constants.h"
+#include "tile_obb.h"
+#include "tile_selector.h"
+#include "decoder_imagery.h"
+#include "mesh_terrain.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
@@ -102,6 +102,58 @@ fn fs_main(in : VertexOutput) -> @location(0) vec4f {
 // OBB corner edge pairs (line list).
 constexpr int c_obb_edge_pairs[24] = {0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7};
 
+// Ghost Earth while Lock tile set is enabled (very transparent).
+constexpr float c_lock_earth_alpha = 0.08f;
+constexpr int   c_earth_sphere_slices = 64;
+constexpr int   c_earth_sphere_stacks = 32;
+
+void build_unit_sphere_mesh_(int slices, int stacks, std::vector<Obb_vertex>& verts, std::vector<std::uint32_t>& indices)
+{
+  verts.clear();
+  indices.clear();
+  if (slices < 3)
+    slices = 3;
+  if (stacks < 2)
+    stacks = 2;
+
+  verts.reserve(static_cast<std::size_t>((stacks + 1) * (slices + 1)));
+  for (int i = 0; i <= stacks; ++i)
+  {
+    const double v     = static_cast<double>(i) / static_cast<double>(stacks);
+    const double lat   = geo::c_pi * (0.5 - v); // +pi/2 .. -pi/2
+    const double cos_lat = std::cos(lat);
+    const double sin_lat = std::sin(lat);
+    for (int j = 0; j <= slices; ++j)
+    {
+      const double u   = static_cast<double>(j) / static_cast<double>(slices);
+      const double lon = geo::c_two_pi * u - geo::c_pi;
+      Obb_vertex   p{};
+      p.px = static_cast<float>(cos_lat * std::cos(lon));
+      p.py = static_cast<float>(cos_lat * std::sin(lon));
+      p.pz = static_cast<float>(sin_lat);
+      verts.push_back(p);
+    }
+  }
+
+  indices.reserve(static_cast<std::size_t>(stacks * slices * 6));
+  for (int i = 0; i < stacks; ++i)
+  {
+    for (int j = 0; j < slices; ++j)
+    {
+      const std::uint32_t i0 = static_cast<std::uint32_t>(i * (slices + 1) + j);
+      const std::uint32_t i1 = i0 + 1;
+      const std::uint32_t i2 = i0 + static_cast<std::uint32_t>(slices + 1);
+      const std::uint32_t i3 = i2 + 1;
+      indices.push_back(i0);
+      indices.push_back(i2);
+      indices.push_back(i1);
+      indices.push_back(i1);
+      indices.push_back(i2);
+      indices.push_back(i3);
+    }
+  }
+}
+
 WGPUShaderModule create_shader_module_(WGPUDevice device, const char* code)
 {
   WGPUShaderSourceWGSL wgsl = {};
@@ -130,7 +182,7 @@ bool Globe_renderer::init(WGPUDevice device, WGPUTextureFormat surface_format, s
   m_queue          = wgpuDeviceGetQueue(m_device);
   m_surface_format = surface_format;
 
-  if (!create_pipeline_(error) || !create_obb_debug_pipelines_(error))
+  if (!create_pipeline_(error) || !create_obb_debug_pipelines_(error) || !create_earth_sphere_pipeline_(error))
   {
     shutdown();
     return false;
@@ -315,6 +367,18 @@ void Globe_renderer::compute_near_far_(const camera::Globe_camera& cam)
       consider(corner);
   }
 
+  // Ghost Earth needs the full sphere in view when Lock tile set is on (orbiting away from tiles).
+  if (m_lock_tile_set)
+  {
+    const double R = geo::c_earth_radius;
+    consider(glm::dvec3(R, 0.0, 0.0));
+    consider(glm::dvec3(-R, 0.0, 0.0));
+    consider(glm::dvec3(0.0, R, 0.0));
+    consider(glm::dvec3(0.0, -R, 0.0));
+    consider(glm::dvec3(0.0, 0.0, R));
+    consider(glm::dvec3(0.0, 0.0, -R));
+  }
+
   if (max_z <= 0.0 || min_z == std::numeric_limits<double>::max())
   {
     // Nothing selected yet (e.g. first frame): fall back to the altitude heuristic.
@@ -350,6 +414,10 @@ void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera
   const glm::dvec3 up     = cam.up_ecef();
   const glm::dmat4 view   = glm::lookAt(glm::dvec3(0.0), target - eye, up);
   const glm::dmat4 proj   = active_projection_(cam, aspect);
+
+  // Ghost Earth behind frozen tiles so empty sky still shows globe orientation.
+  if (m_lock_tile_set)
+    draw_lock_earth_sphere_(pass, cam, aspect);
 
   wgpuRenderPassEncoderSetPipeline(pass, m_pipeline);
 
@@ -407,6 +475,22 @@ void Globe_renderer::shutdown()
   {
     wgpuBufferRelease(m_frustum_vertex_buffer);
     m_frustum_vertex_buffer = nullptr;
+  }
+  if (m_earth_index_buffer)
+  {
+    wgpuBufferRelease(m_earth_index_buffer);
+    m_earth_index_buffer = nullptr;
+  }
+  if (m_earth_vertex_buffer)
+  {
+    wgpuBufferRelease(m_earth_vertex_buffer);
+    m_earth_vertex_buffer = nullptr;
+  }
+  m_earth_index_count = 0;
+  if (m_earth_pipeline)
+  {
+    wgpuRenderPipelineRelease(m_earth_pipeline);
+    m_earth_pipeline = nullptr;
   }
   if (m_obb_uniform_buffer)
   {
@@ -712,6 +796,144 @@ bool Globe_renderer::create_obb_debug_pipelines_(std::string& error)
     return false;
   }
   return true;
+}
+
+bool Globe_renderer::create_earth_sphere_pipeline_(std::string& error)
+{
+  // Reuses OBB solid-color shader + UBO/bind group; triangle list with alpha blend.
+  if (!m_obb_bind_group_layout || !m_obb_bind_group)
+  {
+    error = "Earth sphere pipeline requires OBB debug bind group";
+    return false;
+  }
+
+  WGPUShaderModule shader = create_shader_module_(m_device, c_obb_shader_wgsl);
+  if (!shader)
+  {
+    error = "Failed to create earth sphere shader";
+    return false;
+  }
+
+  std::vector<Obb_vertex>     verts;
+  std::vector<std::uint32_t>  indices;
+  build_unit_sphere_mesh_(c_earth_sphere_slices, c_earth_sphere_stacks, verts, indices);
+  m_earth_index_count = static_cast<std::uint32_t>(indices.size());
+
+  WGPUBufferDescriptor vb_desc = {};
+  vb_desc.usage                = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
+  vb_desc.size                 = sizeof(Obb_vertex) * verts.size();
+  m_earth_vertex_buffer        = wgpuDeviceCreateBuffer(m_device, &vb_desc);
+  wgpuQueueWriteBuffer(m_queue, m_earth_vertex_buffer, 0, verts.data(), vb_desc.size);
+
+  WGPUBufferDescriptor ib_desc = {};
+  ib_desc.usage                = WGPUBufferUsage_Index | WGPUBufferUsage_CopyDst;
+  ib_desc.size                 = sizeof(std::uint32_t) * indices.size();
+  m_earth_index_buffer         = wgpuDeviceCreateBuffer(m_device, &ib_desc);
+  wgpuQueueWriteBuffer(m_queue, m_earth_index_buffer, 0, indices.data(), ib_desc.size);
+
+  WGPUPipelineLayoutDescriptor pll_desc = {};
+  pll_desc.bindGroupLayoutCount         = 1;
+  pll_desc.bindGroupLayouts             = &m_obb_bind_group_layout;
+  WGPUPipelineLayout pipeline_layout    = wgpuDeviceCreatePipelineLayout(m_device, &pll_desc);
+
+  WGPUVertexAttribute attr = {};
+  attr.format              = WGPUVertexFormat_Float32x3;
+  attr.offset              = 0;
+  attr.shaderLocation      = 0;
+
+  WGPUVertexBufferLayout vbl = {};
+  vbl.arrayStride            = sizeof(Obb_vertex);
+  vbl.stepMode               = WGPUVertexStepMode_Vertex;
+  vbl.attributeCount         = 1;
+  vbl.attributes             = &attr;
+
+  WGPUBlendComponent blend_color = {};
+  blend_color.operation          = WGPUBlendOperation_Add;
+  blend_color.srcFactor          = WGPUBlendFactor_SrcAlpha;
+  blend_color.dstFactor          = WGPUBlendFactor_OneMinusSrcAlpha;
+
+  WGPUBlendComponent blend_alpha = {};
+  blend_alpha.operation          = WGPUBlendOperation_Add;
+  blend_alpha.srcFactor          = WGPUBlendFactor_One;
+  blend_alpha.dstFactor          = WGPUBlendFactor_OneMinusSrcAlpha;
+
+  WGPUBlendState blend = {};
+  blend.color          = blend_color;
+  blend.alpha          = blend_alpha;
+
+  WGPUColorTargetState color_target = {};
+  color_target.format               = m_surface_format;
+  color_target.blend                = &blend;
+  color_target.writeMask            = WGPUColorWriteMask_All;
+
+  WGPUFragmentState fragment = {};
+  fragment.module            = shader;
+  fragment.entryPoint        = {"fs_main", WGPU_STRLEN};
+  fragment.targetCount       = 1;
+  fragment.targets           = &color_target;
+
+  WGPUDepthStencilState depth = {};
+  depth.format                = WGPUTextureFormat_Depth24Plus;
+  depth.depthWriteEnabled     = WGPUOptionalBool_True;
+  depth.depthCompare          = WGPUCompareFunction_Less;
+
+  WGPURenderPipelineDescriptor pipeline_desc = {};
+  pipeline_desc.layout                       = pipeline_layout;
+  pipeline_desc.vertex.module                = shader;
+  pipeline_desc.vertex.entryPoint            = {"vs_main", WGPU_STRLEN};
+  pipeline_desc.vertex.bufferCount           = 1;
+  pipeline_desc.vertex.buffers               = &vbl;
+  pipeline_desc.fragment                     = &fragment;
+  pipeline_desc.primitive.topology           = WGPUPrimitiveTopology_TriangleList;
+  pipeline_desc.primitive.frontFace          = WGPUFrontFace_CCW;
+  pipeline_desc.primitive.cullMode           = WGPUCullMode_Back;
+  pipeline_desc.depthStencil                 = &depth;
+  pipeline_desc.multisample.count            = 1;
+  pipeline_desc.multisample.mask             = ~0u;
+
+  m_earth_pipeline = wgpuDeviceCreateRenderPipeline(m_device, &pipeline_desc);
+
+  wgpuPipelineLayoutRelease(pipeline_layout);
+  wgpuShaderModuleRelease(shader);
+
+  if (!m_earth_pipeline || !m_earth_vertex_buffer || !m_earth_index_buffer || m_earth_index_count == 0)
+  {
+    error = "Failed to create earth sphere pipeline";
+    return false;
+  }
+  return true;
+}
+
+void Globe_renderer::draw_lock_earth_sphere_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect)
+{
+  if (!m_earth_pipeline || !m_obb_bind_group || !m_earth_vertex_buffer || !m_earth_index_buffer ||
+      m_earth_index_count == 0)
+    return;
+
+  const glm::dvec3 eye    = cam.eye_ecef();
+  const glm::dvec3 target = cam.target_ecef();
+  const glm::dvec3 up     = cam.up_ecef();
+  const glm::dmat4 view   = glm::lookAt(glm::dvec3(0.0), target - eye, up);
+  const glm::dmat4 proj   = active_projection_(cam, aspect);
+  // Unit sphere slightly inside the sea-level tile surface so locked tiles win the depth test.
+  const double       radius = geo::c_earth_radius * 0.999;
+  const glm::dmat4   model =
+      glm::translate(glm::dmat4(1.0), -eye) * glm::scale(glm::dmat4(1.0), glm::dvec3(radius));
+  const glm::dmat4 mvp = proj * view * model;
+
+  Obb_uniforms u{};
+  fill_mvp_(u.mvp, mvp);
+  u.color[0] = 0.35f;
+  u.color[1] = 0.50f;
+  u.color[2] = 0.70f;
+  u.color[3] = c_lock_earth_alpha;
+  wgpuQueueWriteBuffer(m_queue, m_obb_uniform_buffer, 0, &u, sizeof(u));
+
+  wgpuRenderPassEncoderSetPipeline(pass, m_earth_pipeline);
+  wgpuRenderPassEncoderSetBindGroup(pass, 0, m_obb_bind_group, 0, nullptr);
+  wgpuRenderPassEncoderSetVertexBuffer(pass, 0, m_earth_vertex_buffer, 0, WGPU_WHOLE_SIZE);
+  wgpuRenderPassEncoderSetIndexBuffer(pass, m_earth_index_buffer, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
+  wgpuRenderPassEncoderDrawIndexed(pass, m_earth_index_count, 1, 0, 0, 0);
 }
 
 void Globe_renderer::draw_obb_debug_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect)

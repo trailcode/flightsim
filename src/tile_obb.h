@@ -1,6 +1,6 @@
 #pragma once
 
-#include "geo/web_mercator.h"
+#include "web_mercator.h"
 
 #include <glm/glm.hpp>
 

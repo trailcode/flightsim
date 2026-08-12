@@ -1,7 +1,7 @@
-#include "tiles/mesh_terrain.h"
+#include "mesh_terrain.h"
 
-#include "geo/constants.h"
-#include "geo/ecef.h"
+#include "constants.h"
+#include "ecef.h"
 
 #include <algorithm>
 #include <cmath>

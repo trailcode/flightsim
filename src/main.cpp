@@ -2,10 +2,10 @@
 // Native: wgpu-native or Dawn. Emscripten: emdawnwebgpu.
 // Emscripten HiDPI: see third_party/imgui/PATCHES.md (imgui#7519).
 
-#include "camera/globe_camera.h"
-#include "geo/constants.h"
-#include "globe/globe_renderer.h"
-#include "tiles/basemap_config.h"
+#include "globe_camera.h"
+#include "constants.h"
+#include "globe_renderer.h"
+#include "basemap_config.h"
 
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
@@ -426,7 +426,7 @@ int main(int argc, char** argv)
         renderer.set_lock_tile_set(lock_tiles);
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip(
-            "Freeze the current tile set. On enable, draws the camera frustum (yellow) at lock time.");
+            "Freeze the current tile set. Draws a faint Earth sphere and the camera frustum (yellow) at lock time.");
 
       if (ImGui::Button("Clear tiles"))
         renderer.clear_tiles();
@@ -583,7 +583,7 @@ void resize_surface_(int width, int height)
   wgpuSurfaceConfigure(g_surface, &g_surface_config);
 }
 
-// data/basemaps.json defines the selectable imagery sources (see tiles/basemap_config.h). If it
+// data/basemaps.json defines the selectable imagery sources (see basemap_config.h). If it
 // cannot be found/parsed, fall back to a minimal built-in catalog so the app still runs.
 std::vector<tiles::Basemap_def> load_basemaps_or_default_()
 {

@@ -1,15 +1,15 @@
 #include <gtest/gtest.h>
 
-#include "camera/globe_camera.h"
-#include "geo/constants.h"
-#include "geo/ecef.h"
-#include "geo/web_mercator.h"
-#include "globe/tile_obb.h"
-#include "globe/tile_selector.h"
+#include "globe_camera.h"
+#include "constants.h"
+#include "ecef.h"
+#include "web_mercator.h"
+#include "tile_obb.h"
+#include "tile_selector.h"
 #include "renderer.h"
-#include "tiles/basemap_config.h"
-#include "tiles/config_download.h"
-#include "tiles/http_client.h"
+#include "basemap_config.h"
+#include "config_download.h"
+#include "http_client.h"
 
 #include <cmath>
 #include <cstdio>

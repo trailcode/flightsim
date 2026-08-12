@@ -337,6 +337,23 @@ if(EMGUI_DOCS_FILES)
   set_source_files_properties(${EMGUI_DOCS_FILES_REL} PROPERTIES HEADER_FILE_ONLY TRUE)
 endif()
 
+# src/doc: developer markdown for src modules (non-compiled; nested under src\doc in the IDE)
+file(GLOB_RECURSE SRC_DOC_FILES CONFIGURE_DEPENDS
+  LIST_DIRECTORIES false
+  "${CMAKE_SOURCE_DIR}/src/doc/*")
+if(SRC_DOC_FILES)
+  source_group(TREE "${CMAKE_SOURCE_DIR}/src/doc" PREFIX "src\\doc" FILES ${SRC_DOC_FILES})
+  set(SRC_DOC_FILES_REL)
+  foreach(f ${SRC_DOC_FILES})
+    file(RELATIVE_PATH f_rel "${CMAKE_SOURCE_DIR}" "${f}")
+    list(APPEND SRC_DOC_FILES_REL "${f_rel}")
+  endforeach()
+  foreach(_t ${_emgui_ide_targets})
+    target_sources(${_t} PRIVATE ${SRC_DOC_FILES_REL})
+  endforeach()
+  set_source_files_properties(${SRC_DOC_FILES_REL} PROPERTIES HEADER_FILE_ONLY TRUE)
+endif()
+
 # scripts/ — scaffold / format helpers (non-compiled)
 file(GLOB_RECURSE EMGUI_SCRIPT_FILES CONFIGURE_DEPENDS
   LIST_DIRECTORIES false

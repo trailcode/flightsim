@@ -1,4 +1,4 @@
-#include "tiles/basemap_config.h"
+#include "basemap_config.h"
 
 #include <cctype>
 #include <cstdlib>

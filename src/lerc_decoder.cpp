@@ -1,4 +1,4 @@
-#include "tiles/lerc_decoder.h"
+#include "lerc_decoder.h"
 
 #include "Lerc_c_api.h"
 

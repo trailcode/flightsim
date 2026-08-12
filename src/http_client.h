@@ -1,6 +1,6 @@
 #pragma once
 
-#include "tiles/config_download.h"
+#include "config_download.h"
 
 #include <cstdint>
 #include <deque>
