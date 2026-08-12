@@ -6,6 +6,7 @@
 #include "constants.h"
 #include "globe_renderer.h"
 #include "basemap_config.h"
+#include "config_download.h"
 
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
@@ -405,6 +406,15 @@ int main(int argc, char** argv)
         renderer.set_lod_multiplier(lod_mul);
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Higher = sharper (more tiles). 1.0 aims for ~1 screen pixel per texel.");
+    }
+
+    {
+      int workers = static_cast<int>(renderer.max_concurrent_downloads());
+      if (ImGui::SliderInt("Worker threads", &workers, static_cast<int>(tiles::c_min_concurrent_tile_downloads),
+                           static_cast<int>(tiles::c_max_concurrent_tile_downloads)))
+        renderer.set_max_concurrent_downloads(static_cast<unsigned>(workers));
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Simultaneous tile downloads (native threads / WASM Web Workers).");
     }
 
     ImGui::Separator();

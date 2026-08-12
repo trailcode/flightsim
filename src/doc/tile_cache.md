@@ -14,9 +14,11 @@ Maintainers: update this file when cache keys, fallback, eviction, or basemap sw
 
 `find_render_source(key)`:
 
-1. Always `request` the exact tile (start fetch if needed).
+1. Always `request` the exact tile (start fetch if needed). `Failed` and `Loading` are not retried every frame.
 2. If exact is Ready -> return it (`is_fallback = false`).
 3. Else walk ancestors; first Ready ancestor wins with `geo::tile_uv_rect_in_ancestor` UVs (`is_fallback = true`).
+
+Esri World Imagery often returns HTTP 200 with a gray JPEG ("Map data not yet available") where coverage stops. That payload is detected by `is_no_data_imagery` and stored as `Failed`, so this walk uses the previous zoom.
 
 `try_get` returns Ready data only (may kick a fetch); used less often than `find_render_source` on the draw path.
 
@@ -26,6 +28,7 @@ Maintainers: update this file when cache keys, fallback, eviction, or basemap sw
 - Successful use calls `touch_` -> `last_used = m_frame`.
 - Over capacity -> evict oldest `last_used` first (Ready/Failed; Loading cancelled as needed).
 - After the visible set is touched: `cancel_unneeded_downloads()` cancels Loading entries not used this frame.
+- `Failed` stays failed until eviction, clear, or basemap switch (no per-frame refetch).
 
 ## Basemaps
 
@@ -38,4 +41,4 @@ Maintainers: update this file when cache keys, fallback, eviction, or basemap sw
 - [http_client.md](http_client.md), [basemap_config.md](basemap_config.md)
 - [globe_renderer.md](globe_renderer.md) -- owner; capacity 2048
 - [geo.md](geo.md) -- ancestor UV helpers
-- [decoder_imagery.md](decoder_imagery.md) -- bytes -> RGBA at rebuild time
+- [decoder_imagery.md](decoder_imagery.md) -- bytes -> RGBA at rebuild time; no-data JPEG detect

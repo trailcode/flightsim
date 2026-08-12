@@ -73,7 +73,7 @@ Owned by [`main.cpp`](../main.cpp) (native `while` / Emscripten main-loop stub):
 
 1. **Poll events** -- GLFW; ImGui NewFrame.
 2. **Camera input** -- LMB arcball, RMB tilt/spin about pick, scroll/MMB zoom about surface under cursor (skipped when ImGui wants the mouse).
-3. **ImGui panel** -- basemap, LoD multiplier, debug toggles, stats.
+3. **ImGui panel** -- basemap, LoD multiplier, worker threads, debug toggles, stats.
 4. **`Globe_renderer::update(cam)`** -- advance HTTP/cache, select visible tiles, ensure GPU meshes/textures, tighten near/far.
 5. **Begin WebGPU render pass** (clear color + depth) -> **`Globe_renderer::draw`** -> ImGui draw data -> submit (and present on native).
 
@@ -84,7 +84,7 @@ GPU and ImGui work stay on the thread that calls `Http_client::poll()` (the rend
 | Stage         | Docs                                                                              | What happens                                               |
 | ------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------- |
 | Select        | [tile_selector.md](tile_selector.md) + [tile_obb.md](tile_obb.md)                 | Horizon -> frustum -> imagery SSE refine                   |
-| Fetch / cache | [tile_cache.md](tile_cache.md) + [http_client.md](http_client.md)                 | Ready tile or ancestor fallback; cancel unneeded downloads |
+| Fetch / cache | [tile_cache.md](tile_cache.md) + [http_client.md](http_client.md)                 | Ready tile or ancestor fallback; Esri no-data JPEG -> Failed; cancel unneeded downloads |
 | Decode / mesh | [decoder_imagery.md](decoder_imagery.md) + [mesh_terrain.md](mesh_terrain.md)     | Decode imagery; build sea-level mesh                       |
 | GPU           | [globe_renderer.md](globe_renderer.md)                                            | Upload, sRGB-aware textures, draw, near/far from OBBs      |
 

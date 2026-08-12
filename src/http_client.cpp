@@ -151,29 +151,64 @@ EM_JS(void, flightsim_http_workers_init, (int n, intptr_t client), {
     Module.flightsimHttp = {};
   const st = Module.flightsimHttp;
   st.client = client;
+  st.workerUrl = workerUrl;
+  st.desired = n;
   st.workers = [];
   st.free = [];
   st.results = {};
+  st.onWorkerMessage = function(ev) {
+    const d = ev.data;
+    const slot = d.slot | 0;
+    const status = d.status | 0;
+    const ok = d.ok ? 1 : 0;
+    const id = d.id;
+    st.results[id] = {
+      status: status,
+      ok: ok,
+      bytes: (ok && d.buf) ? new Uint8Array(d.buf) : null
+    };
+    if (slot >= st.desired) {
+      if (st.workers[slot]) {
+        st.workers[slot].terminate();
+        st.workers[slot] = null;
+      }
+    } else {
+      st.free.push(slot);
+    }
+    Module._flightsim_http_worker_done(st.client, slot, id, status, ok);
+  };
   for (let i = 0; i < n; ++i) {
     const w = new Worker(workerUrl);
-    w.onmessage = function(ev) {
-      const d = ev.data;
-      const slot = d.slot | 0;
-      const status = d.status | 0;
-      const ok = d.ok ? 1 : 0;
-      const id = d.id;
-      st.results[id] = {
-        status: status,
-        ok: ok,
-        bytes: (ok && d.buf) ? new Uint8Array(d.buf) : null
-      };
-      st.free.push(slot);
-      Module._flightsim_http_worker_done(st.client, slot, id, status, ok);
-    };
+    w.onmessage = st.onWorkerMessage;
     st.workers.push(w);
     st.free.push(i);
   }
-  URL.revokeObjectURL(workerUrl);
+});
+
+EM_JS(void, flightsim_http_workers_set_count, (int n), {
+  const st = Module.flightsimHttp;
+  if (!st || !st.workerUrl)
+    return;
+  st.desired = n;
+  for (let i = 0; i < n; ++i) {
+    if (!st.workers[i]) {
+      const w = new Worker(st.workerUrl);
+      w.onmessage = st.onWorkerMessage;
+      st.workers[i] = w;
+      st.free.push(i);
+    }
+  }
+  const newFree = [];
+  for (let k = 0; k < st.free.length; ++k) {
+    const slot = st.free[k];
+    if (slot < n)
+      newFree.push(slot);
+    else if (st.workers[slot]) {
+      st.workers[slot].terminate();
+      st.workers[slot] = null;
+    }
+  }
+  st.free = newFree;
 });
 
 EM_JS(int, flightsim_http_worker_try_start, (double id, const char* url), {
@@ -206,11 +241,16 @@ EM_JS(void, flightsim_http_workers_shutdown, (), {
   const st = Module.flightsimHttp;
   if (!st)
     return;
-  for (let i = 0; i < st.workers.length; ++i)
-    st.workers[i].terminate();
+  for (let i = 0; i < st.workers.length; ++i) {
+    if (st.workers[i])
+      st.workers[i].terminate();
+  }
   st.workers = [];
   st.free = [];
   st.results = {};
+  if (st.workerUrl)
+    URL.revokeObjectURL(st.workerUrl);
+  st.workerUrl = null;
 });
 #endif
 } // namespace
@@ -231,17 +271,56 @@ void flightsim_http_worker_done(intptr_t client_ptr, int slot, double id_d, int 
 Http_client::Http_client()
 {
 #if defined(__EMSCRIPTEN__)
-  flightsim_http_workers_init(static_cast<int>(c_max_concurrent_tile_downloads), reinterpret_cast<intptr_t>(this));
+  flightsim_http_workers_init(static_cast<int>(m_max_concurrent), reinterpret_cast<intptr_t>(this));
 #else
-  m_threads.reserve(c_max_concurrent_tile_downloads);
-  for (unsigned i = 0; i < c_max_concurrent_tile_downloads; ++i)
-    m_threads.emplace_back([this]() { worker_main_(); });
+  m_threads.reserve(m_max_concurrent);
+  for (unsigned i = 0; i < m_max_concurrent; ++i)
+    m_threads.emplace_back([this, i]() { worker_main_(i); });
 #endif
 }
 
 Http_client::~Http_client()
 {
   shutdown();
+}
+
+void Http_client::set_max_concurrent_downloads(unsigned n)
+{
+  if (n < c_min_concurrent_tile_downloads)
+    n = c_min_concurrent_tile_downloads;
+  else if (n > c_max_concurrent_tile_downloads)
+    n = c_max_concurrent_tile_downloads;
+
+  if (m_shutdown)
+    return;
+
+  if (n == m_max_concurrent)
+    return;
+
+#if defined(__EMSCRIPTEN__)
+  m_max_concurrent = n;
+  flightsim_http_workers_set_count(static_cast<int>(n));
+#else
+  if (n > m_threads.size())
+  {
+    m_threads.reserve(n);
+    {
+      std::lock_guard<std::mutex> lock(m_work_mutex);
+      m_max_concurrent = n;
+    }
+    const unsigned old = static_cast<unsigned>(m_threads.size());
+    for (unsigned i = old; i < n; ++i)
+      m_threads.emplace_back([this, i]() { worker_main_(i); });
+  }
+  else
+  {
+    {
+      std::lock_guard<std::mutex> lock(m_work_mutex);
+      m_max_concurrent = n;
+    }
+    m_cv.notify_all();
+  }
+#endif
 }
 
 void Http_client::shutdown()
@@ -426,16 +505,20 @@ void Http_client::on_worker_done_(int /*slot*/, std::uint64_t id, int status, bo
 #endif
 
 #if !defined(__EMSCRIPTEN__)
-void Http_client::worker_main_()
+void Http_client::worker_main_(unsigned index)
 {
   for (;;)
   {
     Work_item item;
     {
       std::unique_lock<std::mutex> lock(m_work_mutex);
-      m_cv.wait(lock, [this]() { return m_worker_stop || !m_work.empty(); });
-      if (m_worker_stop && m_work.empty())
+      m_cv.wait(lock, [this, index]() {
+        return m_worker_stop || (index < m_max_concurrent && !m_work.empty());
+      });
+      if (m_worker_stop && (m_work.empty() || index >= m_max_concurrent))
         return;
+      if (index >= m_max_concurrent || m_work.empty())
+        continue;
       item = std::move(m_work.front());
       m_work.pop_front();
     }

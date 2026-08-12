@@ -10,11 +10,15 @@
 #include "basemap_config.h"
 #include "config_download.h"
 #include "http_client.h"
+#include "decoder_imagery.h"
 
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
 #include <fstream>
 #include <glm/glm.hpp>
+#include <iterator>
+#include <vector>
 
 TEST(flightsimSmoke, Truth) { EXPECT_TRUE(true); }
 
@@ -211,9 +215,21 @@ TEST(Globe, LodMultiplierIncreasesRefinement)
 
 TEST(Tiles, DownloadConcurrencyConfig)
 {
-  EXPECT_GE(tiles::c_max_concurrent_tile_downloads, 1u);
+  EXPECT_GE(tiles::c_default_concurrent_tile_downloads, tiles::c_min_concurrent_tile_downloads);
+  EXPECT_LE(tiles::c_default_concurrent_tile_downloads, tiles::c_max_concurrent_tile_downloads);
+
   tiles::Http_client http;
+  EXPECT_EQ(http.max_concurrent_downloads(), tiles::c_default_concurrent_tile_downloads);
+
+  http.set_max_concurrent_downloads(2);
+  EXPECT_EQ(http.max_concurrent_downloads(), 2u);
+
+  http.set_max_concurrent_downloads(0);
+  EXPECT_EQ(http.max_concurrent_downloads(), tiles::c_min_concurrent_tile_downloads);
+
+  http.set_max_concurrent_downloads(tiles::c_max_concurrent_tile_downloads + 1);
   EXPECT_EQ(http.max_concurrent_downloads(), tiles::c_max_concurrent_tile_downloads);
+
   http.shutdown();
 }
 
@@ -221,6 +237,30 @@ TEST(Tiles, ExpandTileUrl)
 {
   EXPECT_EQ(tiles::expand_tile_url("https://x/{z}/{x}/{y}.png", 5, 3, 9), "https://x/5/3/9.png");
   EXPECT_EQ(tiles::expand_tile_url("https://x/tile/{z}/{y}/{x}", 5, 3, 9), "https://x/tile/5/9/3");
+}
+
+TEST(Tiles, NoDataImageryDetectsEsriPlaceholder)
+{
+  EXPECT_FALSE(tiles::is_no_data_imagery(nullptr, 0));
+  EXPECT_FALSE(tiles::is_no_data_imagery(nullptr, 10));
+
+  const std::uint8_t garbage[] = {0xff, 0xd8, 0xff, 0x00, 0x11, 0x22};
+  EXPECT_FALSE(tiles::is_no_data_imagery(garbage, sizeof(garbage)));
+
+  // 1x1 red PNG -- real imagery, not the Esri gray placeholder.
+  const std::uint8_t red_png[] = {0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48,
+                                  0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00,
+                                  0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x78,
+                                  0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0x00, 0x00, 0x03, 0x01, 0x01, 0x00, 0xc9, 0xfe, 0x92,
+                                  0xef, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
+  EXPECT_FALSE(tiles::is_no_data_imagery(red_png, sizeof(red_png)));
+
+  const auto path = std::filesystem::path(__FILE__).parent_path() / "data" / "esri_no_data.jpg";
+  std::ifstream in(path, std::ios::binary);
+  ASSERT_TRUE(in.good()) << path.string();
+  const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  EXPECT_EQ(bytes.size(), 2521u);
+  EXPECT_TRUE(tiles::is_no_data_imagery(bytes.data(), bytes.size()));
 }
 
 TEST(Tiles, LoadBasemapConfigParsesCatalog)

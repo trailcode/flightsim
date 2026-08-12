@@ -38,7 +38,7 @@ Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is o
 
 ## Public knobs (from `main`)
 
-`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_debug_draw_obbs`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
+`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_max_concurrent_downloads`, `set_debug_draw_obbs`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
 
 ## Related
 
