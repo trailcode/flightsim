@@ -21,7 +21,7 @@ Maintainers: update this file when mesh topology, origin policy, or elevation sa
 
 UVs are 0-1 across the tile. The renderer remaps them in the vertex shader (`uv_rect` in the tile UBO) when the bound texture is an ancestor.
 
-`build_mesh_terrain` fills intra-tile smooth normals. The renderer keeps a CPU copy of each GPU mesh and calls `apply_smooth_normals` again whenever a touching visible tile (same z, children, or coarser parent fallback) is added, removed, or rebuilt, then re-uploads vertices.
+`build_mesh_terrain` fills intra-tile smooth normals. The renderer keeps a CPU copy of each GPU mesh and restitches with `apply_smooth_normals` when a touching visible tile (same z, children, or coarser parent fallback) is added, removed, or rebuilt -- looked up from the 8 adjacent slots, not by comparing every visible pair -- then re-uploads vertices.
 
 ## Naming
 

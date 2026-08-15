@@ -14,6 +14,7 @@
 #include <cstring>
 #include <limits>
 #include <memory>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -211,6 +212,65 @@ std::uint64_t mix_u64_(std::uint64_t h, std::uint64_t v)
 {
   h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
   return h;
+}
+
+geo::Tile_id same_z_neighbor_(const geo::Tile_id& id, int dx, int dy)
+{
+  const int n = geo::tile_count_at_level(id.z);
+  const int y = id.y + dy;
+  if (y < 0 || y >= n)
+    return geo::Tile_id{-1, 0, 0};
+
+  int x = id.x + dx;
+  if (x < 0)
+    x += n;
+  else if (x >= n)
+    x -= n;
+  return geo::Tile_id{id.z, y, x};
+}
+
+void append_adjacent_visible_(const geo::Tile_id& id,
+                              const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& vis,
+                              const std::unordered_map<geo::Tile_id, std::vector<geo::Tile_id>, geo::Tile_id_hash>& under,
+                              std::vector<geo::Tile_id>& out)
+{
+  static const int c_dx[8] = {1, -1, 0, 0, 1, 1, -1, -1};
+  static const int c_dy[8] = {0, 0, -1, 1, -1, 1, -1, 1};
+
+  for (int d = 0; d < 8; ++d)
+  {
+    const geo::Tile_id cand = same_z_neighbor_(id, c_dx[d], c_dy[d]);
+    if (cand.z < 0)
+      continue;
+
+    if (vis.find(cand) == vis.end())
+    {
+      auto uit = under.find(cand);
+      if (uit != under.end())
+      {
+        for (const geo::Tile_id& desc : uit->second)
+        {
+          if (tiles::tile_contact(id, desc).valid)
+            out.push_back(desc);
+        }
+      }
+      else
+      {
+        geo::Tile_id a = cand;
+        while (a.z > 0)
+        {
+          a = geo::parent_tile(a);
+          if (vis.find(a) != vis.end())
+          {
+            out.push_back(a);
+            break;
+          }
+        }
+      }
+    }
+    else
+      out.push_back(cand);
+  }
 }
 } // namespace
 
@@ -1409,12 +1469,31 @@ void Globe_renderer::upload_tile_vertices_(Gpu_tile& gpu)
 
 void Globe_renderer::stitch_tile_normals_()
 {
+  if (m_visible.empty())
+    return;
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> vis(m_visible.begin(), m_visible.end());
+  std::unordered_map<geo::Tile_id, std::vector<geo::Tile_id>, geo::Tile_id_hash> under;
+  under.reserve(m_visible.size() * 4);
+  for (const geo::Tile_id& id : m_visible)
+  {
+    geo::Tile_id a = id;
+    while (a.z > 0)
+    {
+      a = geo::parent_tile(a);
+      under[a].push_back(id);
+    }
+  }
+
   struct Nbr
   {
-    geo::Tile_id              id{};
-    std::uint64_t             gen  = 0;
+    geo::Tile_id               id{};
+    std::uint64_t              gen  = 0;
     const tiles::Mesh_terrain* mesh = nullptr;
   };
+
+  std::vector<geo::Tile_id> adj;
+  adj.reserve(8);
 
   for (const geo::Tile_id& id : m_visible)
   {
@@ -1423,17 +1502,15 @@ void Globe_renderer::stitch_tile_normals_()
       continue;
 
     Gpu_tile& gpu = it->second;
+    adj.clear();
+    append_adjacent_visible_(id, vis, under, adj);
+
     std::vector<Nbr> nbrs;
-    nbrs.reserve(8);
-    for (const geo::Tile_id& oid : m_visible)
+    nbrs.reserve(adj.size());
+    for (const geo::Tile_id& oid : adj)
     {
-      if (oid == id)
-        continue;
       auto jt = m_gpu_tiles.find(oid);
       if (jt == m_gpu_tiles.end() || jt->second.cpu_mesh.vertices.empty())
-        continue;
-      const tiles::Tile_contact c = tiles::tile_contact(id, oid);
-      if (!c.valid)
         continue;
       nbrs.push_back(Nbr{oid, jt->second.mesh_gen, &jt->second.cpu_mesh});
     }
@@ -1447,6 +1524,8 @@ void Globe_renderer::stitch_tile_normals_()
                   return a.id.y < b.id.y;
                 return a.id.x < b.id.x;
               });
+    nbrs.erase(std::unique(nbrs.begin(), nbrs.end(), [](const Nbr& a, const Nbr& b) { return a.id == b.id; }),
+               nbrs.end());
 
     std::uint64_t sig = mix_u64_(gpu.mesh_gen, static_cast<std::uint64_t>(gpu.cpu_mesh.mesh_res));
     for (const Nbr& n : nbrs)

@@ -335,6 +335,7 @@ void apply_smooth_normals(Mesh_terrain& mesh, const Mesh_terrain* const* neighbo
   const int nverts = static_cast<int>(mesh.vertices.size());
   if (nverts < 3 || mesh.indices.size() < 3)
     return;
+
   if (mesh.mesh_res < 1)
   {
     const int root = static_cast<int>(std::lround(std::sqrt(static_cast<double>(nverts))));

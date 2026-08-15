@@ -26,7 +26,7 @@ Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU t
 2. Build `Tile_select_params` (view-proj, viewport, LoD multiplier, `max_z` from current basemap).
 3. `select_tiles` -> `m_visible` (or keep locked set).
 4. For each visible id: `find_render_source` (Ready **and decoded**) -> queue GPU rebuilds. Missing imagery first. Decode and mesh builds run on `Job_cpu`; this thread uploads textures and applies finished meshes.
-5. `evict_invisible_` (LRU among tiles not in `m_visible`, until the GPU map is at the cap); `stitch_tile_normals_` (recompute edge normals from current neighbors); `compute_near_far_`; `cancel_unneeded_downloads`.
+5. `evict_invisible_` (LRU among tiles not in `m_visible`, until the GPU map is at the cap); `stitch_tile_normals_` (recompute edge normals from current 8-neighbor / parent / child tiles, skip if the neighbor set is unchanged); `compute_near_far_`; `cancel_unneeded_downloads`.
 
 ## `rebuild_tile_`
 
