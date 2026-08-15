@@ -113,6 +113,9 @@ class Globe_renderer
     int             pending_mesh_res = 0;
     geo::Tile_id    pending_elev_src{};
     std::uint64_t   pending_mesh_job = 0;
+    tiles::Mesh_terrain cpu_mesh;
+    std::uint64_t       mesh_gen    = 0;
+    std::uint64_t       normals_sig = 0;
   };
 
   struct Cpu_mesh
@@ -129,6 +132,8 @@ class Globe_renderer
 
   void        release_gpu_tile_(Gpu_tile& t);
   void        write_tile_mesh_(Gpu_tile& gpu, const tiles::Mesh_terrain& mesh, int mesh_res);
+  void        upload_tile_vertices_(Gpu_tile& gpu);
+  void        stitch_tile_normals_();
   void        submit_cpu_mesh_(Gpu_tile& gpu, const geo::Tile_id& id, const tiles::Tile_render_source& elev_src,
                                const tiles::Elevation_tile* elev_ptr, const geo::Tile_uv_rect& elev_uv, int mesh_res);
   void        apply_cpu_mesh_(Cpu_mesh&& job);

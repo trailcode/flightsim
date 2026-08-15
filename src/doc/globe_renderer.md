@@ -6,15 +6,15 @@ Maintainers: update this file when update/draw, GPU tile lifetime, or near/far p
 
 ## Responsibilities
 
-| Concern      | Behavior                                                                           |
-| ------------ | ---------------------------------------------------------------------------------- |
-| Selection    | Calls `select_tiles` each update (unless **Lock tile set**)                        |
-| Cache / HTTP | `tiles::Tile_cache` over `tiles::Http_client` (capacity 4096; Imagery + Elevation) |
-| GPU tiles    | Per-id mesh, texture, UBO, bind group; LRU keep-alive around the view (see below)  |
-| Color        | `tile_texture_format_()` -- sRGB texture iff swapchain is sRGB                     |
-| Near / far   | OBB depths, near capped by altitude (close-up must not clip)                       |
-| Lighting     | **Sun angle** about Earth's axis; Lambert from screen-space mesh normals           |
-| Debug        | Draw tile OBBs; wireframe tile meshes; lock frustum; faint Earth sphere while locked |
+| Concern      | Behavior                                                                                          |
+| ------------ | ------------------------------------------------------------------------------------------------- |
+| Selection    | Calls `select_tiles` each update (unless **Lock tile set**)                                       |
+| Cache / HTTP | `tiles::Tile_cache` over `tiles::Http_client` (capacity 4096; Imagery + Elevation)                |
+| GPU tiles    | Per-id mesh, texture, UBO, bind group; LRU keep-alive around the view (see below)                 |
+| Color        | `tile_texture_format_()` -- sRGB texture iff swapchain is sRGB                                    |
+| Near / far   | OBB depths, near capped by altitude (close-up must not clip)                                      |
+| Lighting     | **Sun angle** about Earth's axis; Lambert from smooth vertex normals (stitched across tile edges) |
+| Debug        | Draw tile OBBs; wireframe tile meshes; lock frustum; faint Earth sphere while locked              |
 
 `evict_invisible_` keeps GPU tiles that just left the frustum: cap is `max(128, visible*2)` up to 512. Draw still uses only `m_visible`.
 
@@ -26,7 +26,7 @@ Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU t
 2. Build `Tile_select_params` (view-proj, viewport, LoD multiplier, `max_z` from current basemap).
 3. `select_tiles` -> `m_visible` (or keep locked set).
 4. For each visible id: `find_render_source` (Ready **and decoded**) -> queue GPU rebuilds. Missing imagery first. Decode and mesh builds run on `Job_cpu`; this thread uploads textures and applies finished meshes.
-5. `evict_invisible_` (LRU among tiles not in `m_visible`, until the GPU map is at the cap); `compute_near_far_`; `cancel_unneeded_downloads`.
+5. `evict_invisible_` (LRU among tiles not in `m_visible`, until the GPU map is at the cap); `stitch_tile_normals_` (recompute edge normals from current neighbors); `compute_near_far_`; `cancel_unneeded_downloads`.
 
 ## `rebuild_tile_`
 
@@ -46,7 +46,7 @@ Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is o
 
 **Elevation LoD multiplier** (default 0.5): elevation zoom **and mesh tessellation** relative to the imagery tile. `1.0` requests the same z (still capped at 16) with 16 quads per edge; `0.5` / `0.25` drop one / two zoom levels and halve / quarter the grid (min 4).
 
-**Sun angle** (default 330 deg): directional light rotating about Earth's +Z. 0 deg is ECEF +X (lon 0). Terrain normals come from screen-space derivatives of relative-to-eye position.
+**Sun angle** (default 330 deg): directional light rotating about Earth's +Z. 0 deg is ECEF +X (lon 0). Terrain normals are area-weighted averages of connected triangles, including neighbor tiles and coarser parent fallbacks; they update when that set changes.
 
 Tile OBBs are padded ~9 km up. When zoomed in the eye sits inside those boxes, so near is `min(obb-corner heuristic, 2% of altitude)` and back-face cull is off so a camera under the mesh still draws.
 

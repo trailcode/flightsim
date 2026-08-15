@@ -424,7 +424,7 @@ int main(int argc, char** argv)
       if (ImGui::SliderFloat("Sun angle", &sun, 0.0f, 360.0f, "%.0f deg"))
         renderer.set_sun_angle_deg(sun);
       if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Sun direction around Earth's axis (0 deg = lon 0). Lights terrain from screen-space normals.");
+        ImGui::SetTooltip("Sun direction around Earth's axis (0 deg = lon 0). Lights terrain from smooth vertex normals.");
     }
 
     {

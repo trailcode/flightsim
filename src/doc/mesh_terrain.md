@@ -6,8 +6,10 @@ Maintainers: update this file when mesh topology, origin policy, or elevation sa
 
 ## Types
 
-- `Mesh_terrain_vertex` -- `px,py,pz` (float, relative to origin) + `u,v`
-- `Mesh_terrain` -- vertices, indices, `tile_id`, `origin_x/y/z` (double ECEF)
+- `Mesh_terrain_vertex` -- `px,py,pz` (float, relative to origin), `nx,ny,nz` (ECEF smooth normal), `u,v`
+- `Mesh_terrain` -- vertices, indices, `tile_id`, `mesh_res`, `origin_x/y/z` (double ECEF)
+- `Tile_contact` / `tile_contact(a, b)` -- shared edge (including mixed zoom / parent fallback) or corner; used to stitch normals
+- `apply_smooth_normals(mesh, neighbors, count)` -- area-weighted average of connected triangle normals, plus neighbor / parent-fallback triangles on shared edges
 
 ## `build_mesh_terrain(tile, elevation, mesh_res, elev_uv)`
 
@@ -18,6 +20,8 @@ Maintainers: update this file when mesh topology, origin policy, or elevation sa
 - Origin stays at the sea-level tile center (float-safe offsets). Missing / failed elevation -> height 0.
 
 UVs are 0-1 across the tile. The renderer remaps them in the vertex shader (`uv_rect` in the tile UBO) when the bound texture is an ancestor.
+
+`build_mesh_terrain` fills intra-tile smooth normals. The renderer keeps a CPU copy of each GPU mesh and calls `apply_smooth_normals` again whenever a touching visible tile (same z, children, or coarser parent fallback) is added, removed, or rebuilt, then re-uploads vertices.
 
 ## Naming
 

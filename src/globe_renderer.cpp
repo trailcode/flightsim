@@ -9,6 +9,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -53,13 +55,15 @@ struct Uniforms {
 
 struct VertexInput {
   @location(0) position : vec3f,
-  @location(1) uv : vec2f,
+  @location(1) normal : vec3f,
+  @location(2) uv : vec2f,
 };
 
 struct VertexOutput {
   @builtin(position) position : vec4f,
   @location(0) uv : vec2f,
   @location(1) rte : vec3f,
+  @location(2) n : vec3f,
 };
 
 @vertex
@@ -68,18 +72,21 @@ fn vs_main(in : VertexInput) -> VertexOutput {
   out.position = uniforms.mvp * vec4f(in.position, 1.0);
   out.uv = uniforms.uv_rect.xy + in.uv * uniforms.uv_rect.z;
   out.rte = uniforms.rte_origin.xyz + in.position;
+  out.n = in.normal;
   return out;
 }
 
 @fragment
 fn fs_main(in : VertexOutput) -> @location(0) vec4f {
   let c = textureSample(terrain_tex, terrain_samp, in.uv);
-  let t = cross(dpdx(in.rte), dpdy(in.rte));
-  let tlen = length(t);
-  if (tlen < 1e-20) {
-    return vec4f(c.rgb, 1.0);
+  var n = in.n;
+  let nlen = length(n);
+  if (nlen < 1e-20) {
+    n = -in.rte;
+    n = n / max(length(n), 1e-20);
+  } else {
+    n = n / nlen;
   }
-  var n = t / tlen;
   if (dot(n, in.rte) > 0.0) {
     n = -n;
   }
@@ -198,6 +205,12 @@ glm::dvec3 sun_dir_ecef_(float angle_deg)
   a *= geo::c_deg_to_rad;
   // Rotate about Earth's axis; slight +Z so polar regions keep some light.
   return glm::normalize(glm::dvec3(std::cos(a), std::sin(a), 0.35));
+}
+
+std::uint64_t mix_u64_(std::uint64_t h, std::uint64_t v)
+{
+  h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+  return h;
 }
 } // namespace
 
@@ -390,6 +403,8 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
 
   if (!m_lock_tile_set)
     evict_invisible_();
+
+  stitch_tile_normals_();
 
   m_stats.tiles_loading = loading;
   m_stats.tiles_ready   = ready;
@@ -767,18 +782,21 @@ bool Globe_renderer::create_pipeline_(std::string& error)
   pll_desc.bindGroupLayouts             = &m_bind_group_layout;
   WGPUPipelineLayout pipeline_layout    = wgpuDeviceCreatePipelineLayout(m_device, &pll_desc);
 
-  WGPUVertexAttribute attrs[2] = {};
+  WGPUVertexAttribute attrs[3] = {};
   attrs[0].format              = WGPUVertexFormat_Float32x3;
-  attrs[0].offset              = 0;
+  attrs[0].offset              = offsetof(tiles::Mesh_terrain_vertex, px);
   attrs[0].shaderLocation      = 0;
-  attrs[1].format              = WGPUVertexFormat_Float32x2;
-  attrs[1].offset              = sizeof(float) * 3;
+  attrs[1].format              = WGPUVertexFormat_Float32x3;
+  attrs[1].offset              = offsetof(tiles::Mesh_terrain_vertex, nx);
   attrs[1].shaderLocation      = 1;
+  attrs[2].format              = WGPUVertexFormat_Float32x2;
+  attrs[2].offset              = offsetof(tiles::Mesh_terrain_vertex, u);
+  attrs[2].shaderLocation      = 2;
 
   WGPUVertexBufferLayout vbl = {};
   vbl.arrayStride            = sizeof(tiles::Mesh_terrain_vertex);
   vbl.stepMode               = WGPUVertexStepMode_Vertex;
-  vbl.attributeCount         = 2;
+  vbl.attributeCount         = 3;
   vbl.attributes             = attrs;
 
   WGPUColorTargetState color_target = {};
@@ -1295,13 +1313,23 @@ void Globe_renderer::release_gpu_tile_(Gpu_tile& t)
   t.pending_mesh_res    = 0;
   t.pending_elev_src    = {};
   t.pending_mesh_job    = 0;
+  t.cpu_mesh            = {};
+  t.mesh_gen            = 0;
+  t.normals_sig         = 0;
 }
 
 void Globe_renderer::write_tile_mesh_(Gpu_tile& gpu, const tiles::Mesh_terrain& mesh, int mesh_res)
 {
-  gpu.origin_x = mesh.origin_x;
-  gpu.origin_y = mesh.origin_y;
-  gpu.origin_z = mesh.origin_z;
+  gpu.cpu_mesh = mesh;
+  if (gpu.cpu_mesh.mesh_res < 1)
+    gpu.cpu_mesh.mesh_res = mesh_res;
+  tiles::apply_smooth_normals(gpu.cpu_mesh, nullptr, 0);
+  ++gpu.mesh_gen;
+  gpu.normals_sig = 0;
+
+  gpu.origin_x = gpu.cpu_mesh.origin_x;
+  gpu.origin_y = gpu.cpu_mesh.origin_y;
+  gpu.origin_z = gpu.cpu_mesh.origin_z;
 
   if (gpu.vertex_buffer)
   {
@@ -1320,21 +1348,21 @@ void Globe_renderer::write_tile_mesh_(Gpu_tile& gpu, const tiles::Mesh_terrain& 
   }
 
   {
-    const std::size_t    vbytes = mesh.vertices.size() * sizeof(tiles::Mesh_terrain_vertex);
+    const std::size_t    vbytes = gpu.cpu_mesh.vertices.size() * sizeof(tiles::Mesh_terrain_vertex);
     WGPUBufferDescriptor vd     = {};
     vd.usage                    = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
     vd.size                     = vbytes;
     gpu.vertex_buffer           = wgpuDeviceCreateBuffer(m_device, &vd);
-    wgpuQueueWriteBuffer(m_queue, gpu.vertex_buffer, 0, mesh.vertices.data(), vbytes);
+    wgpuQueueWriteBuffer(m_queue, gpu.vertex_buffer, 0, gpu.cpu_mesh.vertices.data(), vbytes);
   }
   {
-    const std::size_t    ibytes = mesh.indices.size() * sizeof(std::uint32_t);
+    const std::size_t    ibytes = gpu.cpu_mesh.indices.size() * sizeof(std::uint32_t);
     WGPUBufferDescriptor idesc  = {};
     idesc.usage                 = WGPUBufferUsage_Index | WGPUBufferUsage_CopyDst;
     idesc.size                  = ibytes;
     gpu.index_buffer            = wgpuDeviceCreateBuffer(m_device, &idesc);
-    wgpuQueueWriteBuffer(m_queue, gpu.index_buffer, 0, mesh.indices.data(), ibytes);
-    gpu.index_count = static_cast<std::uint32_t>(mesh.indices.size());
+    wgpuQueueWriteBuffer(m_queue, gpu.index_buffer, 0, gpu.cpu_mesh.indices.data(), ibytes);
+    gpu.index_count = static_cast<std::uint32_t>(gpu.cpu_mesh.indices.size());
   }
   {
     const int verts = mesh_res + 1;
@@ -1369,6 +1397,79 @@ void Globe_renderer::write_tile_mesh_(Gpu_tile& gpu, const tiles::Mesh_terrain& 
   }
 
   gpu.mesh_res = mesh_res;
+}
+
+void Globe_renderer::upload_tile_vertices_(Gpu_tile& gpu)
+{
+  if (!gpu.vertex_buffer || gpu.cpu_mesh.vertices.empty() || !m_queue)
+    return;
+  const std::size_t vbytes = gpu.cpu_mesh.vertices.size() * sizeof(tiles::Mesh_terrain_vertex);
+  wgpuQueueWriteBuffer(m_queue, gpu.vertex_buffer, 0, gpu.cpu_mesh.vertices.data(), vbytes);
+}
+
+void Globe_renderer::stitch_tile_normals_()
+{
+  struct Nbr
+  {
+    geo::Tile_id              id{};
+    std::uint64_t             gen  = 0;
+    const tiles::Mesh_terrain* mesh = nullptr;
+  };
+
+  for (const geo::Tile_id& id : m_visible)
+  {
+    auto it = m_gpu_tiles.find(id);
+    if (it == m_gpu_tiles.end() || it->second.cpu_mesh.vertices.empty() || !it->second.vertex_buffer)
+      continue;
+
+    Gpu_tile& gpu = it->second;
+    std::vector<Nbr> nbrs;
+    nbrs.reserve(8);
+    for (const geo::Tile_id& oid : m_visible)
+    {
+      if (oid == id)
+        continue;
+      auto jt = m_gpu_tiles.find(oid);
+      if (jt == m_gpu_tiles.end() || jt->second.cpu_mesh.vertices.empty())
+        continue;
+      const tiles::Tile_contact c = tiles::tile_contact(id, oid);
+      if (!c.valid)
+        continue;
+      nbrs.push_back(Nbr{oid, jt->second.mesh_gen, &jt->second.cpu_mesh});
+    }
+
+    std::sort(nbrs.begin(), nbrs.end(),
+              [](const Nbr& a, const Nbr& b)
+              {
+                if (a.id.z != b.id.z)
+                  return a.id.z < b.id.z;
+                if (a.id.y != b.id.y)
+                  return a.id.y < b.id.y;
+                return a.id.x < b.id.x;
+              });
+
+    std::uint64_t sig = mix_u64_(gpu.mesh_gen, static_cast<std::uint64_t>(gpu.cpu_mesh.mesh_res));
+    for (const Nbr& n : nbrs)
+    {
+      sig = mix_u64_(sig, static_cast<std::uint64_t>(n.id.z));
+      sig = mix_u64_(sig, static_cast<std::uint64_t>(n.id.y));
+      sig = mix_u64_(sig, static_cast<std::uint64_t>(n.id.x));
+      sig = mix_u64_(sig, n.gen);
+    }
+
+    if (sig == gpu.normals_sig)
+      continue;
+
+    std::vector<const tiles::Mesh_terrain*> ptrs;
+    ptrs.reserve(nbrs.size());
+    for (const Nbr& n : nbrs)
+      ptrs.push_back(n.mesh);
+
+    const tiles::Mesh_terrain* const* nptr = ptrs.empty() ? nullptr : ptrs.data();
+    tiles::apply_smooth_normals(gpu.cpu_mesh, nptr, static_cast<int>(ptrs.size()));
+    upload_tile_vertices_(gpu);
+    gpu.normals_sig = sig;
+  }
 }
 
 void Globe_renderer::submit_cpu_mesh_(Gpu_tile& gpu, const geo::Tile_id& id, const tiles::Tile_render_source& elev_src,

@@ -435,6 +435,111 @@ TEST(Tiles, MeshTerrainElevationUvRemap)
   }
 }
 
+TEST(Tiles, TileContactEdgeCornerAndParent)
+{
+  const tiles::Tile_contact east = tiles::tile_contact({1, 0, 0}, {1, 0, 1});
+  EXPECT_TRUE(east.valid);
+  EXPECT_FALSE(east.corner);
+  EXPECT_EQ(east.a_side, tiles::Tile_side::East);
+  EXPECT_EQ(east.b_side, tiles::Tile_side::West);
+  EXPECT_NEAR(east.a_t0, 0.0, 1e-12);
+  EXPECT_NEAR(east.a_t1, 1.0, 1e-12);
+
+  const tiles::Tile_contact south = tiles::tile_contact({1, 0, 0}, {1, 1, 0});
+  EXPECT_TRUE(south.valid);
+  EXPECT_FALSE(south.corner);
+  EXPECT_EQ(south.a_side, tiles::Tile_side::South);
+  EXPECT_EQ(south.b_side, tiles::Tile_side::North);
+
+  const tiles::Tile_contact se = tiles::tile_contact({1, 0, 0}, {1, 1, 1});
+  EXPECT_TRUE(se.valid);
+  EXPECT_TRUE(se.corner);
+
+  const tiles::Tile_contact self = tiles::tile_contact({2, 0, 0}, {2, 0, 0});
+  EXPECT_FALSE(self.valid);
+
+  const tiles::Tile_contact parent_child = tiles::tile_contact({2, 0, 0}, {1, 0, 0});
+  EXPECT_FALSE(parent_child.valid);
+
+  // Child (2,0,1) is the west neighbor of parent (1,0,1) covering the east half of (1,0,0)'s sibling.
+  const tiles::Tile_contact child_parent = tiles::tile_contact({2, 0, 1}, {1, 0, 1});
+  EXPECT_TRUE(child_parent.valid);
+  EXPECT_FALSE(child_parent.corner);
+  EXPECT_EQ(child_parent.a_side, tiles::Tile_side::East);
+  EXPECT_EQ(child_parent.b_side, tiles::Tile_side::West);
+  EXPECT_NEAR(child_parent.a_t0, 0.0, 1e-12);
+  EXPECT_NEAR(child_parent.a_t1, 1.0, 1e-12);
+  EXPECT_NEAR(child_parent.b_t0, 0.0, 1e-12);
+  EXPECT_NEAR(child_parent.b_t1, 0.5, 1e-12);
+
+  const tiles::Tile_contact wrap = tiles::tile_contact({1, 0, 1}, {1, 0, 0});
+  EXPECT_TRUE(wrap.valid);
+  EXPECT_EQ(wrap.a_side, tiles::Tile_side::East);
+}
+
+TEST(Tiles, MeshTerrainSmoothNormals)
+{
+  const geo::Tile_id west_id{2, 1, 1};
+  const geo::Tile_id east_id{2, 1, 2};
+  const int          res = 4;
+
+  tiles::Mesh_terrain west = tiles::build_mesh_terrain(west_id, nullptr, res);
+  tiles::Mesh_terrain east = tiles::build_mesh_terrain(east_id, nullptr, res);
+  ASSERT_EQ(west.vertices.size(), static_cast<std::size_t>((res + 1) * (res + 1)));
+
+  const int mid = res / 2;
+  const int wv  = mid * (res + 1) + res;
+  const glm::dvec3 wpos(west.origin_x + west.vertices[wv].px, west.origin_y + west.vertices[wv].py,
+                        west.origin_z + west.vertices[wv].pz);
+  const glm::dvec3 wn(west.vertices[wv].nx, west.vertices[wv].ny, west.vertices[wv].nz);
+  EXPECT_GT(glm::dot(glm::normalize(wn), glm::normalize(wpos)), 0.95);
+
+  const tiles::Mesh_terrain* nbrs[] = {&east};
+  tiles::Mesh_terrain        west_st = west;
+  tiles::apply_smooth_normals(west_st, nbrs, 1);
+  const tiles::Mesh_terrain* wptr[] = {&west_st};
+  tiles::apply_smooth_normals(east, wptr, 1);
+
+  const int ev = mid * (res + 1);
+  const glm::dvec3 wsn(west_st.vertices[wv].nx, west_st.vertices[wv].ny, west_st.vertices[wv].nz);
+  const glm::dvec3 esn(east.vertices[ev].nx, east.vertices[ev].ny, east.vertices[ev].nz);
+  EXPECT_NEAR(glm::dot(glm::normalize(wsn), glm::normalize(esn)), 1.0, 1e-4);
+}
+
+TEST(Tiles, MeshTerrainSmoothNormalsFollowNeighbors)
+{
+  // Ridge along the shared edge: stitching in the neighbor must change the seam normal.
+  tiles::Elevation_tile west_e;
+  west_e.width     = 3;
+  west_e.height    = 3;
+  west_e.heights_m = {0.f, 50.f, 200.f, 0.f, 50.f, 200.f, 0.f, 50.f, 200.f};
+  tiles::Elevation_tile east_e;
+  east_e.width     = 3;
+  east_e.height    = 3;
+  east_e.heights_m = {200.f, 50.f, 0.f, 200.f, 50.f, 0.f, 200.f, 50.f, 0.f};
+
+  const geo::Tile_id west_id{3, 2, 4};
+  const geo::Tile_id east_id{3, 2, 5};
+  tiles::Mesh_terrain west = tiles::build_mesh_terrain(west_id, &west_e, 2);
+  tiles::Mesh_terrain east = tiles::build_mesh_terrain(east_id, &east_e, 2);
+
+  const int wv = 1 * 3 + 2;
+  const glm::dvec3 isolated(west.vertices[wv].nx, west.vertices[wv].ny, west.vertices[wv].nz);
+  const tiles::Mesh_terrain* nbrs[] = {&east};
+  tiles::apply_smooth_normals(west, nbrs, 1);
+  const glm::dvec3 stitched(west.vertices[wv].nx, west.vertices[wv].ny, west.vertices[wv].nz);
+  EXPECT_LT(glm::dot(glm::normalize(isolated), glm::normalize(stitched)), 0.999);
+
+  tiles::Mesh_terrain child  = tiles::build_mesh_terrain({4, 4, 11}, nullptr, 4);
+  tiles::Mesh_terrain parent = tiles::build_mesh_terrain({3, 2, 6}, nullptr, 4);
+  const tiles::Tile_contact c = tiles::tile_contact(child.tile_id, parent.tile_id);
+  ASSERT_TRUE(c.valid);
+  const tiles::Mesh_terrain* pnbrs[] = {&parent};
+  tiles::apply_smooth_normals(child, pnbrs, 1);
+  const glm::dvec3 after(child.vertices.back().nx, child.vertices.back().ny, child.vertices.back().nz);
+  EXPECT_GT(glm::length(after), 0.5);
+}
+
 TEST(Tiles, JobCpuCompletesOnPoll)
 {
   tiles::Job_cpu     jobs(2);
