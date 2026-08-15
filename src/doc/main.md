@@ -25,7 +25,7 @@ Native: `while (!glfwWindowShouldClose)`. Emscripten: `EMSCRIPTEN_MAINLOOP_*` st
 Per frame:
 
 1. Poll GLFW; acquire surface texture; ImGui NewFrame.
-2. If ImGui does not want the mouse: drive camera (LMB arcball, RMB tilt/spin, scroll/MMB zoom).
+2. If ImGui does not want the mouse: drive camera (LMB arcball, RMB tilt/spin, scroll/MMB zoom). RMB tilt picks elevated tile meshes (sea-level sphere fallback) and shows a yellow 10px Phong sphere at the pivot.
 3. ImGui **flightsim** panel (stats, basemap combo, LoD / Elevation LoD / Sun angle, worker threads, debug toggles including wireframe). Status line notes World Imagery + Terrain3D elevation.
 4. `renderer.update(camera)`.
 5. Begin color+depth pass -> `renderer.draw` -> ImGui draw data -> submit; `wgpuSurfacePresent` on native only.

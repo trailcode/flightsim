@@ -86,6 +86,7 @@ class Globe_renderer
 
   void update(const camera::Globe_camera& cam);
   void draw(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
+  bool pick_terrain(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out) const;
 
   bool               ensure_depth(int width, int height);
   WGPUTextureView    depth_view() const { return m_depth_view; }
@@ -143,6 +144,8 @@ class Globe_renderer
   void        submit_cpu_mesh_(Gpu_tile& gpu, const geo::Tile_id& id, const tiles::Tile_render_source& elev_src,
                                const tiles::Elevation_tile* elev_ptr, const geo::Tile_uv_rect& elev_uv, int mesh_res);
   void        apply_cpu_mesh_(Cpu_mesh&& job);
+  void        bind_elevation_cache_(Gpu_tile& gpu, bool has_elev, const geo::Tile_id& source, const geo::Tile_id& request,
+                                    bool exact);
   void        rebuild_tile_(const geo::Tile_id& id);
   bool        create_pipeline_(std::string& error);
   bool        create_obb_debug_pipelines_(std::string& error);
@@ -162,6 +165,7 @@ class Globe_renderer
   void        draw_lock_frustum_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
   // Ghost sphere (very transparent) while Lock tile set is on -- orientation context for frozen tiles.
   void        draw_lock_earth_sphere_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
+  void        draw_pick_marker_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
   // Tighten near/far to the currently selected tile set (cheap: reuses OBBs already made for
   // culling, dot product per corner). Falls back to the altitude heuristic when nothing is visible.
   void        compute_near_far_(const camera::Globe_camera& cam);
@@ -188,6 +192,10 @@ class Globe_renderer
 
   // Unit-sphere mesh + alpha pipeline for Lock tile set ghost Earth (reuses OBB UBO/bind group).
   WGPURenderPipeline m_earth_pipeline{nullptr};
+  WGPURenderPipeline m_pick_marker_pipeline{nullptr};
+  WGPUBindGroupLayout m_pick_bind_group_layout{nullptr};
+  WGPUBuffer          m_pick_uniform_buffer{nullptr};
+  WGPUBindGroup       m_pick_bind_group{nullptr};
   WGPUBuffer         m_earth_vertex_buffer{nullptr};
   WGPUBuffer         m_earth_index_buffer{nullptr};
   std::uint32_t      m_earth_index_count = 0;

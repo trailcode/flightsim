@@ -3,6 +3,8 @@
 #include "web_mercator.h"
 #include "lerc_decoder.h"
 
+#include <glm/glm.hpp>
+
 #include <cstdint>
 #include <vector>
 
@@ -59,4 +61,7 @@ Mesh_terrain build_mesh_terrain(const geo::Tile_id& tile, const Elevation_tile* 
 // Area-weighted average of connected triangle normals (ECEF). `neighbors` are adjacent
 // drawn tiles (same z, children, or coarser parent fallback). Null/empty is intra-tile only.
 void apply_smooth_normals(Mesh_terrain& mesh, const Mesh_terrain* const* neighbors, int neighbor_count);
+
+// Closest ray hit on the mesh (ECEF). t_hit is distance along a unit dir. Both faces count.
+bool ray_hit_mesh_terrain(const Mesh_terrain& mesh, const glm::dvec3& origin, const glm::dvec3& dir, double& t_hit);
 } // namespace tiles

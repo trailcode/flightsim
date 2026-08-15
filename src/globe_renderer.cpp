@@ -37,6 +37,14 @@ struct Obb_uniforms
   float color[4];
 };
 
+struct Pick_uniforms
+{
+  float mvp[16];
+  float sun_dir[4];
+  float color[4];
+  float center_rte[4]; // xyz = pick-eye, w = world radius
+};
+
 struct Obb_vertex
 {
   float px, py, pz;
@@ -126,11 +134,59 @@ fn fs_main(in : VertexOutput) -> @location(0) vec4f {
 }
 )";
 
+const char* c_pick_marker_shader_wgsl = R"(
+struct Uniforms {
+  mvp : mat4x4f,
+  sun_dir : vec4f,
+  color : vec4f,
+  center_rte : vec4f,
+};
+
+@group(0) @binding(0) var<uniform> uniforms : Uniforms;
+
+struct VertexInput {
+  @location(0) position : vec3f,
+};
+
+struct VertexOutput {
+  @builtin(position) position : vec4f,
+  @location(0) n : vec3f,
+  @location(1) view : vec3f,
+};
+
+@vertex
+fn vs_main(in : VertexInput) -> VertexOutput {
+  var out : VertexOutput;
+  out.position = uniforms.mvp * vec4f(in.position, 1.0);
+  out.n = in.position;
+  let rte = uniforms.center_rte.xyz + in.position * uniforms.center_rte.w;
+  out.view = -rte;
+  return out;
+}
+
+@fragment
+fn fs_main(in : VertexOutput) -> @location(0) vec4f {
+  let n = normalize(in.n);
+  let l = normalize(uniforms.sun_dir.xyz);
+  let v = normalize(in.view);
+  let ndotl = max(dot(n, l), 0.0);
+  let h = normalize(l + v);
+  let spec = pow(max(dot(n, h), 0.0), 32.0);
+  let lit = 0.16 + 0.62 * ndotl + 0.40 * spec;
+  return vec4f(uniforms.color.rgb * lit, uniforms.color.a);
+}
+)";
+
 // OBB corner edge pairs (line list).
 constexpr int c_obb_edge_pairs[24] = {0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7};
 
 // Ghost Earth while Lock tile set is enabled (very transparent).
-constexpr float c_lock_earth_alpha = 0.08f;
+constexpr float c_lock_earth_alpha     = 0.08f;
+constexpr float  c_pick_marker_alpha = 0.45f;
+constexpr float  c_pick_marker_r     = 0.95f;
+constexpr float  c_pick_marker_g     = 0.82f;
+constexpr float  c_pick_marker_b     = 0.12f;
+constexpr double c_pick_marker_px    = 10.0;
 constexpr int   c_earth_sphere_slices = 64;
 constexpr int   c_earth_sphere_stacks = 32;
 
@@ -710,16 +766,17 @@ void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera
     draw_obb_debug_(pass, cam, aspect);
   if (m_draw_lock_frustum)
     draw_lock_frustum_(pass, cam, aspect);
+  draw_pick_marker_(pass, cam, aspect);
 }
 
 void Globe_renderer::shutdown()
 {
-  m_imagery.clear();
   for (auto& kv : m_gpu_tiles)
     release_gpu_tile_(kv.second);
   m_gpu_tiles.clear();
   m_visible.clear();
   m_draw.clear();
+  m_imagery.clear();
 
   m_http.shutdown();
 
@@ -750,6 +807,26 @@ void Globe_renderer::shutdown()
     m_earth_vertex_buffer = nullptr;
   }
   m_earth_index_count = 0;
+  if (m_pick_bind_group)
+  {
+    wgpuBindGroupRelease(m_pick_bind_group);
+    m_pick_bind_group = nullptr;
+  }
+  if (m_pick_uniform_buffer)
+  {
+    wgpuBufferRelease(m_pick_uniform_buffer);
+    m_pick_uniform_buffer = nullptr;
+  }
+  if (m_pick_bind_group_layout)
+  {
+    wgpuBindGroupLayoutRelease(m_pick_bind_group_layout);
+    m_pick_bind_group_layout = nullptr;
+  }
+  if (m_pick_marker_pipeline)
+  {
+    wgpuRenderPipelineRelease(m_pick_marker_pipeline);
+    m_pick_marker_pipeline = nullptr;
+  }
   if (m_earth_pipeline)
   {
     wgpuRenderPipelineRelease(m_earth_pipeline);
@@ -1176,6 +1253,63 @@ bool Globe_renderer::create_earth_sphere_pipeline_(std::string& error)
     error = "Failed to create earth sphere pipeline";
     return false;
   }
+
+  WGPUShaderModule pick_shader = create_shader_module_(m_device, c_pick_marker_shader_wgsl);
+  if (!pick_shader)
+  {
+    error = "Failed to create pick marker shader";
+    return false;
+  }
+
+  WGPUBufferDescriptor pick_ubo = {};
+  pick_ubo.usage                = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+  pick_ubo.size                 = sizeof(Pick_uniforms);
+  m_pick_uniform_buffer         = wgpuDeviceCreateBuffer(m_device, &pick_ubo);
+
+  WGPUBindGroupLayoutEntry pick_entry = {};
+  pick_entry.binding                  = 0;
+  pick_entry.visibility               = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+  pick_entry.buffer.type              = WGPUBufferBindingType_Uniform;
+  pick_entry.buffer.minBindingSize    = sizeof(Pick_uniforms);
+
+  WGPUBindGroupLayoutDescriptor pick_bgl = {};
+  pick_bgl.entryCount                    = 1;
+  pick_bgl.entries                       = &pick_entry;
+  m_pick_bind_group_layout               = wgpuDeviceCreateBindGroupLayout(m_device, &pick_bgl);
+
+  WGPUBindGroupEntry pick_bg_entry = {};
+  pick_bg_entry.binding            = 0;
+  pick_bg_entry.buffer             = m_pick_uniform_buffer;
+  pick_bg_entry.size               = sizeof(Pick_uniforms);
+
+  WGPUBindGroupDescriptor pick_bg = {};
+  pick_bg.layout                  = m_pick_bind_group_layout;
+  pick_bg.entryCount              = 1;
+  pick_bg.entries                 = &pick_bg_entry;
+  m_pick_bind_group               = wgpuDeviceCreateBindGroup(m_device, &pick_bg);
+
+  WGPUPipelineLayoutDescriptor pick_pll = {};
+  pick_pll.bindGroupLayoutCount         = 1;
+  pick_pll.bindGroupLayouts             = &m_pick_bind_group_layout;
+  WGPUPipelineLayout pick_layout        = wgpuDeviceCreatePipelineLayout(m_device, &pick_pll);
+
+  depth.depthWriteEnabled = WGPUOptionalBool_False;
+  depth.depthCompare      = WGPUCompareFunction_Less;
+  fragment.module                            = pick_shader;
+  pipeline_desc.layout                       = pick_layout;
+  pipeline_desc.vertex.module                = pick_shader;
+  pipeline_desc.fragment                     = &fragment;
+  pipeline_desc.depthStencil                 = &depth;
+  m_pick_marker_pipeline                     = wgpuDeviceCreateRenderPipeline(m_device, &pipeline_desc);
+
+  wgpuPipelineLayoutRelease(pick_layout);
+  wgpuShaderModuleRelease(pick_shader);
+
+  if (!m_pick_marker_pipeline || !m_pick_uniform_buffer || !m_pick_bind_group)
+  {
+    error = "Failed to create pick marker pipeline";
+    return false;
+  }
   return true;
 }
 
@@ -1206,6 +1340,81 @@ void Globe_renderer::draw_lock_earth_sphere_(WGPURenderPassEncoder pass, const c
 
   wgpuRenderPassEncoderSetPipeline(pass, m_earth_pipeline);
   wgpuRenderPassEncoderSetBindGroup(pass, 0, m_obb_bind_group, 0, nullptr);
+  wgpuRenderPassEncoderSetVertexBuffer(pass, 0, m_earth_vertex_buffer, 0, WGPU_WHOLE_SIZE);
+  wgpuRenderPassEncoderSetIndexBuffer(pass, m_earth_index_buffer, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
+  wgpuRenderPassEncoderDrawIndexed(pass, m_earth_index_count, 1, 0, 0, 0);
+}
+
+bool Globe_renderer::pick_terrain(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out) const
+{
+  const glm::dvec3 nd = glm::normalize(dir);
+  bool             any  = false;
+  double           best = 0.0;
+  for (const geo::Tile_id& id : m_draw)
+  {
+    auto it = m_gpu_tiles.find(id);
+    if (it == m_gpu_tiles.end() || it->second.cpu_mesh.indices.size() < 3)
+      continue;
+
+    double t = 0.0;
+    if (!tiles::ray_hit_mesh_terrain(it->second.cpu_mesh, origin, nd, t))
+      continue;
+    if (!any || t < best)
+    {
+      best = t;
+      any  = true;
+    }
+  }
+  if (!any)
+    return false;
+
+  hit_out = origin + nd * best;
+  return true;
+}
+
+void Globe_renderer::draw_pick_marker_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect)
+{
+  if (!cam.tilt_active() || !m_pick_marker_pipeline || !m_pick_bind_group || !m_earth_vertex_buffer ||
+      !m_earth_index_buffer || m_earth_index_count == 0)
+    return;
+  if (m_viewport_h < 1)
+    return;
+
+  const glm::dvec3 eye    = cam.eye_ecef();
+  const glm::dvec3 target = cam.target_ecef();
+  const glm::dvec3 up     = cam.up_ecef();
+  const glm::dmat4 view   = glm::lookAt(glm::dvec3(0.0), target - eye, up);
+  const glm::dmat4 proj   = active_projection_(cam, aspect);
+  const glm::dvec3 pick   = cam.tilt_pivot();
+  const glm::dvec3 rte0   = pick - eye;
+  const double     dist   = glm::length(rte0);
+  if (dist < 1e-6)
+    return;
+
+  const double world_r =
+      c_pick_marker_px * dist * std::tan(0.5 * cam.fovy_rad()) / (0.5 * static_cast<double>(m_viewport_h));
+  const glm::dmat4 model = glm::translate(glm::dmat4(1.0), rte0) * glm::scale(glm::dmat4(1.0), glm::dvec3(world_r));
+  const glm::dmat4 mvp   = proj * view * model;
+  const glm::dvec3 sun   = sun_dir_ecef_(m_sun_angle_deg);
+
+  Pick_uniforms u{};
+  fill_mvp_(u.mvp, mvp);
+  u.sun_dir[0]    = static_cast<float>(sun.x);
+  u.sun_dir[1]    = static_cast<float>(sun.y);
+  u.sun_dir[2]    = static_cast<float>(sun.z);
+  u.sun_dir[3]    = 0.0f;
+  u.color[0]      = c_pick_marker_r;
+  u.color[1]      = c_pick_marker_g;
+  u.color[2]      = c_pick_marker_b;
+  u.color[3]      = c_pick_marker_alpha;
+  u.center_rte[0] = static_cast<float>(rte0.x);
+  u.center_rte[1] = static_cast<float>(rte0.y);
+  u.center_rte[2] = static_cast<float>(rte0.z);
+  u.center_rte[3] = static_cast<float>(world_r);
+  wgpuQueueWriteBuffer(m_queue, m_pick_uniform_buffer, 0, &u, sizeof(u));
+
+  wgpuRenderPassEncoderSetPipeline(pass, m_pick_marker_pipeline);
+  wgpuRenderPassEncoderSetBindGroup(pass, 0, m_pick_bind_group, 0, nullptr);
   wgpuRenderPassEncoderSetVertexBuffer(pass, 0, m_earth_vertex_buffer, 0, WGPU_WHOLE_SIZE);
   wgpuRenderPassEncoderSetIndexBuffer(pass, m_earth_index_buffer, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
   wgpuRenderPassEncoderDrawIndexed(pass, m_earth_index_count, 1, 0, 0, 0);
@@ -1393,6 +1602,7 @@ WGPUTexture Globe_renderer::create_placeholder_texture_()
 
 void Globe_renderer::release_gpu_tile_(Gpu_tile& t)
 {
+  bind_elevation_cache_(t, false, {}, {}, false);
   if (t.bind_group)
   {
     wgpuBindGroupRelease(t.bind_group);
@@ -1433,10 +1643,6 @@ void Globe_renderer::release_gpu_tile_(Gpu_tile& t)
   t.has_imagery         = false;
   t.has_exact_imagery   = false;
   t.imagery_source      = {};
-  t.has_elevation       = false;
-  t.has_exact_elevation = false;
-  t.elevation_source    = {};
-  t.elevation_request   = {};
   t.mesh_res            = 0;
   t.last_used           = 0;
   t.pending_mesh_res    = 0;
@@ -1646,6 +1852,9 @@ void Globe_renderer::submit_cpu_mesh_(Gpu_tile& gpu, const geo::Tile_id& id, con
   if (elev_src.data && elev_src.data->decoded_elev)
     elev_hold = elev_src.data->decoded_elev;
 
+  if (job.has_elevation)
+    bind_elevation_cache_(gpu, true, elev_sid, job.elevation_request, job.has_exact_elevation);
+
   auto result = std::make_shared<Cpu_mesh>(std::move(job));
 
   m_imagery.cpu_jobs().submit(
@@ -1667,13 +1876,25 @@ void Globe_renderer::apply_cpu_mesh_(Cpu_mesh&& job)
     return;
 
   write_tile_mesh_(gpu, job.mesh, job.mesh_res);
-  gpu.has_elevation       = job.has_elevation;
-  gpu.has_exact_elevation = job.has_exact_elevation;
-  gpu.elevation_source    = job.elevation_source;
-  gpu.elevation_request   = job.elevation_request;
+  bind_elevation_cache_(gpu, job.has_elevation, job.elevation_source, job.elevation_request, job.has_exact_elevation);
   gpu.pending_mesh_job    = 0;
   gpu.pending_mesh_res    = 0;
   gpu.pending_elev_src    = {};
+}
+
+void Globe_renderer::bind_elevation_cache_(Gpu_tile& gpu, bool has_elev, const geo::Tile_id& source,
+                                           const geo::Tile_id& request, bool exact)
+{
+  if (gpu.has_elevation && (!has_elev || gpu.elevation_source != source))
+    m_imagery.unpin(tiles::Tile_key{tiles::Tile_layer::Elevation, gpu.elevation_source});
+
+  if (has_elev && (!gpu.has_elevation || gpu.elevation_source != source))
+    m_imagery.pin(tiles::Tile_key{tiles::Tile_layer::Elevation, source});
+
+  gpu.has_elevation       = has_elev;
+  gpu.has_exact_elevation = has_elev && exact;
+  gpu.elevation_source    = has_elev ? source : geo::Tile_id{};
+  gpu.elevation_request   = request;
 }
 
 void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
@@ -1770,10 +1991,7 @@ void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
     {
       tiles::Mesh_terrain placeholder = tiles::build_mesh_terrain(id, elev_ptr, pres, elev_uv);
       write_tile_mesh_(gpu, placeholder, pres);
-      gpu.has_elevation       = true;
-      gpu.has_exact_elevation = !elev_src.is_fallback;
-      gpu.elevation_source    = elev_src.source_id;
-      gpu.elevation_request   = elev_key.id;
+      bind_elevation_cache_(gpu, true, elev_src.source_id, elev_key.id, !elev_src.is_fallback);
     }
     else if (!ancestor_mesh)
     {

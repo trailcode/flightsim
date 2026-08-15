@@ -68,6 +68,7 @@ struct Tile_data
   bool                            img_decode_failed  = false;
   bool                            img_decode_pending = false;
   std::uint64_t                   decode_gen         = 0;
+  int                             pin_count          = 0; // GPU tiles using this entry; LRU will not evict
 };
 
 // Ready imagery for rendering: exact tile, or a coarser ancestor with UV remapping.
@@ -109,6 +110,11 @@ class Tile_cache
   // Request the desired tile; if not Ready, return nearest Ready ancestor (fallback UVs).
   Tile_render_source find_render_source(const Tile_key& key);
   void               request(const Tile_key& key);
+  // Keep an entry out of LRU eviction while GPU tiles still sample it (elevation grids).
+  void               pin(const Tile_key& key);
+  void               unpin(const Tile_key& key);
+  bool               contains(const Tile_key& key) const;
+  int                pin_count(const Tile_key& key) const;
   void               poll(); // Frame stamp, HTTP completions, then CPU decode/mesh jobs.
   // After visible tiles are touched: cancel Loading downloads not used this frame.
   void               cancel_unneeded_downloads();

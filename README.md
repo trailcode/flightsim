@@ -11,11 +11,11 @@ NuGet supplies GLFW on MSVC; ImGui/GLM/stb are vendored under `third_party/`. We
 | Input    | Action                             |
 | -------- | ---------------------------------- |
 | LMB drag | Arcball about Earth center         |
-| RMB drag | Tilt / spin about picked point     |
+| RMB drag | Tilt / spin about picked terrain point |
 | Scroll   | Zoom about point under cursor      |
 | MMB drag | Zoom by distance from press point  |
 
-RMB details: vertical drag tilts about screen right-to-left through the pick; horizontal drag spins about the Earth-center->pick axis.
+RMB details: vertical drag tilts about screen right-to-left through the pick; horizontal drag spins about the Earth-center->pick axis. Tilt picks the elevated mesh under the cursor when tiles are loaded (sea-level sphere otherwise). While dragging, a yellow Phong-shaded sphere (10px screen radius, depth-tested) marks that pivot.
 
 Zoom keeps the picked globe point fixed under the original cursor/press position when the ray hits the Earth.
 

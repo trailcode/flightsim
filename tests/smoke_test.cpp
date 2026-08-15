@@ -377,6 +377,40 @@ TEST(Tiles, LoadBasemapConfigMissingFileFails)
   EXPECT_TRUE(catalog.empty());
 }
 
+TEST(Tiles, CachePinSurvivesEvict)
+{
+  tiles::Http_client http;
+  tiles::Tile_cache  cache(http, 2);
+
+  const tiles::Tile_key a{tiles::Tile_layer::Elevation, {1, 0, 0}};
+  const tiles::Tile_key b{tiles::Tile_layer::Elevation, {1, 0, 1}};
+  const tiles::Tile_key c{tiles::Tile_layer::Elevation, {1, 1, 0}};
+  const tiles::Tile_key d{tiles::Tile_layer::Elevation, {1, 1, 1}};
+
+  cache.request(a);
+  cache.request(b);
+  cache.pin(a);
+  cache.pin(a);
+  EXPECT_EQ(cache.pin_count(a), 2);
+  cache.unpin(a);
+  EXPECT_EQ(cache.pin_count(a), 1);
+
+  cache.poll();
+  cache.request(c);
+  EXPECT_TRUE(cache.contains(a));
+  EXPECT_TRUE(cache.contains(c));
+  EXPECT_FALSE(cache.contains(b));
+  EXPECT_EQ(cache.entry_count(), 2u);
+
+  cache.unpin(a);
+  EXPECT_EQ(cache.pin_count(a), 0);
+  cache.poll();
+  cache.request(d);
+  EXPECT_FALSE(cache.contains(a));
+
+  http.shutdown();
+}
+
 TEST(Tiles, ElevationUrlAndMaxZ)
 {
   EXPECT_EQ(tiles::c_elevation_max_z, 16);
@@ -450,6 +484,15 @@ TEST(Tiles, MeshTerrainSeaLevelVsConstantHeight)
     const glm::dvec3 p(high.origin_x + vtx.px, high.origin_y + vtx.py, high.origin_z + vtx.pz);
     EXPECT_NEAR(glm::length(p), geo::c_earth_radius + 500.0, 1.0);
   }
+
+  const glm::dvec3 n = glm::normalize(glm::dvec3(high.origin_x, high.origin_y, high.origin_z));
+  const glm::dvec3 o = n * (geo::c_earth_radius + 2.0e5);
+  const glm::dvec3 d = -n;
+  double           t_sea  = 0.0;
+  double           t_high = 0.0;
+  ASSERT_TRUE(tiles::ray_hit_mesh_terrain(sea, o, d, t_sea));
+  ASSERT_TRUE(tiles::ray_hit_mesh_terrain(high, o, d, t_high));
+  EXPECT_LT(t_high, t_sea);
 }
 
 TEST(Tiles, MeshTerrainElevationUvRemap)

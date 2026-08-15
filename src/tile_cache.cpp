@@ -122,6 +122,40 @@ void Tile_cache::touch_(Tile_data& data)
   data.last_used = m_frame;
 }
 
+void Tile_cache::pin(const Tile_key& key)
+{
+  auto it = m_map.find(key);
+  if (it == m_map.end())
+    return;
+  else
+    ++it->second.pin_count;
+}
+
+void Tile_cache::unpin(const Tile_key& key)
+{
+  auto it = m_map.find(key);
+  if (it == m_map.end())
+    return;
+  if (it->second.pin_count == 0)
+    return;
+  else
+    --it->second.pin_count;
+}
+
+bool Tile_cache::contains(const Tile_key& key) const
+{
+  return m_map.find(key) != m_map.end();
+}
+
+int Tile_cache::pin_count(const Tile_key& key) const
+{
+  auto it = m_map.find(key);
+  if (it == m_map.end())
+    return 0;
+  else
+    return it->second.pin_count;
+}
+
 void Tile_cache::cancel_http_(Tile_data& data)
 {
   if (data.http_id == 0)
@@ -145,6 +179,8 @@ void Tile_cache::evict_()
 
     for (auto it = m_map.begin(); it != m_map.end(); ++it)
     {
+      if (it->second.pin_count > 0)
+        continue;
       if (it->second.img_decode_pending || it->second.elev_decode_pending)
         continue;
       if (victim == m_map.end() || it->second.last_used < best_age)

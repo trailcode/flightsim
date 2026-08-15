@@ -235,6 +235,17 @@ void Globe_camera::arcball(double prev_x, double prev_y, double curr_x, double c
   orthonormalize_up_();
 }
 
+bool Globe_camera::world_ray(double x, double y, double viewport_w, double viewport_h, glm::dvec3& origin,
+                             glm::dvec3& dir) const
+{
+  return unproject_ray_(x, y, viewport_w, viewport_h, origin, dir);
+}
+
+bool Globe_camera::pick_sea_level(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out)
+{
+  return pick_globe_(origin, dir, hit_out);
+}
+
 bool Globe_camera::begin_tilt(double x, double y, double viewport_w, double viewport_h)
 {
   glm::dvec3 origin, dir;
@@ -245,8 +256,12 @@ bool Globe_camera::begin_tilt(double x, double y, double viewport_w, double view
   if (!pick_globe_(origin, dir, hit))
     return false;
 
-  // Record the pick only -- do not retarget look-at here (that recentered / jumped the view).
-  m_tilt_pivot  = hit;
+  return begin_tilt_at(hit);
+}
+
+bool Globe_camera::begin_tilt_at(const glm::dvec3& pivot)
+{
+  m_tilt_pivot  = pivot;
   m_tilt_active = true;
   return true;
 }
@@ -364,8 +379,19 @@ void Globe_camera::zoom(double scroll_y, double x, double y, double viewport_w, 
     zoom_toward_target_(factor);
 }
 
+void Globe_camera::zoom_about(const glm::dvec3& pivot, double scroll_y)
+{
+  const double factor = std::exp(-scroll_y * 0.15);
+  zoom_about_pivot_(pivot, factor);
+}
+
 bool Globe_camera::begin_zoom(double x, double y, double viewport_w, double viewport_h)
 {
+  glm::dvec3 origin, dir;
+  glm::dvec3 hit;
+  if (unproject_ray_(x, y, viewport_w, viewport_h, origin, dir) && pick_globe_(origin, dir, hit))
+    return begin_zoom_at(x, y, viewport_w, viewport_h, hit);
+
   m_zoom_active     = true;
   m_zoom_has_pivot  = false;
   m_zoom_start_x    = x;
@@ -373,14 +399,21 @@ bool Globe_camera::begin_zoom(double x, double y, double viewport_w, double view
   m_zoom_eye0       = m_eye;
   m_zoom_target0    = m_target;
   m_zoom_up0        = m_up;
+  return true;
+}
 
-  glm::dvec3 origin, dir;
-  glm::dvec3 hit;
-  if (unproject_ray_(x, y, viewport_w, viewport_h, origin, dir) && pick_globe_(origin, dir, hit))
-  {
-    m_zoom_pivot     = hit;
-    m_zoom_has_pivot = true;
-  }
+bool Globe_camera::begin_zoom_at(double x, double y, double viewport_w, double viewport_h, const glm::dvec3& pivot)
+{
+  (void)viewport_w;
+  (void)viewport_h;
+  m_zoom_active     = true;
+  m_zoom_has_pivot  = true;
+  m_zoom_pivot      = pivot;
+  m_zoom_start_x    = x;
+  m_zoom_start_y    = y;
+  m_zoom_eye0       = m_eye;
+  m_zoom_target0    = m_target;
+  m_zoom_up0        = m_up;
   return true;
 }
 

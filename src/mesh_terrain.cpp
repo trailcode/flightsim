@@ -471,4 +471,73 @@ Mesh_terrain build_mesh_terrain(const geo::Tile_id& tile, const Elevation_tile* 
   apply_smooth_normals(mesh, nullptr, 0);
   return mesh;
 }
+
+namespace
+{
+bool ray_triangle_(const glm::dvec3& o, const glm::dvec3& d, const glm::dvec3& v0, const glm::dvec3& v1,
+                   const glm::dvec3& v2, double& t_out)
+{
+  const glm::dvec3 e1  = v1 - v0;
+  const glm::dvec3 e2  = v2 - v0;
+  const glm::dvec3 pvec = glm::cross(d, e2);
+  const double     det  = glm::dot(e1, pvec);
+  if (std::abs(det) < 1e-18)
+    return false;
+
+  const double     inv = 1.0 / det;
+  const glm::dvec3 tvec = o - v0;
+  const double     u    = inv * glm::dot(tvec, pvec);
+  if (u < 0.0 || u > 1.0)
+    return false;
+
+  const glm::dvec3 qvec = glm::cross(tvec, e1);
+  const double     v    = inv * glm::dot(d, qvec);
+  if (v < 0.0 || u + v > 1.0)
+    return false;
+
+  const double t = inv * glm::dot(e2, qvec);
+  if (t < 1e-6)
+    return false;
+
+  t_out = t;
+  return true;
+}
+} // namespace
+
+bool ray_hit_mesh_terrain(const Mesh_terrain& mesh, const glm::dvec3& origin, const glm::dvec3& dir, double& t_hit)
+{
+  if (mesh.indices.size() < 3 || mesh.vertices.empty())
+    return false;
+
+  const glm::dvec3 org(mesh.origin_x, mesh.origin_y, mesh.origin_z);
+  bool             any  = false;
+  double           best = 0.0;
+  for (std::size_t i = 0; i + 2 < mesh.indices.size(); i += 3)
+  {
+    const std::uint32_t ia = mesh.indices[i];
+    const std::uint32_t ib = mesh.indices[i + 1];
+    const std::uint32_t ic = mesh.indices[i + 2];
+    if (ia >= mesh.vertices.size() || ib >= mesh.vertices.size() || ic >= mesh.vertices.size())
+      continue;
+    const Mesh_terrain_vertex& a = mesh.vertices[ia];
+    const Mesh_terrain_vertex& b = mesh.vertices[ib];
+    const Mesh_terrain_vertex& c = mesh.vertices[ic];
+    const glm::dvec3           v0 = org + glm::dvec3(a.px, a.py, a.pz);
+    const glm::dvec3           v1 = org + glm::dvec3(b.px, b.py, b.pz);
+    const glm::dvec3           v2 = org + glm::dvec3(c.px, c.py, c.pz);
+    double                     t  = 0.0;
+    if (!ray_triangle_(origin, dir, v0, v1, v2, t))
+      continue;
+    if (!any || t < best)
+    {
+      best = t;
+      any  = true;
+    }
+  }
+  if (!any)
+    return false;
+
+  t_hit = best;
+  return true;
+}
 } // namespace tiles

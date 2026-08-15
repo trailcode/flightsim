@@ -59,6 +59,8 @@ void glfw_error_callback_(int error, const char* description);
 void resize_surface_(int width, int height);
 bool init_wgpu_(GLFWwindow* window);
 std::vector<tiles::Basemap_def> load_basemaps_or_default_();
+bool pick_surface_(camera::Globe_camera& cam, globe::Globe_renderer& renderer, double x, double y, double vw, double vh,
+                   glm::dvec3& hit);
 #ifndef __EMSCRIPTEN__
 WGPUSurface create_wgpu_surface_(const WGPUInstance& instance, GLFWwindow* window);
 #endif
@@ -288,7 +290,8 @@ int main(int argc, char** argv)
       if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
       {
         const ImVec2 p = ImGui::GetMousePos();
-        if (camera.begin_tilt(p.x, p.y, vw, vh))
+        glm::dvec3   hit;
+        if (pick_surface_(camera, renderer, p.x, p.y, vw, vh, hit) && camera.begin_tilt_at(hit))
         {
           tilt_dragging    = true;
           arcball_dragging = false;
@@ -470,7 +473,7 @@ int main(int argc, char** argv)
     }
 
     ImGui::Separator();
-    ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom (under cursor)");
+    ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom");
     if (const tiles::Basemap_def* basemap = renderer.current_basemap())
     {
       if (basemap->attribution_url.empty())
@@ -609,6 +612,18 @@ namespace
 void glfw_error_callback_(int error, const char* description)
 {
   std::fprintf(stderr, "GLFW Error %d: %s\n", error, description);
+}
+
+bool pick_surface_(camera::Globe_camera& cam, globe::Globe_renderer& renderer, double x, double y, double vw, double vh,
+                   glm::dvec3& hit)
+{
+  glm::dvec3 origin, dir;
+  if (!cam.world_ray(x, y, vw, vh, origin, dir))
+    return false;
+
+  if (renderer.pick_terrain(origin, dir, hit))
+    return true;
+  return camera::Globe_camera::pick_sea_level(origin, dir, hit);
 }
 
 void resize_surface_(int width, int height)

@@ -46,17 +46,28 @@ class Globe_camera
 
   // RMB: pick earth point. Vertical = tilt about screen R->L; horizontal = spin about center->pick.
   bool begin_tilt(double x, double y, double viewport_w, double viewport_h);
+  bool begin_tilt_at(const glm::dvec3& pivot);
   void tilt_drag(double dx_pixels, double dy_pixels, double viewport_height);
   void end_tilt();
+  bool        tilt_active() const { return m_tilt_active; }
+  glm::dvec3  tilt_pivot() const { return m_tilt_pivot; }
+
+  bool world_ray(double x, double y, double viewport_w, double viewport_h, glm::dvec3& origin, glm::dvec3& dir) const;
+  static bool pick_sea_level(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out);
 
   // Zoom: scale eye/target about the globe point under (x,y) so that point stays under the cursor.
   // Falls back to zoom along eye->target if the ray misses the globe.
   void zoom(double scroll_y, double x, double y, double viewport_w, double viewport_h);
+  void zoom_about(const glm::dvec3& pivot, double scroll_y);
 
   // MMB: pick once at press; zoom amount = signed distance from that press point.
   bool begin_zoom(double x, double y, double viewport_w, double viewport_h);
+  bool begin_zoom_at(double x, double y, double viewport_w, double viewport_h, const glm::dvec3& pivot);
   void zoom_drag(double x, double y, double viewport_height);
   void end_zoom();
+  bool        zoom_active() const { return m_zoom_active; }
+  bool        zoom_has_pivot() const { return m_zoom_has_pivot; }
+  glm::dvec3  zoom_pivot() const { return m_zoom_pivot; }
 
  private:
   bool        unproject_ray_(double x, double y, double viewport_w, double viewport_h, glm::dvec3& origin,

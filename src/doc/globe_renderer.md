@@ -31,14 +31,14 @@ Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU t
 ## `rebuild_tile_`
 
 1. `find_render_source` Imagery and Elevation (decoded payloads only; undecoded Ready tiles stay invisible to the renderer until a CPU worker finishes).
-2. Elevation: `Tile_data::decoded_elev` shared_ptr when present. Ancestor elevation uses `tile_uv_rect_in_ancestor` into the mesh job.
+2. Elevation: `Tile_data::decoded_elev` shared_ptr when present. Ancestor elevation uses `tile_uv_rect_in_ancestor` into the mesh job. The GPU tile `pin`s that Elevation cache key until it switches source or is released, so LRU cannot drop the grid children still need.
 3. `submit_cpu_mesh_` -> `build_mesh_terrain` on a worker (elevation UV remap only). New tiles: if decoded elevation is already in cache (exact or ancestor, with `tile_uv_rect_in_ancestor`), upload a cheap elevated 4-quad on this thread so they are not drawn at sea level. If elevation is not decoded yet and a parent GPU mesh exists, skip the placeholder -- `gpu_draw_ids` keeps the parent. A sea-level 4-quad is only for the first load of an area (nothing to cover the hole). Mesh UVs stay 0-1.
 4. Imagery pixels: reuse this tile's texture; else **borrow** the ancestor GPU texture; else upload `decoded_img` (already decoded on a worker).
 5. Bind group / UBO updates stay on the render thread.
 
 ## `draw(pass, cam, aspect)`
 
-Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is on (drawn first, very transparent); `m_draw` (not raw `m_visible`) so ancestor GPU tiles fill holes until children exist; per-tile MVP and imagery UV rect (`tile_uv_rect_in_ancestor` vs `imagery_source`) in the UBO so ancestor textures line up the frame the texture is bound; **Wireframe tiles** swaps the triangle pipeline for a line-list grid; optional OBB / lock-frustum line overlays after the globe.
+Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is on (drawn first, very transparent); `m_draw` (not raw `m_visible`) so ancestor GPU tiles fill holes until children exist; per-tile MVP and imagery UV rect (`tile_uv_rect_in_ancestor` vs `imagery_source`) in the UBO so ancestor textures line up the frame the texture is bound; **Wireframe tiles** swaps the triangle pipeline for a line-list grid; optional OBB / lock-frustum line overlays after the globe; while RMB tilt is active, a yellow Phong-shaded pick marker (10px screen-space radius, depth-tested) at the tilt pivot.
 
 ## Public knobs (from `main`)
 
