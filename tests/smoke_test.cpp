@@ -148,12 +148,12 @@ TEST(Globe, TileObbHasExtent)
   EXPECT_NEAR(glm::dot(obb.axis[0], obb.axis[1]), 0.0, 1e-6);
 }
 
-TEST(Globe, TileObbSeaLevelIsThin)
+TEST(Globe, TileObbUnmeshedPadsTerrainHeight)
 {
-  // Fine tiles have little sphere curvature; without a mesh they are not padded to Terrain3D max.
+  // Fine tiles have little sphere curvature; unmeshed boxes use the Terrain3D pad for selection.
   const globe::Tile_obb obb = globe::make_tile_obb({14, 100, 100});
-  EXPECT_GT(obb.half.z, 0.0);
-  EXPECT_LT(obb.half.z, 200.0);
+  const double          pad_half = 0.5 * (geo::c_terrain_height_max_m - geo::c_terrain_height_min_m);
+  EXPECT_GE(obb.half.z, pad_half - 50.0);
 }
 
 TEST(Globe, TileObbFitsMeshHeight)

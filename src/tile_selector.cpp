@@ -115,7 +115,7 @@ void consider_tile_(const geo::Tile_id& id, Visit_ctx& ctx)
   if (ctx.stats)
     ++ctx.stats->tiles_visited;
 
-  // Hemisphere/horizon cull first, then frustum (OBB broadphase + surface NDC overlap).
+  // Hemisphere/horizon cull first, then frustum (OBB vs side planes + projected OBB NDC).
   if (!tile_horizon_visible(id, ctx.eye))
   {
     if (ctx.stats)

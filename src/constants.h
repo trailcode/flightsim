@@ -23,7 +23,8 @@ constexpr double c_web_mercator_origin_y       = 20037508.342789244;
 constexpr double c_web_mercator_extent_m       = 20037508.342789244 * 2.0;
 constexpr int    c_web_mercator_tile_size_px   = 256;
 
-// Conservative height range for Esri Terrain3D (service min/max about -450 / 8700 m).
+// Conservative height range until a mesh exists (selection / unmeshed OBB pad).
+// Esri Terrain3D service min/max is about -450 / 8700 m.
 constexpr double c_terrain_height_min_m = -500.0;
 constexpr double c_terrain_height_max_m = 9000.0;
 } // namespace geo

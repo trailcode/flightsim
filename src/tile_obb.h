@@ -20,7 +20,8 @@ struct Tile_obb
   glm::dvec3 corners[8]{};
 };
 
-// Sea-level box until a mesh is published; then the fitted box (used by cull / SSE / debug).
+// Unmeshed: Terrain3D-padded box so peaks just inside the frustum can be selected.
+// After a mesh is published, the fitted box (cull / SSE / debug).
 Tile_obb make_tile_obb(const geo::Tile_id& id);
 void     set_tile_obb_from_mesh(const geo::Tile_id& id, const tiles::Mesh_terrain& mesh);
 
@@ -39,9 +40,8 @@ glm::dvec3 tile_obb_closest_point(const Tile_obb& obb, const glm::dvec3& p);
 double tile_obb_sse_pixels(const Tile_obb& obb, const glm::dmat4& view_proj, int viewport_w, int viewport_h);
 
 // True if the tile may intersect the view frustum. Broadphase: OBB vs side planes.
-// Narrowphase: sea-level surface samples must overlap the NDC viewport (rejects fat OBBs
-// that poke into the frustum while the tile surface is off-screen). Elevated meshes use
-// the mesh-fitted OBB plus the close-up shortcut.
+// Narrowphase: projected OBB corners must overlap the NDC viewport. Unmeshed tiles use a
+// Terrain3D height pad so elevated ground just inside the frustum is not dropped.
 bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm::dmat4& view_proj,
                           const glm::dvec3& eye_ecef);
 } // namespace globe
