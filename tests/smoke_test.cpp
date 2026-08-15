@@ -6,6 +6,7 @@
 #include "web_mercator.h"
 #include "tile_obb.h"
 #include "tile_selector.h"
+#include "globe_renderer.h"
 #include "renderer.h"
 #include "basemap_config.h"
 #include "config_download.h"
@@ -24,6 +25,7 @@
 #include <glm/glm.hpp>
 #include <iterator>
 #include <thread>
+#include <unordered_set>
 #include <vector>
 
 TEST(flightsimSmoke, Truth) { EXPECT_TRUE(true); }
@@ -225,6 +227,49 @@ TEST(Globe, SelectTilesCloseUpDoesNotJumpToMaxZ)
   EXPECT_GE(stats.tile_count, 16);
   EXPECT_GE(stats.selected_level_max, 14);
   EXPECT_LE(stats.selected_level_max, 20);
+}
+
+TEST(Globe, GpuDrawIdsUsesAncestorForHoles)
+{
+  const geo::Tile_id p{1, 0, 0};
+  const geo::Tile_id c0{2, 0, 0};
+  const geo::Tile_id c1{2, 0, 1};
+  const geo::Tile_id c2{2, 1, 0};
+  const geo::Tile_id c3{2, 1, 1};
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{p};
+  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({c0, c1, c2, c3}, ready);
+  ASSERT_EQ(draw.size(), 1u);
+  EXPECT_EQ(draw[0], p);
+}
+
+TEST(Globe, GpuDrawIdsReadyChildrenOmitParent)
+{
+  const geo::Tile_id p{1, 0, 0};
+  const geo::Tile_id c0{2, 0, 0};
+  const geo::Tile_id c1{2, 0, 1};
+  const geo::Tile_id c2{2, 1, 0};
+  const geo::Tile_id c3{2, 1, 1};
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{p, c0, c1, c2, c3};
+  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({c0, c1, c2, c3}, ready);
+  ASSERT_EQ(draw.size(), 4u);
+  for (const geo::Tile_id& id : draw)
+    EXPECT_NE(id, p);
+}
+
+TEST(Globe, GpuDrawIdsPartialChildrenKeepParent)
+{
+  const geo::Tile_id p{1, 0, 0};
+  const geo::Tile_id c0{2, 0, 0};
+  const geo::Tile_id c1{2, 0, 1};
+  const geo::Tile_id c2{2, 1, 0};
+  const geo::Tile_id c3{2, 1, 1};
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{p, c0};
+  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({c0, c1, c2, c3}, ready);
+  ASSERT_EQ(draw.size(), 1u);
+  EXPECT_EQ(draw[0], p);
 }
 
 TEST(Globe, LodMultiplierIncreasesRefinement)

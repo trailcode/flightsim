@@ -16,7 +16,7 @@ Maintainers: update this file when update/draw, GPU tile lifetime, or near/far p
 | Lighting     | **Sun angle** about Earth's axis; Lambert from smooth vertex normals (stitched across tile edges) |
 | Debug        | Draw tile OBBs; wireframe tile meshes; lock frustum; faint Earth sphere while locked              |
 
-`evict_invisible_` keeps GPU tiles that just left the frustum: cap is `max(128, visible*2)` up to 512. Draw still uses only `m_visible`.
+`evict_invisible_` keeps GPU tiles that just left the frustum: cap is `max(128, visible*2)` up to 512, plus ancestor meshes that cover selected tiles not yet on the GPU. Draw uses `m_draw` from `gpu_draw_ids` (ready selected tiles, or an ancestor mesh for holes; a fallback parent suppresses its selected children so they do not overlap). `rebuild_tile_` is limited to `c_max_new_gpu_tiles_per_frame` (16) calls per `update`: missing tiles first, then imagery/elevation upgrades; the rest wait until the next frame.
 
 Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU tile count, mesh res range, near/far.
 
@@ -25,8 +25,8 @@ Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU t
 1. `m_imagery.poll()` -- frame stamp, HTTP completions, CPU decode/mesh `done` callbacks.
 2. Build `Tile_select_params` (view-proj, viewport, LoD multiplier, `max_z` from current basemap).
 3. `select_tiles` -> `m_visible` (or keep locked set).
-4. For each visible id: `find_render_source` (Ready **and decoded**) -> queue GPU rebuilds. Missing imagery first. Decode and mesh builds run on `Job_cpu`; this thread uploads textures and applies finished meshes.
-5. `evict_invisible_` (LRU among tiles not in `m_visible`, until the GPU map is at the cap); `stitch_tile_normals_` (recompute edge normals from current 8-neighbor / parent / child tiles, skip if the neighbor set is unchanged); `compute_near_far_`; `cancel_unneeded_downloads`.
+4. For each visible id: `find_render_source` (Ready **and decoded**) -> queue GPU rebuilds. Missing imagery first, then upgrades, at most `c_max_new_gpu_tiles_per_frame` (16) `rebuild_tile_` calls; the rest wait until the next frame. Decode and mesh builds run on `Job_cpu`; this thread uploads textures and applies finished meshes.
+5. `evict_invisible_` (LRU among tiles not in `m_visible` and not ancestor fallbacks, until the GPU map is at the cap); `build_draw_list_` (`gpu_draw_ids`); `stitch_tile_normals_`; `compute_near_far_`; `cancel_unneeded_downloads`.
 
 ## `rebuild_tile_`
 
@@ -38,7 +38,7 @@ Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU t
 
 ## `draw(pass, cam, aspect)`
 
-Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is on (drawn first, very transparent); per-tile MVP and imagery UV rect (`tile_uv_rect_in_ancestor` vs `imagery_source`) in the UBO so ancestor fallbacks line up the frame the texture is bound; **Wireframe tiles** swaps the triangle pipeline for a line-list grid; optional OBB / lock-frustum line overlays after the globe.
+Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is on (drawn first, very transparent); `m_draw` (not raw `m_visible`) so ancestor GPU tiles fill holes until children exist; per-tile MVP and imagery UV rect (`tile_uv_rect_in_ancestor` vs `imagery_source`) in the UBO so ancestor textures line up the frame the texture is bound; **Wireframe tiles** swaps the triangle pipeline for a line-list grid; optional OBB / lock-frustum line overlays after the globe.
 
 ## Public knobs (from `main`)
 

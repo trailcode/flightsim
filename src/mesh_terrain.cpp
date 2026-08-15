@@ -33,6 +33,7 @@ float sample_height_(const Elevation_tile* elev, double u, double v)
                                     static_cast<std::size_t>(ix)];
     if (h <= elev->no_data + 1.0f)
       return 0.0f;
+
     return h;
   };
 
@@ -64,8 +65,10 @@ bool touch_x_east_(const Span_& a, const Span_& b, int n)
 {
   if (a.x1 == b.x0)
     return true;
+
   if (n > 0 && a.x1 == n && b.x0 == 0)
     return true;
+
   return false;
 }
 
@@ -74,6 +77,7 @@ double t_along_(int p, int p0, int p1)
   const int d = p1 - p0;
   if (d <= 0)
     return 0.0;
+
   return static_cast<double>(p - p0) / static_cast<double>(d);
 }
 
@@ -82,10 +86,13 @@ int edge_vert_(int mesh_res, Tile_side side, int k)
   const int verts = mesh_res + 1;
   if (side == Tile_side::West)
     return k * verts;
+
   if (side == Tile_side::East)
     return k * verts + mesh_res;
+
   if (side == Tile_side::North)
     return k;
+
   return mesh_res * verts + k;
 }
 
@@ -133,6 +140,7 @@ void add_incident_(const Mesh_terrain& m, const std::vector<std::vector<int>>& i
 {
   if (vi < 0 || vi >= static_cast<int>(incident.size()))
     return;
+
   for (int tri : incident[static_cast<std::size_t>(vi)])
     add_tri_(m, tri, acc);
 }
@@ -142,18 +150,18 @@ void add_edge_segment_(const Mesh_terrain& m, const std::vector<std::vector<int>
 {
   if (v0 < 0 || v0 >= static_cast<int>(incident.size()))
     return;
+
   for (int tri : incident[static_cast<std::size_t>(v0)])
   {
     const int base = tri * 3;
     bool      has  = false;
     for (int k = 0; k < 3; ++k)
-    {
       if (static_cast<int>(m.indices[static_cast<std::size_t>(base + k)]) == v1)
       {
         has = true;
         break;
       }
-    }
+    
     if (has)
       add_tri_(m, tri, acc);
   }
@@ -171,8 +179,10 @@ void add_own_triangles_(const Mesh_terrain& m, std::vector<glm::dvec3>& acc)
     const glm::dvec3 fn = tri_normal_(m, i0, i1, i2);
     if (i0 >= 0 && i0 < static_cast<int>(acc.size()))
       acc[static_cast<std::size_t>(i0)] += fn;
+
     if (i1 >= 0 && i1 < static_cast<int>(acc.size()))
       acc[static_cast<std::size_t>(i1)] += fn;
+
     if (i2 >= 0 && i2 < static_cast<int>(acc.size()))
       acc[static_cast<std::size_t>(i2)] += fn;
   }
@@ -209,8 +219,10 @@ void add_neighbor_contact_(Mesh_terrain& mesh, std::vector<glm::dvec3>& acc, con
       int k0 = static_cast<int>(std::floor(nbr_t * static_cast<double>(nbr_res)));
       if (k0 < 0)
         k0 = 0;
+
       if (k0 > nbr_res - 1)
         k0 = nbr_res - 1;
+
       const int k1 = k0 + 1;
       add_edge_segment_(nbr, nbr_inc, edge_vert_(nbr_res, c.b_side, k0), edge_vert_(nbr_res, c.b_side, k1), slot);
     }
@@ -223,6 +235,7 @@ Tile_contact tile_contact(const geo::Tile_id& a, const geo::Tile_id& b)
   Tile_contact out{};
   if (a == b)
     return out;
+
   if (a.z < 0 || b.z < 0)
     return out;
 
@@ -256,6 +269,7 @@ Tile_contact tile_contact(const geo::Tile_id& a, const geo::Tile_id& b)
     out.b_t1   = t_along_(y1, sb.y0, sb.y1);
     return out;
   }
+
   if (west && y_ov)
   {
     out.valid  = true;
@@ -267,6 +281,7 @@ Tile_contact tile_contact(const geo::Tile_id& a, const geo::Tile_id& b)
     out.b_t1   = t_along_(y1, sb.y0, sb.y1);
     return out;
   }
+
   if (north && x_ov)
   {
     out.valid  = true;
@@ -278,6 +293,7 @@ Tile_contact tile_contact(const geo::Tile_id& a, const geo::Tile_id& b)
     out.b_t1   = t_along_(x1, sb.x0, sb.x1);
     return out;
   }
+
   if (south && x_ov)
   {
     out.valid  = true;
@@ -300,6 +316,7 @@ Tile_contact tile_contact(const geo::Tile_id& a, const geo::Tile_id& b)
     out.b_t0 = out.b_t1 = 1.0;
     return out;
   }
+
   if (east && south)
   {
     out.valid  = true;
@@ -309,6 +326,7 @@ Tile_contact tile_contact(const geo::Tile_id& a, const geo::Tile_id& b)
     out.b_t0 = out.b_t1 = 0.0;
     return out;
   }
+
   if (west && north)
   {
     out.valid  = true;
@@ -318,6 +336,7 @@ Tile_contact tile_contact(const geo::Tile_id& a, const geo::Tile_id& b)
     out.b_t0 = out.b_t1 = 1.0;
     return out;
   }
+
   if (west && south)
   {
     out.valid  = true;
@@ -327,6 +346,7 @@ Tile_contact tile_contact(const geo::Tile_id& a, const geo::Tile_id& b)
     out.b_t0 = out.b_t1 = 0.0;
     return out;
   }
+
   return out;
 }
 
@@ -346,7 +366,6 @@ void apply_smooth_normals(Mesh_terrain& mesh, const Mesh_terrain* const* neighbo
   add_own_triangles_(mesh, acc);
 
   if (neighbors && neighbor_count > 0)
-  {
     for (int n = 0; n < neighbor_count; ++n)
     {
       const Mesh_terrain* nbr = neighbors[n];
@@ -361,7 +380,6 @@ void apply_smooth_normals(Mesh_terrain& mesh, const Mesh_terrain* const* neighbo
       build_incident_(*nbr, nbr_inc);
       add_neighbor_contact_(mesh, acc, *nbr, nbr_inc, c);
     }
-  }
 
   for (int i = 0; i < nverts; ++i)
   {
@@ -392,6 +410,7 @@ Mesh_terrain build_mesh_terrain(const geo::Tile_id& tile, const Elevation_tile* 
   mesh.tile_id = tile;
   if (mesh_res < 1)
     mesh_res = 1;
+
   mesh.mesh_res = mesh_res;
 
   const int verts = mesh_res + 1;
@@ -434,7 +453,6 @@ Mesh_terrain build_mesh_terrain(const geo::Tile_id& tile, const Elevation_tile* 
 
   mesh.indices.reserve(static_cast<std::size_t>(mesh_res) * static_cast<std::size_t>(mesh_res) * 6u);
   for (int j = 0; j < mesh_res; ++j)
-  {
     for (int i = 0; i < mesh_res; ++i)
     {
       const std::uint32_t i0 = static_cast<std::uint32_t>(j * verts + i);
@@ -449,7 +467,6 @@ Mesh_terrain build_mesh_terrain(const geo::Tile_id& tile, const Elevation_tile* 
       mesh.indices.push_back(i2);
       mesh.indices.push_back(i3);
     }
-  }
 
   apply_smooth_normals(mesh, nullptr, 0);
   return mesh;

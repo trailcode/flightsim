@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -39,6 +40,11 @@ struct Globe_stats
   int         mesh_res_max      = 0;
   std::size_t cache_ready_bytes = 0;
 };
+
+// Draw set for a selected list: GPU-ready selected tiles, plus ancestor meshes that cover holes.
+// If an ancestor is used as fallback, its selected descendants are omitted so meshes do not overlap.
+std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>& selected,
+                                       const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& gpu_ready);
 
 // Streams ArcGIS World Imagery onto ECEF tile meshes with Esri Terrain3D elevation.
 class Globe_renderer
@@ -143,6 +149,7 @@ class Globe_renderer
   bool        create_earth_sphere_pipeline_(std::string& error);
   WGPUTexture create_placeholder_texture_();
   void        evict_invisible_();
+  void        build_draw_list_();
   // sRGB texture format if the swapchain is sRGB (so the GPU decodes JPEG/PNG's gamma-encoded
   // bytes correctly on sample), else plain Unorm passthrough. Native (wgpu-native/Dawn) surfaces
   // are typically sRGB; browser WebGPU canvases are typically not, so this must be a runtime
@@ -195,6 +202,7 @@ class Globe_renderer
 
   std::unordered_map<geo::Tile_id, Gpu_tile, geo::Tile_id_hash> m_gpu_tiles;
   std::vector<geo::Tile_id>                                     m_visible;
+  std::vector<geo::Tile_id>                                     m_draw;
 
   glm::vec4   m_clear_color{0.0f, 0.0f, 0.0f, 1.0f};
   Globe_stats m_stats{};

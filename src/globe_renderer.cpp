@@ -208,6 +208,10 @@ glm::dvec3 sun_dir_ecef_(float angle_deg)
   return glm::normalize(glm::dvec3(std::cos(a), std::sin(a), 0.35));
 }
 
+// Buffer/texture creates and uploads stay on the render thread. Cap rebuild_tile_ so a
+// pan/zoom cannot stall a frame with hundreds of new GPU tiles.
+constexpr int c_max_new_gpu_tiles_per_frame = 16;
+
 std::uint64_t mix_u64_(std::uint64_t h, std::uint64_t v)
 {
   h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
@@ -274,6 +278,56 @@ void append_adjacent_visible_(const geo::Tile_id& id,
 }
 } // namespace
 
+std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>& selected,
+                                       const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& gpu_ready)
+{
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> fallback;
+  for (const geo::Tile_id& id : selected)
+  {
+    if (gpu_ready.find(id) == gpu_ready.end())
+    {
+      geo::Tile_id a = id;
+      while (a.z > 0)
+      {
+        a = geo::parent_tile(a);
+        if (gpu_ready.find(a) != gpu_ready.end())
+        {
+          fallback.insert(a);
+          break;
+        }
+      }
+    }
+  }
+
+  std::vector<geo::Tile_id> out;
+  out.reserve(selected.size());
+  for (const geo::Tile_id& id : selected)
+  {
+    if (gpu_ready.find(id) == gpu_ready.end())
+      continue;
+
+    geo::Tile_id a       = id;
+    bool         covered = false;
+    while (a.z > 0)
+    {
+      a = geo::parent_tile(a);
+      if (fallback.find(a) != fallback.end())
+      {
+        covered = true;
+        break;
+      }
+    }
+    if (covered)
+      continue;
+    else
+      out.push_back(id);
+  }
+
+  for (const geo::Tile_id& a : fallback)
+    out.push_back(a);
+  return out;
+}
+
 bool Globe_renderer::init(WGPUDevice device, WGPUTextureFormat surface_format, std::string& error)
 {
   if (!device)
@@ -302,6 +356,8 @@ void Globe_renderer::clear_tiles()
     release_gpu_tile_(kv.second);
 
   m_gpu_tiles.clear();
+  m_visible.clear();
+  m_draw.clear();
   m_imagery.clear();
   m_stats = {};
 }
@@ -454,16 +510,28 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
     }
   }
 
+  int budget = c_max_new_gpu_tiles_per_frame;
   for (const geo::Tile_id& id : rebuild_missing)
+  {
+    if (budget <= 0)
+      break;
     rebuild_tile_(id);
+    --budget;
+  }
   for (const geo::Tile_id& id : rebuild_upgrade)
+  {
+    if (budget <= 0)
+      break;
     rebuild_tile_(id);
+    --budget;
+  }
 
   m_imagery.cpu_jobs().poll();
 
   if (!m_lock_tile_set)
     evict_invisible_();
 
+  build_draw_list_();
   stitch_tile_normals_();
 
   m_stats.tiles_loading = loading;
@@ -587,7 +655,7 @@ void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera
   wgpuRenderPassEncoderSetPipeline(pass, (m_debug_wireframe && m_wireframe_pipeline) ? m_wireframe_pipeline : m_pipeline);
 
   int drawn = 0;
-  for (const geo::Tile_id& id : m_visible)
+  for (const geo::Tile_id& id : m_draw)
   {
     auto it = m_gpu_tiles.find(id);
     if (it == m_gpu_tiles.end() || !it->second.bind_group || !it->second.uniform_buffer || it->second.index_count == 0)
@@ -651,6 +719,7 @@ void Globe_renderer::shutdown()
     release_gpu_tile_(kv.second);
   m_gpu_tiles.clear();
   m_visible.clear();
+  m_draw.clear();
 
   m_http.shutdown();
 
@@ -1801,6 +1870,20 @@ void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
   }
 }
 
+void Globe_renderer::build_draw_list_()
+{
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready;
+  ready.reserve(m_gpu_tiles.size());
+  for (const auto& kv : m_gpu_tiles)
+  {
+    if (!kv.second.bind_group || kv.second.index_count == 0)
+      continue;
+    else
+      ready.insert(kv.first);
+  }
+  m_draw = gpu_draw_ids(m_visible, ready);
+}
+
 void Globe_renderer::evict_invisible_()
 {
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> keep(m_visible.begin(), m_visible.end());
@@ -1811,6 +1894,30 @@ void Globe_renderer::evict_invisible_()
     auto it = m_gpu_tiles.find(id);
     if (it != m_gpu_tiles.end())
       it->second.last_used = s_use_stamp;
+  }
+
+  // Selected children may not have GPU tiles yet (per-frame rebuild cap). Keep ancestor
+  // meshes so draw can fall back instead of leaving holes, and so LRU does not drop them.
+  for (const geo::Tile_id& id : m_visible)
+  {
+    auto git = m_gpu_tiles.find(id);
+    if (git != m_gpu_tiles.end() && git->second.bind_group && git->second.index_count > 0)
+      continue;
+
+    geo::Tile_id a = id;
+    while (a.z > 0)
+    {
+      a = geo::parent_tile(a);
+      keep.insert(a);
+      auto pit = m_gpu_tiles.find(a);
+      if (pit == m_gpu_tiles.end())
+        continue;
+      else
+      {
+        pit->second.last_used = s_use_stamp;
+        break;
+      }
+    }
   }
 
   // Keep recently used GPU tiles around the view so panning does not rebuild them every frame.
