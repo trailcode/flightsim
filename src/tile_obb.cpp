@@ -24,7 +24,7 @@ std::unordered_map<geo::Tile_id, Cached_obb, geo::Tile_id_hash>& obb_cache_()
   return cache;
 }
 
-void evict_unmeshed_obbs_if_full_(std::unordered_map<geo::Tile_id, Cached_obb, geo::Tile_id_hash>& cache)
+void evict_sea_level_obbs_if_full_(std::unordered_map<geo::Tile_id, Cached_obb, geo::Tile_id_hash>& cache)
 {
   if (cache.size() < 16384u)
     return;
@@ -88,7 +88,7 @@ void accumulate_local_(const Tile_obb& obb, const glm::dvec3& p, glm::dvec3& loc
   local_max = glm::max(local_max, l);
 }
 
-Tile_obb make_unmeshed_obb_(const geo::Tile_id& id)
+Tile_obb make_sea_level_obb_(const geo::Tile_id& id)
 {
   Tile_obb obb;
   init_obb_axes_(id, obb);
@@ -105,11 +105,6 @@ Tile_obb make_unmeshed_obb_(const geo::Tile_id& id)
     sample_surface_(lat, lon, samples[i]);
     accumulate_local_(obb, samples[i], local_min, local_max);
   }
-
-  // Conservative Terrain3D range so a tile whose sphere patch sits just under the frustum
-  // can still be selected (then meshed) when peaks would intersect the view.
-  local_min.z = std::min(local_min.z, geo::c_terrain_height_min_m);
-  local_max.z = std::max(local_max.z, geo::c_terrain_height_max_m);
 
   finish_obb_(obb, local_min, local_max);
   return obb;
@@ -142,8 +137,8 @@ Tile_obb make_tile_obb(const geo::Tile_id& id)
   if (it != cache.end())
     return it->second.obb;
 
-  evict_unmeshed_obbs_if_full_(cache);
-  Tile_obb obb = make_unmeshed_obb_(id);
+  evict_sea_level_obbs_if_full_(cache);
+  Tile_obb obb = make_sea_level_obb_(id);
   cache.emplace(id, Cached_obb{obb, false});
   return obb;
 }
@@ -156,7 +151,7 @@ void set_tile_obb_from_mesh(const geo::Tile_id& id, const tiles::Mesh_terrain& m
   auto& cache = obb_cache_();
   auto  it    = cache.find(id);
   if (it == cache.end())
-    evict_unmeshed_obbs_if_full_(cache);
+    evict_sea_level_obbs_if_full_(cache);
 
   cache[id] = Cached_obb{make_mesh_obb_(id, mesh), true};
 }
@@ -260,8 +255,6 @@ double tile_obb_sse_pixels(const Tile_obb& obb, const glm::dmat4& view_proj, int
 bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm::dmat4& view_proj,
                           const glm::dvec3& eye_ecef)
 {
-  (void)id;
-
   // Broadphase: OBB vs frustum side planes (Gribb-Hartmann).
   // glm is column-major: row i is (m[0][i], m[1][i], m[2][i], m[3][i]).
   const glm::dvec4 row0(view_proj[0][0], view_proj[1][0], view_proj[2][0], view_proj[3][0]);
@@ -285,18 +278,21 @@ bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm
   const double tile_r   = std::max(obb.half.x, std::max(obb.half.y, obb.half.z));
   const double alt_m    = std::max(1.0, glm::length(eye_ecef) - geo::c_earth_radius);
 
-  // Close-up / underfoot: OBB corners often straddle the near plane or sit behind the eye
+  // Close-up / underfoot: surface samples often straddle the near plane or sit behind the eye
   // when tilted. After side-plane broadphase passes, keep the tile.
   if (eye_dist <= std::max(tile_r * 1.5, alt_m * 2.0))
     return true;
 
-  // Narrowphase: projected OBB (mesh-fitted, or Terrain3D-padded if unmeshed) must overlap
-  // the NDC viewport. Sea-level samples would drop tiles whose peaks are in view.
-  bool   any_front = false;
-  double min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
+  // Narrowphase: project sea-level surface samples; require NDC AABB overlap with the viewport.
+  constexpr double c_uvs[5][2] = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}, {0.5, 0.5}};
+  bool             any_front = false;
+  double           min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
 
-  for (const glm::dvec3& p : obb.corners)
+  for (const auto& uv : c_uvs)
   {
+    double lon = 0.0, lat = 0.0;
+    geo::tile_uv_to_lon_lat(id, uv[0], uv[1], lon, lat);
+    const glm::dvec3 p    = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, 0.0});
     const glm::dvec4 clip = view_proj * glm::dvec4(p, 1.0);
     if (clip.w <= 1e-9)
       continue;

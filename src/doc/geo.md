@@ -13,7 +13,7 @@ Maintainers: update this file when coordinate conventions or tile id math change
 ## Model
 
 - **Sphere**, not WGS84 ellipsoid. Radius = WGS84 mean (`c_earth_radius` ~ 6371008.8 m).
-- Height is meters above that sphere surface. Unmeshed tile OBBs pad `c_terrain_height_min_m` .. `c_terrain_height_max_m` for selection; meshed tiles use a tight fit.
+- Height is meters above that sphere surface. Tile OBBs fit the current mesh (sea-level until one is published).
 
 ## Geodetic / ECEF (`ecef.h`)
 

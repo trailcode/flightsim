@@ -21,7 +21,7 @@ BFS (near-to-far among siblings when enqueueing children):
 | Step    | Action                                                                                                                          |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | Horizon | `tile_horizon_visible` (lon/lat rect intersect spherical cap)                                                                   |
-| Frustum | `tile_frustum_visible` (OBB vs side planes + projected OBB NDC; unmeshed OBB is Terrain3D-padded)                                |
+| Frustum | `tile_frustum_visible` (OBB + sea-level narrowphase; OBB is mesh-fitted when a mesh exists)                                      |
 | SSE     | If imagery error > `maximum_sse / lod_multiplier` and z < `max_z` and four children fit in `max_tiles`, enqueue children; else **select** |
 | Budget  | Split only when `selected + remaining work + 4 <= max_tiles`; otherwise keep the parent (no holes from a hard cap)              |
 
