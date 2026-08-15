@@ -30,7 +30,8 @@ double tile_obb_sse_pixels(const Tile_obb& obb, const glm::dmat4& view_proj, int
 
 // True if the tile may intersect the view frustum. Broadphase: OBB vs side planes.
 // Narrowphase: sea-level surface samples must overlap the NDC viewport (rejects fat OBBs
-// that poke into the frustum while the tile surface is off-screen).
+// that poke into the frustum while the tile surface is off-screen). Elevated meshes are
+// covered by the OBB height pad plus the close-up shortcut.
 bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm::dmat4& view_proj,
                           const glm::dvec3& eye_ecef);
 } // namespace globe

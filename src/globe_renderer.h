@@ -3,6 +3,7 @@
 #include "globe_camera.h"
 #include "web_mercator.h"
 #include "tile_cache.h"
+#include "mesh_terrain.h"
 
 #include <webgpu/webgpu.h>
 
@@ -34,10 +35,12 @@ struct Globe_stats
   int         cache_loading     = 0;
   int         cache_failed      = 0;
   int         gpu_tiles         = 0;
+  int         mesh_res_min      = 0;
+  int         mesh_res_max      = 0;
   std::size_t cache_ready_bytes = 0;
 };
 
-// Streams ArcGIS World Imagery into sea-level ECEF tile meshes (elevation off for now).
+// Streams ArcGIS World Imagery onto ECEF tile meshes with Esri Terrain3D elevation.
 class Globe_renderer
 {
  public:
@@ -52,6 +55,9 @@ class Globe_renderer
   void set_debug_obb_depth_test(bool enabled) { m_debug_obb_depth_test = enabled; }
   void set_lock_tile_set(bool locked);
   void set_lod_multiplier(float m) { m_lod_multiplier = m; }
+  void set_elevation_lod_multiplier(float m) { m_elevation_lod_multiplier = m; }
+  void set_sun_angle_deg(float deg) { m_sun_angle_deg = deg; }
+  void set_debug_wireframe(bool enabled) { m_debug_wireframe = enabled; }
   void set_max_concurrent_downloads(unsigned n) { m_http.set_max_concurrent_downloads(n); }
   // Sets the selectable basemap list (see data/basemaps.json); index 0 becomes current.
   void set_basemap_catalog(std::vector<tiles::Basemap_def> catalog) { m_imagery.set_basemap_catalog(std::move(catalog)); }
@@ -65,8 +71,11 @@ class Globe_renderer
 
   bool     debug_draw_obbs() const { return m_debug_draw_obbs; }
   bool     debug_obb_depth_test() const { return m_debug_obb_depth_test; }
+  bool     debug_wireframe() const { return m_debug_wireframe; }
   bool     lock_tile_set() const { return m_lock_tile_set; }
   float    lod_multiplier() const { return m_lod_multiplier; }
+  float    elevation_lod_multiplier() const { return m_elevation_lod_multiplier; }
+  float    sun_angle_deg() const { return m_sun_angle_deg; }
   unsigned max_concurrent_downloads() const { return m_http.max_concurrent_downloads(); }
 
   void update(const camera::Globe_camera& cam);
@@ -82,20 +91,47 @@ class Globe_renderer
     geo::Tile_id    id{};
     WGPUBuffer      uniform_buffer = nullptr;
     WGPUBuffer      vertex_buffer  = nullptr;
-    WGPUBuffer      index_buffer   = nullptr;
-    WGPUTexture     texture        = nullptr;
-    WGPUTextureView texture_view   = nullptr;
-    WGPUBindGroup   bind_group     = nullptr;
-    std::uint32_t   index_count    = 0;
+    WGPUBuffer      index_buffer        = nullptr;
+    WGPUBuffer      line_index_buffer   = nullptr;
+    WGPUTexture     texture             = nullptr;
+    WGPUTextureView texture_view        = nullptr;
+    WGPUBindGroup   bind_group          = nullptr;
+    std::uint32_t   index_count         = 0;
+    std::uint32_t   line_index_count    = 0;
     double          origin_x       = 0.0;
     double          origin_y       = 0.0;
     double          origin_z       = 0.0;
     bool            has_imagery         = false;
     bool            has_exact_imagery   = false;
     geo::Tile_id    imagery_source{};
+    bool            has_elevation       = false;
+    bool            has_exact_elevation = false;
+    geo::Tile_id    elevation_source{};
+    geo::Tile_id    elevation_request{};
+    int             mesh_res = 0;
+    std::uint64_t   last_used = 0;
+    int             pending_mesh_res = 0;
+    geo::Tile_id    pending_elev_src{};
+    std::uint64_t   pending_mesh_job = 0;
+  };
+
+  struct Cpu_mesh
+  {
+    std::uint64_t        job_id = 0;
+    geo::Tile_id         id{};
+    int                  mesh_res = 0;
+    geo::Tile_id         elevation_source{};
+    geo::Tile_id         elevation_request{};
+    bool                 has_elevation = false;
+    bool                 has_exact_elevation = false;
+    tiles::Mesh_terrain  mesh;
   };
 
   void        release_gpu_tile_(Gpu_tile& t);
+  void        write_tile_mesh_(Gpu_tile& gpu, const tiles::Mesh_terrain& mesh, int mesh_res);
+  void        submit_cpu_mesh_(Gpu_tile& gpu, const geo::Tile_id& id, const tiles::Tile_render_source& elev_src,
+                               const tiles::Elevation_tile* elev_ptr, const geo::Tile_uv_rect& elev_uv, int mesh_res);
+  void        apply_cpu_mesh_(Cpu_mesh&& job);
   void        rebuild_tile_(const geo::Tile_id& id);
   bool        create_pipeline_(std::string& error);
   bool        create_obb_debug_pipelines_(std::string& error);
@@ -121,6 +157,7 @@ class Globe_renderer
   WGPUQueue           m_queue{nullptr};
   WGPUTextureFormat   m_surface_format{WGPUTextureFormat_Undefined};
   WGPURenderPipeline  m_pipeline{nullptr};
+  WGPURenderPipeline  m_wireframe_pipeline{nullptr};
   WGPUBindGroupLayout m_bind_group_layout{nullptr};
   WGPUSampler         m_sampler{nullptr};
   WGPUTexture         m_placeholder_tex{nullptr};
@@ -149,7 +186,7 @@ class Globe_renderer
   int             m_viewport_h = 0;
 
   tiles::Http_client m_http;
-  tiles::Tile_cache  m_imagery{m_http, 2048};
+  tiles::Tile_cache  m_imagery{m_http, 4096};
 
   std::unordered_map<geo::Tile_id, Gpu_tile, geo::Tile_id_hash> m_gpu_tiles;
   std::vector<geo::Tile_id>                                     m_visible;
@@ -158,16 +195,19 @@ class Globe_renderer
   Globe_stats m_stats{};
   double      m_near = 1.0;
   double      m_far  = 2.0;
-  int         m_mesh_res = 32;
   int         m_min_z    = 0;
   int         m_max_z    = 22;
-  float       m_lod_multiplier = 1.0f;
+  float       m_lod_multiplier            = 1.0f;
+  float       m_elevation_lod_multiplier  = 0.5f;
+  float       m_sun_angle_deg             = 330.0f;
 
   bool m_debug_draw_obbs          = false;
   bool m_debug_obb_depth_test     = true;
+  bool m_debug_wireframe          = false;
   bool m_lock_tile_set            = false;
   bool m_draw_lock_frustum        = false;
   bool m_pending_frustum_capture  = false;
   glm::dvec3 m_lock_frustum_corners[8]{}; // ECEF at lock time
+  std::uint64_t m_mesh_job_seq = 1;
 };
 } // namespace globe

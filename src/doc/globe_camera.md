@@ -13,13 +13,13 @@ Maintainers: update this file when interaction, picking, or projection contracts
 | `m_up`       | Up vector (orthonormalized after moves)  |
 | `m_fovy_rad` | Fixed FOV (~45 deg)                      |
 
-Constants: `c_default_fovy_rad`, `c_min_camera_altitude_m` (3 m above sea level). Eye is clamped outside the sphere (`clamp_eye_outside_globe_`).
+Constants: `c_default_fovy_rad`, `c_min_camera_altitude_m` (3 m above sea level). Eye is clamped outside the sphere (`clamp_eye_outside_globe_`). Picking and the altitude clamp still use the sea-level sphere; elevated meshes can sit above the pick.
 
 ## Matrices
 
 - `view_matrix()` -- look-at from eye/target/up.
 - `projection_matrix(aspect)` -- altitude-heuristic near/far (picking and before tiles exist).
-- `projection_matrix(aspect, near_m, far_m)` -- explicit planes (globe renderer tightens these from the tile set).
+- `projection_matrix(aspect, near_m, far_m)` -- explicit planes (globe renderer tightens these from the tile set, and caps near by altitude so close-up views are not clipped by height-padded OBBs).
 
 ## Interaction
 

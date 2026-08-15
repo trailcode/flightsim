@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <deque>
 #include <vector>
 
 namespace globe
@@ -27,24 +28,71 @@ double distance_to_obb_(const glm::dvec3& eye, const Tile_obb& obb)
   return glm::length(d - q);
 }
 
+// Geometric SSE distance. OBB up-extent includes the Terrain3D height pad (~9 km), so a close-up
+// camera sits inside the box (distance 0). Floor by altitude so LOD does not explode to max_z.
+double imagery_view_distance_(const Tile_obb& obb, const glm::dvec3& eye)
+{
+  const double alt = std::max(1.0, glm::length(eye) - geo::c_earth_radius);
+  return std::max(alt, distance_to_obb_(eye, obb));
+}
+
 // Imagery SSE: screen pixels covered by one texture texel. 1.0 means 1:1 pixel match.
-// Prefer projected OBB extent / tile size; fall back to perspective meters-per-texel.
+// Geometric meters-per-texel is the authority. Projected horizontal extent may raise SSE
+// slightly when all four corners project into a sane AABB; wild NDC (camera inside the tile)
+// is ignored so LOD cannot jump to max_z.
 double imagery_sse_(const Tile_obb& obb, const Tile_select_params& params, const glm::dvec3& eye)
 {
   const double tile_px = static_cast<double>(geo::c_web_mercator_tile_size_px);
 
   const double edge_m           = 2.0 * std::max(obb.half.x, obb.half.y);
   const double meters_per_texel = std::max(1e-6, edge_m / tile_px);
-  const double dist             = std::max(1.0, distance_to_obb_(eye, obb));
+  const double dist             = imagery_view_distance_(obb, eye);
   const double geometric =
       (meters_per_texel * static_cast<double>(params.viewport_h)) / (dist * sse_denominator_(params.cam->fovy_rad()));
 
   double min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
-  if (project_tile_obb_screen(obb, params.view_proj, params.viewport_w, params.viewport_h, min_x, min_y, max_x, max_y))
+  int    n_proj = 0;
+  // Project the horizontal tile rectangle only. OBB up-extent includes Terrain3D height
+  // pad (~9 km) and must not drive imagery SSE / LOD.
+  for (int iy = 0; iy < 2; ++iy)
+  {
+    for (int ix = 0; ix < 2; ++ix)
+    {
+      const double     sx   = (ix == 0) ? -obb.half.x : obb.half.x;
+      const double     sy   = (iy == 0) ? -obb.half.y : obb.half.y;
+      const glm::dvec3 p    = obb.center + obb.axis[0] * sx + obb.axis[1] * sy;
+      const glm::dvec4 clip = params.view_proj * glm::dvec4(p, 1.0);
+      if (clip.w <= 1e-9)
+        continue;
+
+      const double inv_w = 1.0 / clip.w;
+      const double ndc_x = clip.x * inv_w;
+      const double ndc_y = clip.y * inv_w;
+      const double sx_px = (ndc_x * 0.5 + 0.5) * static_cast<double>(params.viewport_w);
+      const double sy_px = (1.0 - (ndc_y * 0.5 + 0.5)) * static_cast<double>(params.viewport_h);
+      if (n_proj == 0)
+      {
+        min_x = max_x = sx_px;
+        min_y = max_y = sy_px;
+      }
+      else
+      {
+        min_x = std::min(min_x, sx_px);
+        min_y = std::min(min_y, sy_px);
+        max_x = std::max(max_x, sx_px);
+        max_y = std::max(max_y, sy_px);
+      }
+      ++n_proj;
+    }
+  }
+
+  if (n_proj == 4)
   {
     const double screen_ext = std::max(max_x - min_x, max_y - min_y);
-    if (screen_ext > 1.0)
-      return std::max(geometric, screen_ext / tile_px);
+    const double projected  = screen_ext / tile_px;
+    // Projected SSE above this is a close-up / behind-camera artifact, not extra detail.
+    if (projected > 1.0 && projected < 8.0)
+      return std::max(geometric, projected);
   }
   return geometric;
 }
@@ -58,14 +106,12 @@ struct Visit_ctx
   int                       max_tiles   = 512;
 
   std::vector<geo::Tile_id>* selected = nullptr;
+  std::deque<geo::Tile_id>*  work     = nullptr;
   Tile_selector_stats*       stats    = nullptr;
 };
 
-void visit_tile_(const geo::Tile_id& id, Visit_ctx& ctx)
+void consider_tile_(const geo::Tile_id& id, Visit_ctx& ctx)
 {
-  if (static_cast<int>(ctx.selected->size()) >= ctx.max_tiles)
-    return;
-
   if (ctx.stats)
     ++ctx.stats->tiles_visited;
 
@@ -85,18 +131,16 @@ void visit_tile_(const geo::Tile_id& id, Visit_ctx& ctx)
     return;
   }
 
-  const double sse = imagery_sse_(obb, *ctx.params, ctx.eye);
-
-  // Meets SSE (or at max level) -> select. Else refine children.
-  const bool meets_sse = sse <= ctx.maximum_sse;
+  const double sse       = imagery_sse_(obb, *ctx.params, ctx.eye);
+  const bool   meets_sse = sse <= ctx.maximum_sse;
   if (meets_sse || id.z >= ctx.max_z)
   {
     ctx.selected->push_back(id);
     return;
   }
 
-  // Budget exhausted: keep this tile instead of refining (avoids holes from a hard cap).
-  if (static_cast<int>(ctx.selected->size()) >= ctx.max_tiles)
+  // Split replaces this tile with 4 children. After pop, selected + work + 4 must fit.
+  if (static_cast<int>(ctx.selected->size()) + static_cast<int>(ctx.work->size()) + 4 > ctx.max_tiles)
   {
     ctx.selected->push_back(id);
     return;
@@ -112,21 +156,14 @@ void visit_tile_(const geo::Tile_id& id, Visit_ctx& ctx)
       {id.z + 1, id.y * 2 + 1, id.x * 2 + 1},
   };
 
-  // Near-to-far child order helps loading priority; selection still visits all.
   int    order[4] = {0, 1, 2, 3};
   double child_dist[4];
   for (int i = 0; i < 4; ++i)
     child_dist[i] = distance_to_obb_(ctx.eye, make_tile_obb(children[i]));
   std::sort(order, order + 4, [&](int a, int b) { return child_dist[a] < child_dist[b]; });
 
-  const std::size_t before = ctx.selected->size();
   for (int i = 0; i < 4; ++i)
-    visit_tile_(children[order[i]], ctx);
-
-  // If children produced nothing only because the tile budget filled mid-refine, keep parent.
-  // Do NOT keep parent when children were horizon/frustum culled -- that reintroduced off-screen tiles.
-  if (ctx.selected->size() == before && static_cast<int>(ctx.selected->size()) >= ctx.max_tiles)
-    ctx.selected->push_back(id);
+    ctx.work->push_back(children[order[i]]);
 }
 } // namespace
 
@@ -145,6 +182,8 @@ std::vector<geo::Tile_id> select_tiles(const Tile_select_params& params, Tile_se
   const double lod_mul = std::max(0.05, params.lod_multiplier);
   const double max_sse = std::max(1e-3, params.maximum_sse / lod_mul);
 
+  std::deque<geo::Tile_id> work;
+
   Visit_ctx ctx{};
   ctx.params      = &params;
   ctx.eye         = params.cam->eye_ecef();
@@ -152,6 +191,7 @@ std::vector<geo::Tile_id> select_tiles(const Tile_select_params& params, Tile_se
   ctx.max_z       = max_z;
   ctx.max_tiles   = std::max(1, params.max_tiles);
   ctx.selected    = &selected;
+  ctx.work        = &work;
   ctx.stats       = &local;
 
   // Web Mercator has 1x1 at level 0. If min_z > 0, start with the full set at min_z.
@@ -160,10 +200,17 @@ std::vector<geo::Tile_id> select_tiles(const Tile_select_params& params, Tile_se
     const int n = geo::tile_count_at_level(min_z);
     for (int y = 0; y < n; ++y)
       for (int x = 0; x < n; ++x)
-        visit_tile_(geo::Tile_id{min_z, y, x}, ctx);
+        work.push_back(geo::Tile_id{min_z, y, x});
   }
   else
-    visit_tile_(geo::Tile_id{0, 0, 0}, ctx);
+    work.push_back(geo::Tile_id{0, 0, 0});
+
+  while (!work.empty())
+  {
+    const geo::Tile_id id = work.front();
+    work.pop_front();
+    consider_tile_(id, ctx);
+  }
 
   // Never return an empty set when the camera looks at the globe (close-up over-cull guard).
   if (selected.empty())

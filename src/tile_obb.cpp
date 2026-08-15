@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <unordered_map>
 
 namespace globe
 {
@@ -23,9 +24,8 @@ double distance_to_obb_(const glm::dvec3& eye, const Tile_obb& obb)
                      std::clamp(d.z, -obb.half.z, obb.half.z));
   return glm::length(d - q);
 }
-} // namespace
 
-Tile_obb make_tile_obb(const geo::Tile_id& id)
+Tile_obb make_tile_obb_uncached_(const geo::Tile_id& id)
 {
   Tile_obb obb;
 
@@ -59,9 +59,10 @@ Tile_obb make_tile_obb(const geo::Tile_id& id)
     local_max = glm::max(local_max, l);
   }
 
-  // Slight pad on up so the box clears the chord between samples.
-  local_min.z -= 1.0;
-  local_max.z += 1.0;
+  // Slight pad on up so the box clears the chord between samples, then expand to the
+  // Terrain3D height range so elevated meshes stay inside cull / near-far boxes.
+  local_min.z = std::min(local_min.z, geo::c_terrain_height_min_m) - 1.0;
+  local_max.z = std::max(local_max.z, geo::c_terrain_height_max_m) + 1.0;
 
   const glm::dvec3 local_center = 0.5 * (local_min + local_max);
   obb.half                      = 0.5 * (local_max - local_min);
@@ -79,6 +80,20 @@ Tile_obb make_tile_obb(const geo::Tile_id& id)
         obb.corners[ci++] = obb.center + obb.axis[0] * sx + obb.axis[1] * sy + obb.axis[2] * sz;
       }
 
+  return obb;
+}
+} // namespace
+
+Tile_obb make_tile_obb(const geo::Tile_id& id)
+{
+  static std::unordered_map<geo::Tile_id, Tile_obb, geo::Tile_id_hash> cache;
+  auto it = cache.find(id);
+  if (it != cache.end())
+    return it->second;
+  if (cache.size() >= 16384u)
+    cache.clear();
+  Tile_obb obb = make_tile_obb_uncached_(id);
+  cache.emplace(id, obb);
   return obb;
 }
 

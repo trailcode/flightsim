@@ -43,7 +43,8 @@ float sample_height_(const Elevation_tile* elev, double u, double v)
 }
 } // namespace
 
-Mesh_terrain build_mesh_terrain(const geo::Tile_id& tile, const Elevation_tile* elevation, int mesh_res)
+Mesh_terrain build_mesh_terrain(const geo::Tile_id& tile, const Elevation_tile* elevation, int mesh_res,
+                                geo::Tile_uv_rect elev_uv)
 {
   Mesh_terrain mesh;
   mesh.tile_id = tile;
@@ -71,7 +72,9 @@ Mesh_terrain build_mesh_terrain(const geo::Tile_id& tile, const Elevation_tile* 
       const double u = static_cast<double>(i) / static_cast<double>(mesh_res);
       double       lon = 0.0, lat = 0.0;
       geo::tile_uv_to_lon_lat(tile, u, v, lon, lat);
-      const float  h    = sample_height_(elevation, u, v);
+      const double eu   = elev_uv.u_offset + u * elev_uv.uv_scale;
+      const double ev   = elev_uv.v_offset + v * elev_uv.uv_scale;
+      const float  h    = sample_height_(elevation, eu, ev);
       const auto   ecef = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, static_cast<double>(h)});
       Mesh_terrain_vertex& vtx =
           mesh.vertices[static_cast<std::size_t>(j) * static_cast<std::size_t>(verts) + static_cast<std::size_t>(i)];

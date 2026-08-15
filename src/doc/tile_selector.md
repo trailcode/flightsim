@@ -6,26 +6,28 @@ Maintainers: update this file when selection policy, SSE, or fallbacks change (s
 
 ## API
 
-| Symbol                        | Contents / result                                                                              |
-| ----------------------------- | ---------------------------------------------------------------------------------------------- |
-| `Tile_select_params`          | Camera, `view_proj`, viewport size, `min_z` / `max_z`, `maximum_sse`, `lod_multiplier`, `max_tiles` |
-| `Tile_selector_stats`         | Level range, visited/culled/refined counts                                                     |
-| `select_tiles(params, stats)` | `std::vector<geo::Tile_id>`                                                                    |
+| Symbol                        | Contents / result                                                                                   |
+| ----------------------------- | --------------------------------------------------------------------------------------------------- |
+| `Tile_select_params`          | Camera, `view_proj`, viewport, `min_z` / `max_z`, `maximum_sse`, `lod_multiplier`, `max_tiles`      |
+| `Tile_selector_stats`         | Level range, visited/culled/refined counts                                                          |
+| `select_tiles(params, stats)` | `std::vector<geo::Tile_id>`                                                                         |
 
 The renderer typically passes `maximum_sse = 1` (aim ~1 screen pixel per texel at `lod_multiplier = 1`) and caps `max_tiles` (e.g. 1024). Per-basemap `max_z` is applied by the renderer before calling.
 
 ## Algorithm
 
-DFS (near-to-far children when refining):
+BFS (near-to-far among siblings when enqueueing children):
 
-| Step    | Action                                                                                         |
-| ------- | ---------------------------------------------------------------------------------------------- |
-| Horizon | `tile_horizon_visible` (lon/lat rect intersect spherical cap)                                  |
-| Frustum | `tile_frustum_visible` (OBB + sea-level narrowphase)                                           |
-| SSE     | If imagery error > `maximum_sse / lod_multiplier` and z < `max_z` and budget allows -> refine into four children; else **select** this tile |
-| Budget  | If refining would exceed `max_tiles`, keep the parent instead of partial children              |
+| Step    | Action                                                                                                                          |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| Horizon | `tile_horizon_visible` (lon/lat rect intersect spherical cap)                                                                   |
+| Frustum | `tile_frustum_visible` (OBB + sea-level narrowphase; OBB includes Terrain3D height pad)                                         |
+| SSE     | If imagery error > `maximum_sse / lod_multiplier` and z < `max_z` and four children fit in `max_tiles`, enqueue children; else **select** |
+| Budget  | Split only when `selected + remaining work + 4 <= max_tiles`; otherwise keep the parent (no holes from a hard cap)              |
 
-SSE combines a geometric meters-per-texel estimate with projected OBB extent / 256 ([tile_obb.md](tile_obb.md)).
+BFS so one nadir branch cannot consume the whole budget at `max_z` while the rest of the screen is dropped. DFS near-to-far did that at close-up.
+
+SSE is geometric meters-per-texel using `max(altitude, distance_to_obb)`. Distance to the padded OBB is 0 when the eye is inside the ~9 km Terrain3D height box; using that (clamped to 1 m) made SSE explode and LOD jump to `max_z` (e.g. 18 -> 22). Projected horizontal extent / 256 may raise SSE only when all four corners project into a sane AABB ([tile_obb.md](tile_obb.md)).
 
 ## Empty selection fallback
 

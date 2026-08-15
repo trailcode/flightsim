@@ -9,14 +9,15 @@ Maintainers: update this file when mesh topology, origin policy, or elevation sa
 - `Mesh_terrain_vertex` -- `px,py,pz` (float, relative to origin) + `u,v`
 - `Mesh_terrain` -- vertices, indices, `tile_id`, `origin_x/y/z` (double ECEF)
 
-## `build_mesh_terrain(tile, elevation, mesh_res)`
+## `build_mesh_terrain(tile, elevation, mesh_res, elev_uv)`
 
-- `mesh_res` -- quads per edge (vertices = `mesh_res + 1`). Renderer default: **32**.
+- `mesh_res` -- quads per edge (vertices = `mesh_res + 1`). The renderer picks this from `elevation_mesh_res` (16 when elevation z matches the imagery tile; halves per coarser elevation zoom, min 4).
 - Samples lon/lat across the tile bounds; converts to ECEF on the sphere.
 - If `elevation` is non-null, bilinear sample `Elevation_tile::heights_m` for height above the sphere.
-- **Live path passes `nullptr`** -- sea-level meshes only ([lerc_decoder.md](lerc_decoder.md)).
+- `elev_uv` remaps mesh UV into an ancestor elevation grid (identity `{0,0,1}` when the elevation tile matches the mesh id).
+- Origin stays at the sea-level tile center (float-safe offsets). Missing / failed elevation -> height 0.
 
-UVs are 0-1 across the tile; the renderer remaps them when drawing ancestor imagery fallbacks.
+UVs are 0-1 across the tile. The renderer remaps them in the vertex shader (`uv_rect` in the tile UBO) when the bound texture is an ancestor.
 
 ## Naming
 

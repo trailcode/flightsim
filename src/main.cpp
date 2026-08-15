@@ -364,7 +364,7 @@ int main(int argc, char** argv)
     renderer.update(camera);
 
     ImGui::Begin("flightsim");
-    ImGui::Text("Streaming World Imagery (sea-level sphere)");
+    ImGui::Text("Streaming World Imagery + Terrain3D elevation");
     ImGui::Text("Average %.3f ms/frame (%.1f FPS)", 1000.0f / io.Framerate, io.Framerate);
     ImGui::Text("Eye lat %.4f  lon %.4f", camera.eye_lat() * geo::c_rad_to_deg, camera.eye_lon() * geo::c_rad_to_deg);
     ImGui::Text("Alt %.0f m  tilt %.1f deg", camera.range(), camera.tilt_deg());
@@ -376,7 +376,8 @@ int main(int argc, char** argv)
     ImGui::Text("Cache %d/%d  ready %d  loading %d  failed %d  (%.1f MB)", renderer.stats().cache_entries,
                 renderer.stats().cache_capacity, renderer.stats().cache_ready, renderer.stats().cache_loading,
                 renderer.stats().cache_failed, renderer.stats().cache_ready_bytes / (1024.0 * 1024.0));
-    ImGui::Text("GPU tiles %d", renderer.stats().gpu_tiles);
+    ImGui::Text("GPU tiles %d  mesh res %d..%d quads/edge", renderer.stats().gpu_tiles,
+                renderer.stats().mesh_res_min, renderer.stats().mesh_res_max);
     ImGui::Text("Near/Far %.2f m / %.1f km", renderer.stats().near_m, renderer.stats().far_m / 1000.0);
 
     {
@@ -409,6 +410,24 @@ int main(int argc, char** argv)
     }
 
     {
+      float elev_lod = renderer.elevation_lod_multiplier();
+      if (ImGui::SliderFloat("Elevation LoD multiplier", &elev_lod, 0.25f, 4.0f, "%.2f"))
+        renderer.set_elevation_lod_multiplier(elev_lod);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "Elevation zoom and mesh tessellation relative to imagery tiles. 1.0 = same z / 16 quads per edge "
+            "(capped at 16). Lower = coarser DEM and fewer triangles.");
+    }
+
+    {
+      float sun = renderer.sun_angle_deg();
+      if (ImGui::SliderFloat("Sun angle", &sun, 0.0f, 360.0f, "%.0f deg"))
+        renderer.set_sun_angle_deg(sun);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Sun direction around Earth's axis (0 deg = lon 0). Lights terrain from screen-space normals.");
+    }
+
+    {
       int workers = static_cast<int>(renderer.max_concurrent_downloads());
       if (ImGui::SliderInt("Worker threads", &workers, static_cast<int>(tiles::c_min_concurrent_tile_downloads),
                            static_cast<int>(tiles::c_max_concurrent_tile_downloads)))
@@ -430,6 +449,12 @@ int main(int argc, char** argv)
         if (ImGui::Checkbox("OBB depth test", &obb_depth))
           renderer.set_debug_obb_depth_test(obb_depth);
       }
+
+      bool wireframe = renderer.debug_wireframe();
+      if (ImGui::Checkbox("Wireframe tiles", &wireframe))
+        renderer.set_debug_wireframe(wireframe);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Draw tile meshes as a grid instead of filled triangles.");
 
       bool lock_tiles = renderer.lock_tile_set();
       if (ImGui::Checkbox("Lock tile set", &lock_tiles))

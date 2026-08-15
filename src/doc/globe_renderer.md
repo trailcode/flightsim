@@ -1,47 +1,57 @@
 # `globe::Globe_renderer`
 
-Developer reference for streaming XYZ imagery onto sea-level ECEF tile meshes. Owns the HTTP imagery cache, GPU tile map, WGSL pipeline, and depth buffer. Public API: [`globe_renderer.h`](../globe_renderer.h), [`globe_renderer.cpp`](../globe_renderer.cpp).
+Developer reference for streaming XYZ imagery onto ECEF tile meshes with Esri Terrain3D elevation. Owns the HTTP tile cache (imagery + elevation), GPU tile map, WGSL pipeline, and depth buffer. Public API: [`globe_renderer.h`](../globe_renderer.h), [`globe_renderer.cpp`](../globe_renderer.cpp).
 
 Maintainers: update this file when update/draw, GPU tile lifetime, or near/far policy change (see [agents/conventions/token-lean.md](../../agents/conventions/token-lean.md#developer-docs-in-srcdoc)). Overview: [architecture.md](architecture.md).
 
 ## Responsibilities
 
-| Concern      | Behavior                                                      |
-| ------------ | ------------------------------------------------------------- |
-| Selection    | Calls `select_tiles` each update (unless **Lock tile set**)   |
-| Cache / HTTP | `tiles::Tile_cache` over `tiles::Http_client` (capacity 2048) |
-| GPU tiles    | Per-id mesh, texture, UBO, bind group; evict when invisible   |
-| Color        | `tile_texture_format_()` -- sRGB texture iff swapchain is sRGB |
-| Near / far   | `compute_near_far_` from selected tile OBBs; else altitude heuristic |
-| Debug        | Draw tile OBBs; lock frustum; faint Earth sphere while locked |
+| Concern      | Behavior                                                                           |
+| ------------ | ---------------------------------------------------------------------------------- |
+| Selection    | Calls `select_tiles` each update (unless **Lock tile set**)                        |
+| Cache / HTTP | `tiles::Tile_cache` over `tiles::Http_client` (capacity 4096; Imagery + Elevation) |
+| GPU tiles    | Per-id mesh, texture, UBO, bind group; LRU keep-alive around the view (see below)  |
+| Color        | `tile_texture_format_()` -- sRGB texture iff swapchain is sRGB                     |
+| Near / far   | OBB depths, near capped by altitude (close-up must not clip)                       |
+| Lighting     | **Sun angle** about Earth's axis; Lambert from screen-space mesh normals           |
+| Debug        | Draw tile OBBs; wireframe tile meshes; lock frustum; faint Earth sphere while locked |
 
-Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU tile count, near/far.
+`evict_invisible_` keeps GPU tiles that just left the frustum: cap is `max(128, visible*2)` up to 512. Draw still uses only `m_visible`.
+
+Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU tile count, mesh res range, near/far.
 
 ## `update(cam)`
 
-1. `m_imagery.poll()` -- frame stamp + drain HTTP completions.
+1. `m_imagery.poll()` -- frame stamp, HTTP completions, CPU decode/mesh `done` callbacks.
 2. Build `Tile_select_params` (view-proj, viewport, LoD multiplier, `max_z` from current basemap).
 3. `select_tiles` -> `m_visible` (or keep locked set).
-4. For each visible id: `find_render_source` -> `rebuild_tile_` when missing / imagery changed / fallback upgraded.
-5. `evict_invisible_`; `compute_near_far_`; `cancel_unneeded_downloads`.
+4. For each visible id: `find_render_source` (Ready **and decoded**) -> queue GPU rebuilds. Missing imagery first. Decode and mesh builds run on `Job_cpu`; this thread uploads textures and applies finished meshes.
+5. `evict_invisible_` (LRU among tiles not in `m_visible`, until the GPU map is at the cap); `compute_near_far_`; `cancel_unneeded_downloads`.
 
 ## `rebuild_tile_`
 
-1. `build_mesh_terrain(id, nullptr, m_mesh_res)` -- elevation off (`nullptr`); default `m_mesh_res = 32`.
-2. Remap UVs if imagery is an ancestor fallback.
-3. `decode_image_rgba` -> upload texture; placeholder if not ready.
-4. Create/update vertex, index, uniform buffers and bind group. Positions stay relative to an ECEF tile origin for precision; draw uses a relative-to-eye view.
+1. `find_render_source` Imagery and Elevation (decoded payloads only; undecoded Ready tiles stay invisible to the renderer until a CPU worker finishes).
+2. Elevation: `Tile_data::decoded_elev` shared_ptr when present. Ancestor elevation uses `tile_uv_rect_in_ancestor` into the mesh job.
+3. `submit_cpu_mesh_` -> `build_mesh_terrain` on a worker (elevation UV remap only). New tiles get a cheap sea-level 4-quad mesh on this thread until that job lands. Mesh UVs stay 0-1.
+4. Imagery pixels: reuse this tile's texture; else **borrow** the ancestor GPU texture; else upload `decoded_img` (already decoded on a worker).
+5. Bind group / UBO updates stay on the render thread.
 
 ## `draw(pass, cam, aspect)`
 
-Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is on (drawn first, very transparent); per-tile MVP in UBO; optional OBB / lock-frustum line overlays after the globe.
+Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is on (drawn first, very transparent); per-tile MVP and imagery UV rect (`tile_uv_rect_in_ancestor` vs `imagery_source`) in the UBO so ancestor fallbacks line up the frame the texture is bound; **Wireframe tiles** swaps the triangle pipeline for a line-list grid; optional OBB / lock-frustum line overlays after the globe.
 
 ## Public knobs (from `main`)
 
-`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_max_concurrent_downloads`, `set_debug_draw_obbs`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
+`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_elevation_lod_multiplier`, `set_sun_angle_deg`, `set_max_concurrent_downloads`, `set_debug_draw_obbs`, `set_debug_wireframe`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
+
+**Elevation LoD multiplier** (default 0.5): elevation zoom **and mesh tessellation** relative to the imagery tile. `1.0` requests the same z (still capped at 16) with 16 quads per edge; `0.5` / `0.25` drop one / two zoom levels and halve / quarter the grid (min 4).
+
+**Sun angle** (default 330 deg): directional light rotating about Earth's +Z. 0 deg is ECEF +X (lon 0). Terrain normals come from screen-space derivatives of relative-to-eye position.
+
+Tile OBBs are padded ~9 km up. When zoomed in the eye sits inside those boxes, so near is `min(obb-corner heuristic, 2% of altitude)` and back-face cull is off so a camera under the mesh still draws.
 
 ## Related
 
 - [tile_selector.md](tile_selector.md), [tile_obb.md](tile_obb.md)
-- [tile_cache.md](tile_cache.md), [decoder_imagery.md](decoder_imagery.md), [mesh_terrain.md](mesh_terrain.md)
+- [tile_cache.md](tile_cache.md), [decoder_imagery.md](decoder_imagery.md), [mesh_terrain.md](mesh_terrain.md), [lerc_decoder.md](lerc_decoder.md)
 - [main.md](main.md)
