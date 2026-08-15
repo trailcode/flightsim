@@ -254,13 +254,16 @@ void fill_mvp_(float* dst, const glm::dmat4& mvp)
   std::memcpy(dst, &f[0][0], sizeof(float) * 16);
 }
 
-glm::dvec3 sun_dir_ecef_(float angle_deg)
+// Offset 0: sun at the camera's ECEF longitude (lights the hemisphere you look at).
+glm::dvec3 sun_dir_ecef_(float offset_deg, const glm::dvec3& eye)
 {
-  double a = static_cast<double>(angle_deg);
-  a = std::fmod(a, 360.0);
-  if (a < 0.0)
-    a += 360.0;
-  a *= geo::c_deg_to_rad;
+  const double xy = std::hypot(eye.x, eye.y);
+  double       cam_az = 0.0;
+  if (xy < 1e-8)
+    cam_az = 0.0;
+  else
+    cam_az = std::atan2(eye.y, eye.x);
+  const double a = cam_az + static_cast<double>(offset_deg) * geo::c_deg_to_rad;
   // Rotate about Earth's axis; slight +Z so polar regions keep some light.
   return glm::normalize(glm::dvec3(std::cos(a), std::sin(a), 0.35));
 }
@@ -805,7 +808,7 @@ void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera
   if (m_lock_tile_set)
     draw_lock_earth_sphere_(pass, cam, aspect);
 
-  const glm::dvec3 sun = sun_dir_ecef_(m_sun_angle_deg);
+  const glm::dvec3 sun = sun_dir_ecef_(m_sun_offset_deg, eye);
 
   wgpuRenderPassEncoderSetPipeline(pass, (m_debug_wireframe && m_wireframe_pipeline) ? m_wireframe_pipeline : m_pipeline);
 
@@ -1496,7 +1499,7 @@ void Globe_renderer::draw_pick_marker_(WGPURenderPassEncoder pass, const camera:
       c_pick_marker_px * dist * std::tan(0.5 * cam.fovy_rad()) / (0.5 * static_cast<double>(m_viewport_h));
   const glm::dmat4 model = glm::translate(glm::dmat4(1.0), rte0) * glm::scale(glm::dmat4(1.0), glm::dvec3(world_r));
   const glm::dmat4 mvp   = proj * view * model;
-  const glm::dvec3 sun   = sun_dir_ecef_(m_sun_angle_deg);
+  const glm::dvec3 sun   = sun_dir_ecef_(m_sun_offset_deg, eye);
 
   Pick_uniforms u{};
   fill_mvp_(u.mvp, mvp);

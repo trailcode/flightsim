@@ -67,7 +67,7 @@ class Globe_renderer
   void set_lod_multiplier(float m) { m_lod_multiplier = m; }
   void set_apply_elevation(bool enabled) { m_apply_elevation = enabled; }
   void set_elevation_lod_multiplier(float m) { m_elevation_lod_multiplier = m; }
-  void set_sun_angle_deg(float deg) { m_sun_angle_deg = deg; }
+  void set_sun_offset_deg(float deg) { m_sun_offset_deg = deg; }
   void set_debug_wireframe(bool enabled) { m_debug_wireframe = enabled; }
   void set_max_concurrent_downloads(unsigned n) { m_http.set_max_concurrent_downloads(n); }
   void set_max_gpu_uploads_per_frame(int n);
@@ -89,7 +89,7 @@ class Globe_renderer
   float    lod_multiplier() const { return m_lod_multiplier; }
   bool     apply_elevation() const { return m_apply_elevation; }
   float    elevation_lod_multiplier() const { return m_elevation_lod_multiplier; }
-  float    sun_angle_deg() const { return m_sun_angle_deg; }
+  float    sun_offset_deg() const { return m_sun_offset_deg; }
   unsigned max_concurrent_downloads() const { return m_http.max_concurrent_downloads(); }
 
   void update(const camera::Globe_camera& cam);
@@ -234,7 +234,7 @@ class Globe_renderer
   float       m_lod_multiplier            = 1.0f;
   bool        m_apply_elevation           = true;
   float       m_elevation_lod_multiplier  = 0.5f;
-  float       m_sun_angle_deg             = 330.0f;
+  float       m_sun_offset_deg            = 0.0f;
   int         m_max_gpu_uploads_per_frame = c_default_gpu_uploads_per_frame;
 
   bool m_debug_draw_obbs          = false;

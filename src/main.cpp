@@ -455,11 +455,13 @@ int main(int argc, char** argv)
     }
 
     {
-      float sun = renderer.sun_angle_deg();
-      if (ImGui::SliderFloat("Sun angle", &sun, 0.0f, 360.0f, "%.0f deg"))
-        renderer.set_sun_angle_deg(sun);
+      float sun = renderer.sun_offset_deg();
+      if (ImGui::SliderFloat("Sun offset", &sun, 0.0f, 360.0f, "%.0f deg"))
+        renderer.set_sun_offset_deg(sun);
       if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Sun direction around Earth's axis (0 deg = lon 0). Lights terrain from smooth vertex normals.");
+        ImGui::SetTooltip(
+            "Sun azimuth offset from the camera longitude (0 = sun behind the camera). Lights terrain from smooth "
+            "vertex normals.");
     }
 
     {
