@@ -186,7 +186,7 @@ constexpr float  c_pick_marker_alpha = 0.45f;
 constexpr float  c_pick_marker_r     = 0.95f;
 constexpr float  c_pick_marker_g     = 0.82f;
 constexpr float  c_pick_marker_b     = 0.12f;
-constexpr double c_pick_marker_px    = 10.0;
+constexpr double c_pick_marker_px    = 7.0;
 constexpr int   c_earth_sphere_slices = 64;
 constexpr int   c_earth_sphere_stacks = 32;
 
@@ -490,8 +490,10 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
 
     tiles::Tile_key           elev_key{tiles::Tile_layer::Elevation,
                              tiles::elevation_request_id(id, m_elevation_lod_multiplier)};
-    tiles::Tile_render_source elev_src = m_imagery.find_render_source(elev_key);
-    const int                 want_mesh_res = tiles::elevation_mesh_res(id, elev_key.id);
+    tiles::Tile_render_source elev_src{};
+    if (m_apply_elevation)
+      elev_src = m_imagery.find_render_source(elev_key);
+    const int want_mesh_res = tiles::elevation_mesh_res(id, elev_key.id);
     mesh_lo                                 = std::min(mesh_lo, want_mesh_res);
     mesh_hi                                 = std::max(mesh_hi, want_mesh_res);
 
@@ -513,11 +515,13 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
         lock_rebuild = true;
       else if (src.data && !src.is_fallback && !git->second.has_exact_imagery)
         lock_rebuild = true;
-      else if (elev_src.data && !elev_src.is_fallback && !git->second.has_exact_elevation)
+      else if (m_apply_elevation && elev_src.data && !elev_src.is_fallback && !git->second.has_exact_elevation)
         lock_rebuild = true;
-      else if (elev_src.data && elev_src.is_fallback && !git->second.has_elevation)
+      else if (m_apply_elevation && elev_src.data && elev_src.is_fallback && !git->second.has_elevation)
         lock_rebuild = true;
-      else if (elev_src.data && git->second.elevation_request != elev_key.id)
+      else if (m_apply_elevation && elev_src.data && git->second.elevation_request != elev_key.id)
+        lock_rebuild = true;
+      else if (!m_apply_elevation && git->second.has_elevation)
         lock_rebuild = true;
       else if (git->second.mesh_res != want_mesh_res)
         lock_rebuild = true;
@@ -543,17 +547,25 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
         git->second.imagery_source != src.source_id)
       need_rebuild = true;
 
-    const bool want_exact_elev = elev_src.data && !elev_src.is_fallback;
-    const bool want_fb_elev    = elev_src.data && elev_src.is_fallback;
-    if (!need_rebuild && want_exact_elev && !git->second.has_exact_elevation)
-      need_rebuild = true;
-    if (!need_rebuild && want_fb_elev && !git->second.has_elevation)
-      need_rebuild = true;
-    if (!need_rebuild && want_fb_elev && !git->second.has_exact_elevation &&
-        git->second.elevation_source.z < elev_src.source_id.z)
-      need_rebuild = true;
-    if (!need_rebuild && elev_src.data && git->second.elevation_request != elev_key.id)
-      need_rebuild = true;
+    if (!m_apply_elevation)
+    {
+      if (!need_rebuild && git->second.has_elevation)
+        need_rebuild = true;
+    }
+    else
+    {
+      const bool want_exact_elev = elev_src.data && !elev_src.is_fallback;
+      const bool want_fb_elev    = elev_src.data && elev_src.is_fallback;
+      if (!need_rebuild && want_exact_elev && !git->second.has_exact_elevation)
+        need_rebuild = true;
+      if (!need_rebuild && want_fb_elev && !git->second.has_elevation)
+        need_rebuild = true;
+      if (!need_rebuild && want_fb_elev && !git->second.has_exact_elevation &&
+          git->second.elevation_source.z < elev_src.source_id.z)
+        need_rebuild = true;
+      if (!need_rebuild && elev_src.data && git->second.elevation_request != elev_key.id)
+        need_rebuild = true;
+    }
     if (!need_rebuild && git->second.mesh_res != want_mesh_res)
       need_rebuild = true;
 
@@ -1374,7 +1386,7 @@ bool Globe_renderer::pick_terrain(const glm::dvec3& origin, const glm::dvec3& di
 
 void Globe_renderer::draw_pick_marker_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect)
 {
-  if (!cam.tilt_active() || !m_pick_marker_pipeline || !m_pick_bind_group || !m_earth_vertex_buffer ||
+  if (!cam.pick_marker_active() || !m_pick_marker_pipeline || !m_pick_bind_group || !m_earth_vertex_buffer ||
       !m_earth_index_buffer || m_earth_index_count == 0)
     return;
   if (m_viewport_h < 1)
@@ -1385,7 +1397,7 @@ void Globe_renderer::draw_pick_marker_(WGPURenderPassEncoder pass, const camera:
   const glm::dvec3 up     = cam.up_ecef();
   const glm::dmat4 view   = glm::lookAt(glm::dvec3(0.0), target - eye, up);
   const glm::dmat4 proj   = active_projection_(cam, aspect);
-  const glm::dvec3 pick   = cam.tilt_pivot();
+  const glm::dvec3 pick   = cam.pick_marker_pivot();
   const glm::dvec3 rte0   = pick - eye;
   const double     dist   = glm::length(rte0);
   if (dist < 1e-6)
@@ -1874,6 +1886,14 @@ void Globe_renderer::apply_cpu_mesh_(Cpu_mesh&& job)
   Gpu_tile& gpu = it->second;
   if (gpu.pending_mesh_job != job.job_id)
     return;
+  if (!m_apply_elevation && job.has_elevation)
+  {
+    gpu.pending_mesh_job    = 0;
+    gpu.pending_mesh_res    = 0;
+    gpu.pending_elev_src    = {};
+    bind_elevation_cache_(gpu, false, {}, {}, false);
+    return;
+  }
 
   write_tile_mesh_(gpu, job.mesh, job.mesh_res);
   bind_elevation_cache_(gpu, job.has_elevation, job.elevation_source, job.elevation_request, job.has_exact_elevation);
@@ -1904,14 +1924,17 @@ void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
 
   tiles::Tile_key           elev_key{tiles::Tile_layer::Elevation,
                            tiles::elevation_request_id(id, m_elevation_lod_multiplier)};
-  tiles::Tile_render_source elev_src = m_imagery.find_render_source(elev_key);
-
+  tiles::Tile_render_source elev_src{};
   const tiles::Elevation_tile* elev_ptr = nullptr;
   geo::Tile_uv_rect            elev_uv  = {};
-  if (elev_src.data && elev_src.data->decoded_elev && !elev_src.data->decoded_elev->heights_m.empty())
+  if (m_apply_elevation)
   {
-    elev_ptr = elev_src.data->decoded_elev.get();
-    elev_uv  = geo::tile_uv_rect_in_ancestor(id, elev_src.source_id);
+    elev_src = m_imagery.find_render_source(elev_key);
+    if (elev_src.data && elev_src.data->decoded_elev && !elev_src.data->decoded_elev->heights_m.empty())
+    {
+      elev_ptr = elev_src.data->decoded_elev.get();
+      elev_uv  = geo::tile_uv_rect_in_ancestor(id, elev_src.source_id);
+    }
   }
 
   const int mesh_res = tiles::elevation_mesh_res(id, elev_key.id);
@@ -1949,12 +1972,17 @@ void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
   bool want_new_mesh = true;
   if (existing)
   {
-    const bool elev_same = existing->mesh_res == mesh_res && existing->has_elevation == have_elev &&
-                           existing->elevation_source == elev_src_id &&
-                           existing->elevation_request == elev_key.id;
-    want_new_mesh = !elev_same;
-    if (want_new_mesh && !have_elev && existing->has_elevation)
-      want_new_mesh = false;
+    if (!m_apply_elevation)
+      want_new_mesh = existing->has_elevation || existing->mesh_res != mesh_res;
+    else
+    {
+      const bool elev_same = existing->mesh_res == mesh_res && existing->has_elevation == have_elev &&
+                             existing->elevation_source == elev_src_id &&
+                             existing->elevation_request == elev_key.id;
+      want_new_mesh = !elev_same;
+      if (want_new_mesh && !have_elev && existing->has_elevation)
+        want_new_mesh = false;
+    }
   }
 
   if (existing && !want_new_mesh && !have_new_image && !borrowed_tex)
@@ -1977,7 +2005,7 @@ void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
     gpu.uniform_buffer       = wgpuDeviceCreateBuffer(m_device, &ubo);
   }
 
-  const bool ancestor_mesh = has_elevated_gpu_ancestor_(id);
+  const bool ancestor_mesh = m_apply_elevation && has_elevated_gpu_ancestor_(id);
 
   // Do not upload a sea-level mesh when a parent GPU tile already covers this area -- the
   // draw list keeps that ancestor until elevation (decoded exact or ancestor grid) is ready.
@@ -2123,7 +2151,7 @@ bool Globe_renderer::gpu_tile_ready_to_draw_(const Gpu_tile& t, const geo::Tile_
   if (!t.bind_group || t.index_count == 0)
     return false;
   // Sea-level mesh under an elevated parent: keep the parent until this tile has heights.
-  if (!t.has_elevation && has_elevated_gpu_ancestor_(id))
+  if (m_apply_elevation && !t.has_elevation && has_elevated_gpu_ancestor_(id))
     return false;
   else
     return true;

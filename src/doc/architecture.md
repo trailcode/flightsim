@@ -4,7 +4,7 @@ Developer overview of the ECEF globe viewer: how modules fit together, what runs
 
 Maintainers: update this file when module boundaries or the frame/streaming pipeline change (see [agents/conventions/token-lean.md](../../agents/conventions/token-lean.md#developer-docs-in-srcdoc)). Per-module notes live beside this file under `src/doc/`, named after the matching `src/` stem.
 
-Elevation meshes sample Esri Terrain3D LERC heights (capped at z16, ancestor fallback). Native Windows is the primary target; Emscripten/WASM is supported via the same C++ sources.
+Elevation meshes sample Esri Terrain3D LERC heights (capped at z16, ancestor fallback) when **Apply elevation** is on; otherwise tile meshes are the WGS84 sphere. Native Windows is the primary target; Emscripten/WASM is supported via the same C++ sources.
 
 ## Big picture
 
@@ -73,7 +73,7 @@ Namespaces (not folders): `camera`, `geo`, `globe`, `tiles`.
 Owned by [`main.cpp`](../main.cpp) (native `while` / Emscripten main-loop stub):
 
 1. **Poll events** -- GLFW; ImGui NewFrame.
-2. **Camera input** -- LMB arcball, RMB tilt/spin about pick, scroll/MMB zoom about surface under cursor (skipped when ImGui wants the mouse).
+2. **Camera input** -- LMB pan/arcball, RMB tilt/spin, scroll/MMB zoom; mesh pick at gesture start (skipped when ImGui wants the mouse).
 3. **ImGui panel** -- basemap, LoD / Elevation LoD multipliers, worker threads, debug toggles, stats.
 4. **`Globe_renderer::update(cam)`** -- advance HTTP/cache, select visible tiles, apply CPU-job completions, upload GPU meshes/textures, tighten near/far.
 5. **Begin WebGPU render pass** (clear color + depth) -> **`Globe_renderer::draw`** -> ImGui draw data -> submit (and present on native).

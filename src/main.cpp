@@ -269,7 +269,7 @@ int main(int argc, char** argv)
       ImGui::EndMainMenuBar();
     }
 
-    // LMB arcball; RMB tilt/spin; scroll or MMB-drag zoom about cursor pick.
+    // LMB pan (arcball); RMB tilt/spin; scroll or MMB-drag zoom. Mesh pick at press / scroll.
     if (!io.WantCaptureMouse)
     {
       const float vw = io.DisplaySize.x > 1.0f ? io.DisplaySize.x : 1.0f;
@@ -277,15 +277,24 @@ int main(int argc, char** argv)
 
       if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
       {
+        const ImVec2 p = ImGui::GetMousePos();
+        glm::dvec3   hit;
+        if (pick_surface_(camera, renderer, p.x, p.y, vw, vh, hit))
+          camera.begin_arcball_at(hit);
+        else
+          camera.begin_arcball();
         arcball_dragging = true;
         tilt_dragging    = false;
         zoom_dragging    = false;
         camera.end_tilt();
         camera.end_zoom();
-        arcball_prev = ImGui::GetMousePos();
+        arcball_prev = p;
       }
       if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+      {
         arcball_dragging = false;
+        camera.end_arcball();
+      }
 
       if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
       {
@@ -296,6 +305,7 @@ int main(int argc, char** argv)
           tilt_dragging    = true;
           arcball_dragging = false;
           zoom_dragging    = false;
+          camera.end_arcball();
           camera.end_zoom();
           tilt_prev = p;
         }
@@ -309,10 +319,15 @@ int main(int argc, char** argv)
       if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
       {
         const ImVec2 p = ImGui::GetMousePos();
-        camera.begin_zoom(p.x, p.y, vw, vh);
+        glm::dvec3   hit;
+        if (pick_surface_(camera, renderer, p.x, p.y, vw, vh, hit))
+          camera.begin_zoom_at(p.x, p.y, vw, vh, hit);
+        else
+          camera.begin_zoom(p.x, p.y, vw, vh);
         zoom_dragging    = true;
         arcball_dragging = false;
         tilt_dragging    = false;
+        camera.end_arcball();
         camera.end_tilt();
       }
       if (ImGui::IsMouseReleased(ImGuiMouseButton_Middle))
@@ -350,7 +365,11 @@ int main(int argc, char** argv)
       if (io.MouseWheel != 0.0f)
       {
         const ImVec2 p = ImGui::GetMousePos();
-        camera.zoom(io.MouseWheel, p.x, p.y, vw, vh);
+        glm::dvec3   hit;
+        if (pick_surface_(camera, renderer, p.x, p.y, vw, vh, hit))
+          camera.zoom_about(hit, io.MouseWheel);
+        else
+          camera.zoom(io.MouseWheel, p.x, p.y, vw, vh);
       }
     }
     else
@@ -359,6 +378,7 @@ int main(int argc, char** argv)
         camera.end_tilt();
       if (zoom_dragging)
         camera.end_zoom();
+      camera.end_arcball();
       arcball_dragging = false;
       tilt_dragging    = false;
       zoom_dragging    = false;
@@ -413,13 +433,25 @@ int main(int argc, char** argv)
     }
 
     {
+      bool apply_elev = renderer.apply_elevation();
+      if (ImGui::Checkbox("Apply elevation", &apply_elev))
+        renderer.set_apply_elevation(apply_elev);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("When off, tile meshes sit on the WGS84 sphere (no Terrain3D heights).");
+    }
+
+    {
       float elev_lod = renderer.elevation_lod_multiplier();
+      if (!renderer.apply_elevation())
+        ImGui::BeginDisabled();
       if (ImGui::SliderFloat("Elevation LoD multiplier", &elev_lod, 0.25f, 4.0f, "%.2f"))
         renderer.set_elevation_lod_multiplier(elev_lod);
-      if (ImGui::IsItemHovered())
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip(
             "Elevation zoom and mesh tessellation relative to imagery tiles. 1.0 = same z / 16 quads per edge "
             "(capped at 16). Lower = coarser DEM and fewer triangles.");
+      if (!renderer.apply_elevation())
+        ImGui::EndDisabled();
     }
 
     {
