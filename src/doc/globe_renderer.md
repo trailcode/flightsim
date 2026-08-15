@@ -16,7 +16,7 @@ Maintainers: update this file when update/draw, GPU tile lifetime, or near/far p
 | Lighting     | **Sun angle** about Earth's axis; Lambert from smooth vertex normals (stitched across tile edges) |
 | Debug        | Draw tile OBBs; wireframe tile meshes; lock frustum; faint Earth sphere while locked              |
 
-`evict_invisible_` keeps GPU tiles that just left the frustum: cap is `max(128, visible*2)` up to 512, plus ancestor meshes that cover selected tiles not yet on the GPU. Draw uses `m_draw` from `gpu_draw_ids` (ready selected tiles, or an ancestor mesh for holes; a fallback parent suppresses its selected children so they do not overlap). `rebuild_tile_` is limited to `c_max_new_gpu_tiles_per_frame` (16) calls per `update`: missing tiles first, then imagery/elevation upgrades; the rest wait until the next frame.
+`evict_invisible_` keeps GPU tiles that just left the frustum: cap is `max(128, visible*2)` up to 512, plus ancestor meshes that cover selected tiles not yet drawable. Draw uses `m_draw` from `gpu_draw_ids` (ready selected tiles, or an ancestor mesh for holes; a fallback parent suppresses its selected children so they do not overlap). A GPU tile still at sea level is treated as a hole when an ancestor mesh exists, so zoom-in keeps the parent terrain until elevation (exact or cache-fallback) is applied. `rebuild_tile_` is limited to `c_max_new_gpu_tiles_per_frame` (16) calls per `update`: missing tiles first, then imagery/elevation upgrades; the rest wait until the next frame.
 
 Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU tile count, mesh res range, near/far.
 
@@ -32,7 +32,7 @@ Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU t
 
 1. `find_render_source` Imagery and Elevation (decoded payloads only; undecoded Ready tiles stay invisible to the renderer until a CPU worker finishes).
 2. Elevation: `Tile_data::decoded_elev` shared_ptr when present. Ancestor elevation uses `tile_uv_rect_in_ancestor` into the mesh job.
-3. `submit_cpu_mesh_` -> `build_mesh_terrain` on a worker (elevation UV remap only). New tiles get a cheap sea-level 4-quad mesh on this thread until that job lands. Mesh UVs stay 0-1.
+3. `submit_cpu_mesh_` -> `build_mesh_terrain` on a worker (elevation UV remap only). New tiles: if decoded elevation is already in cache (exact or ancestor, with `tile_uv_rect_in_ancestor`), upload a cheap elevated 4-quad on this thread so they are not drawn at sea level. If elevation is not decoded yet and a parent GPU mesh exists, skip the placeholder -- `gpu_draw_ids` keeps the parent. A sea-level 4-quad is only for the first load of an area (nothing to cover the hole). Mesh UVs stay 0-1.
 4. Imagery pixels: reuse this tile's texture; else **borrow** the ancestor GPU texture; else upload `decoded_img` (already decoded on a worker).
 5. Bind group / UBO updates stay on the render thread.
 

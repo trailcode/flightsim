@@ -1756,13 +1756,30 @@ void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
     gpu.uniform_buffer       = wgpuDeviceCreateBuffer(m_device, &ubo);
   }
 
-  if (want_new_mesh)
+  const bool ancestor_mesh = has_elevated_gpu_ancestor_(id);
+
+  // Do not upload a sea-level mesh when a parent GPU tile already covers this area -- the
+  // draw list keeps that ancestor until elevation (decoded exact or ancestor grid) is ready.
+  if (want_new_mesh && (have_elev || !ancestor_mesh))
     submit_cpu_mesh_(gpu, id, elev_src, elev_ptr, elev_uv, mesh_res);
 
   if (!gpu.vertex_buffer)
   {
-    tiles::Mesh_terrain placeholder = tiles::build_mesh_terrain(id, nullptr, tiles::c_elevation_mesh_res_min, {});
-    write_tile_mesh_(gpu, placeholder, tiles::c_elevation_mesh_res_min);
+    const int pres = tiles::c_elevation_mesh_res_min;
+    if (have_elev)
+    {
+      tiles::Mesh_terrain placeholder = tiles::build_mesh_terrain(id, elev_ptr, pres, elev_uv);
+      write_tile_mesh_(gpu, placeholder, pres);
+      gpu.has_elevation       = true;
+      gpu.has_exact_elevation = !elev_src.is_fallback;
+      gpu.elevation_source    = elev_src.source_id;
+      gpu.elevation_request   = elev_key.id;
+    }
+    else if (!ancestor_mesh)
+    {
+      tiles::Mesh_terrain placeholder = tiles::build_mesh_terrain(id, nullptr, pres, {});
+      write_tile_mesh_(gpu, placeholder, pres);
+    }
   }
 
   bool texture_changed = false;
@@ -1870,13 +1887,37 @@ void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
   }
 }
 
+bool Globe_renderer::has_elevated_gpu_ancestor_(const geo::Tile_id& id) const
+{
+  geo::Tile_id a = id;
+  while (a.z > 0)
+  {
+    a = geo::parent_tile(a);
+    auto it = m_gpu_tiles.find(a);
+    if (it != m_gpu_tiles.end() && it->second.has_elevation && it->second.bind_group && it->second.index_count > 0)
+      return true;
+  }
+  return false;
+}
+
+bool Globe_renderer::gpu_tile_ready_to_draw_(const Gpu_tile& t, const geo::Tile_id& id) const
+{
+  if (!t.bind_group || t.index_count == 0)
+    return false;
+  // Sea-level mesh under an elevated parent: keep the parent until this tile has heights.
+  if (!t.has_elevation && has_elevated_gpu_ancestor_(id))
+    return false;
+  else
+    return true;
+}
+
 void Globe_renderer::build_draw_list_()
 {
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready;
   ready.reserve(m_gpu_tiles.size());
   for (const auto& kv : m_gpu_tiles)
   {
-    if (!kv.second.bind_group || kv.second.index_count == 0)
+    if (!gpu_tile_ready_to_draw_(kv.second, kv.first))
       continue;
     else
       ready.insert(kv.first);
@@ -1896,12 +1937,12 @@ void Globe_renderer::evict_invisible_()
       it->second.last_used = s_use_stamp;
   }
 
-  // Selected children may not have GPU tiles yet (per-frame rebuild cap). Keep ancestor
-  // meshes so draw can fall back instead of leaving holes, and so LRU does not drop them.
+  // Selected children may not have a drawable GPU mesh yet (rebuild cap, or sea-level while a
+  // parent still covers). Keep ancestor meshes so draw can fall back and LRU does not drop them.
   for (const geo::Tile_id& id : m_visible)
   {
     auto git = m_gpu_tiles.find(id);
-    if (git != m_gpu_tiles.end() && git->second.bind_group && git->second.index_count > 0)
+    if (git != m_gpu_tiles.end() && gpu_tile_ready_to_draw_(git->second, id))
       continue;
 
     geo::Tile_id a = id;

@@ -150,6 +150,8 @@ class Globe_renderer
   WGPUTexture create_placeholder_texture_();
   void        evict_invisible_();
   void        build_draw_list_();
+  bool        has_elevated_gpu_ancestor_(const geo::Tile_id& id) const;
+  bool        gpu_tile_ready_to_draw_(const Gpu_tile& t, const geo::Tile_id& id) const;
   // sRGB texture format if the swapchain is sRGB (so the GPU decodes JPEG/PNG's gamma-encoded
   // bytes correctly on sample), else plain Unorm passthrough. Native (wgpu-native/Dawn) surfaces
   // are typically sRGB; browser WebGPU canvases are typically not, so this must be a runtime
