@@ -266,8 +266,7 @@ glm::dvec3 sun_dir_ecef_(float angle_deg)
 }
 
 // Buffer/texture creates and uploads stay on the render thread. Cap rebuild_tile_ so a
-// pan/zoom cannot stall a frame with hundreds of new GPU tiles.
-constexpr int c_max_new_gpu_tiles_per_frame = 16;
+// pan/zoom cannot stall a frame with hundreds of new GPU tiles (`m_max_gpu_uploads_per_frame`).
 
 std::uint64_t mix_u64_(std::uint64_t h, std::uint64_t v)
 {
@@ -419,6 +418,15 @@ void Globe_renderer::clear_tiles()
   set_unmeshed_obb_height_pad(false, nullptr);
   m_imagery.clear();
   m_stats = {};
+}
+
+void Globe_renderer::set_max_gpu_uploads_per_frame(int n)
+{
+  if (n < c_min_gpu_uploads_per_frame)
+    n = c_min_gpu_uploads_per_frame;
+  else if (n > c_max_gpu_uploads_per_frame)
+    n = c_max_gpu_uploads_per_frame;
+  m_max_gpu_uploads_per_frame = n;
 }
 
 void Globe_renderer::set_basemap(int index)
@@ -588,7 +596,7 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
     }
   }
 
-  int budget = c_max_new_gpu_tiles_per_frame;
+  int budget = m_max_gpu_uploads_per_frame;
   for (const geo::Tile_id& id : rebuild_missing)
   {
     if (budget <= 0)

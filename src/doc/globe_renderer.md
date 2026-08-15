@@ -16,7 +16,7 @@ Maintainers: update this file when update/draw, GPU tile lifetime, or near/far p
 | Lighting     | **Sun angle** about Earth's axis; Lambert from smooth vertex normals (stitched across tile edges) |
 | Debug        | Draw tile OBBs; wireframe tile meshes; lock frustum; faint Earth sphere while locked              |
 
-`evict_invisible_` keeps GPU tiles that just left the frustum: cap is `max(128, visible*2)` up to 512, plus ancestor meshes that cover selected tiles not yet drawable. Draw uses `m_draw` from `gpu_draw_ids` (ready selected tiles, or an ancestor mesh for holes; a fallback parent suppresses its selected children so they do not overlap). When **Apply elevation** is on, a GPU tile still at sea level is treated as a hole when an ancestor mesh exists, so zoom-in keeps the parent terrain until elevation (exact or cache-fallback) is applied. When it is off, meshes are sea-level sphere grids (`build_mesh_terrain` with a null height tile) and Elevation HTTP is not requested. `rebuild_tile_` is limited to `c_max_new_gpu_tiles_per_frame` (16) calls per `update`: missing tiles first, then imagery/elevation upgrades; the rest wait until the next frame.
+`evict_invisible_` keeps GPU tiles that just left the frustum: cap is `max(128, visible*2)` up to 512, plus ancestor meshes that cover selected tiles not yet drawable. Draw uses `m_draw` from `gpu_draw_ids` (ready selected tiles, or an ancestor mesh for holes; a fallback parent suppresses its selected children so they do not overlap). When **Apply elevation** is on, a GPU tile still at sea level is treated as a hole when an ancestor mesh exists, so zoom-in keeps the parent terrain until elevation (exact or cache-fallback) is applied. When it is off, meshes are sea-level sphere grids (`build_mesh_terrain` with a null height tile) and Elevation HTTP is not requested. `rebuild_tile_` is limited to `max_gpu_uploads_per_frame` (default 16, ImGui **GPU uploads / frame**) calls per `update`: missing tiles first, then imagery/elevation upgrades; the rest wait until the next frame.
 
 Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU tile count, mesh res range, near/far.
 
@@ -26,7 +26,7 @@ Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU t
 2. If **Apply elevation**: `set_unmeshed_obb_height_pad` + prefetch a 3x3 Elevation atlas at z8 around the eye nadir (pins those keys). Else pad off (thin sea-level unmeshed boxes).
 3. Build `Tile_select_params` (view-proj, viewport, LoD multiplier, `max_z` from current basemap).
 4. `select_tiles` -> `m_visible` (or keep locked set). Unmeshed OBBs use ancestor elevation height range when decoded, else Terrain3D min/max.
-5. For each visible id: `find_render_source` Imagery (and Elevation when **Apply elevation** is on; Ready **and decoded**) -> queue GPU rebuilds. Missing imagery first, then upgrades, at most `c_max_new_gpu_tiles_per_frame` (16) `rebuild_tile_` calls; the rest wait until the next frame. Decode and mesh builds run on `Job_cpu`; this thread uploads textures and applies finished meshes.
+5. For each visible id: `find_render_source` Imagery (and Elevation when **Apply elevation** is on; Ready **and decoded**) -> queue GPU rebuilds. Missing imagery first, then upgrades, at most `max_gpu_uploads_per_frame` `rebuild_tile_` calls; the rest wait until the next frame. Decode and mesh builds run on `Job_cpu`; this thread uploads textures and applies finished meshes.
 6. `evict_invisible_` (LRU among tiles not in `m_visible` and not ancestor fallbacks, until the GPU map is at the cap); `build_draw_list_` (`gpu_draw_ids`); `stitch_tile_normals_`; `compute_near_far_`; pin Elevation grids used for unmeshed OBB heights; `cancel_unneeded_downloads`.
 
 ## `rebuild_tile_`
@@ -43,7 +43,9 @@ Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is o
 
 ## Public knobs (from `main`)
 
-`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_apply_elevation`, `set_elevation_lod_multiplier`, `set_sun_angle_deg`, `set_max_concurrent_downloads`, `set_debug_draw_obbs`, `set_debug_wireframe`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
+`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_apply_elevation`, `set_elevation_lod_multiplier`, `set_sun_angle_deg`, `set_max_concurrent_downloads`, `set_max_gpu_uploads_per_frame`, `set_debug_draw_obbs`, `set_debug_wireframe`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
+
+**GPU uploads / frame** (default 16, range 1-64): max `rebuild_tile_` calls per `update` (new meshes/textures). Lower steadies frame time; higher fills holes faster after pan/zoom.
 
 **Apply elevation** (default on): Terrain3D heights on tile meshes. Off builds sphere meshes and does not fetch Elevation tiles.
 

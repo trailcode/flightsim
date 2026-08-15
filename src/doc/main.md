@@ -26,7 +26,7 @@ Per frame:
 
 1. Poll GLFW; acquire surface texture; ImGui NewFrame.
 2. If ImGui does not want the mouse: drive camera (LMB pan/arcball, RMB tilt/spin, scroll/MMB zoom). Pan, tilt, and zoom pick elevated tile meshes at gesture start (sea-level sphere fallback). A yellow 7px Phong sphere marks the grab while RMB tilt or MMB zoom dragging.
-3. ImGui **flightsim** panel (stats, basemap combo, LoD / **Apply elevation** / Elevation LoD / Sun angle, worker threads, debug toggles including wireframe). Status line notes World Imagery + Terrain3D elevation.
+3. ImGui **flightsim** panel (stats, basemap combo, LoD / **Apply elevation** / Elevation LoD / Sun angle, worker threads, **GPU uploads / frame**, debug toggles including wireframe). Status line notes World Imagery + Terrain3D elevation.
 4. `renderer.update(camera)`.
 5. Begin color+depth pass -> `renderer.draw` -> ImGui draw data -> submit; `wgpuSurfacePresent` on native only.
 

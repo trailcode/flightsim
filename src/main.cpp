@@ -471,6 +471,16 @@ int main(int argc, char** argv)
         ImGui::SetTooltip("Simultaneous tile downloads (native threads / WASM Web Workers).");
     }
 
+    {
+      int uploads = renderer.max_gpu_uploads_per_frame();
+      if (ImGui::SliderInt("GPU uploads / frame", &uploads, globe::c_min_gpu_uploads_per_frame,
+                           globe::c_max_gpu_uploads_per_frame))
+        renderer.set_max_gpu_uploads_per_frame(uploads);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "Max new or upgraded GPU tiles (mesh/texture) per frame. Lower keeps FPS steadier; higher fills holes faster.");
+    }
+
     ImGui::Separator();
     ImGui::Text("Debug");
     {

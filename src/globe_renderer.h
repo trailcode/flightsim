@@ -47,6 +47,10 @@ std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>& selected
                                        const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& gpu_ready);
 
 // Streams ArcGIS World Imagery onto ECEF tile meshes with Esri Terrain3D elevation.
+constexpr int c_min_gpu_uploads_per_frame     = 1;
+constexpr int c_max_gpu_uploads_per_frame     = 64;
+constexpr int c_default_gpu_uploads_per_frame = 16;
+
 class Globe_renderer
 {
  public:
@@ -66,6 +70,8 @@ class Globe_renderer
   void set_sun_angle_deg(float deg) { m_sun_angle_deg = deg; }
   void set_debug_wireframe(bool enabled) { m_debug_wireframe = enabled; }
   void set_max_concurrent_downloads(unsigned n) { m_http.set_max_concurrent_downloads(n); }
+  void set_max_gpu_uploads_per_frame(int n);
+  int  max_gpu_uploads_per_frame() const { return m_max_gpu_uploads_per_frame; }
   // Sets the selectable basemap list (see data/basemaps.json); index 0 becomes current.
   void set_basemap_catalog(std::vector<tiles::Basemap_def> catalog) { m_imagery.set_basemap_catalog(std::move(catalog)); }
   void set_basemap(int index);
@@ -229,6 +235,7 @@ class Globe_renderer
   bool        m_apply_elevation           = true;
   float       m_elevation_lod_multiplier  = 0.5f;
   float       m_sun_angle_deg             = 330.0f;
+  int         m_max_gpu_uploads_per_frame = c_default_gpu_uploads_per_frame;
 
   bool m_debug_draw_obbs          = false;
   bool m_debug_obb_depth_test     = true;
