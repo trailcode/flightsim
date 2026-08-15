@@ -27,7 +27,7 @@ BFS (near-to-far among siblings when enqueueing children):
 
 BFS so one nadir branch cannot consume the whole budget at `max_z` while the rest of the screen is dropped. DFS near-to-far did that at close-up.
 
-SSE is geometric meters-per-texel using `max(altitude, distance_to_obb)` and the **horizontal** tile edge (`half.x` / `half.y`). Unmeshed height padding must not inflate that edge. Distance to a tall mesh OBB is 0 when the eye is inside the box; using that (clamped to 1 m) made SSE explode and LOD jump to `max_z` (e.g. 18 -> 22). Projected horizontal extent / 256 may raise SSE only when all four corners project into a sane AABB ([tile_obb.md](tile_obb.md)).
+SSE is geometric meters-per-texel using distance to the **horizontal** tile rectangle (east/north, at mean terrain height, or sea-level when the unmeshed box is still the Terrain3D fallback slab). That is not ellipsoid altitude: at Denver the ellipsoid height is ~1.8 km while AGL is a few hundred meters, and flooring by altitude made zoom-in pick coarser parents. Distance to a tall height-padded box is 0 when the eye is inside; using that (clamped to 1 m) made SSE explode and LOD jump to `max_z`. Projected horizontal extent / 256 may raise SSE when all four corners are in front with sane NDC ([tile_obb.md](tile_obb.md)).
 
 ## Empty selection fallback
 

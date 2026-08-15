@@ -31,7 +31,7 @@ Maintainers: update this file when OBB construction or cull/SSE math change (see
 ## Invariants
 
 - Horizon test is geographic; frustum/near use the OBB (height-padded when unmeshed and pad is on; mesh-fitted when a mesh has been published).
-- Imagery SSE uses the **horizontal** footprint (`half.x` / `half.y` and the east/north rectangle). Geometric distance is `max(altitude, distance_to_obb)` so a camera inside a tall box does not see dist = 0. Projected horizontal extent is optional and ignored when NDC is wild.
+- Imagery SSE uses the **horizontal** footprint (`half.x` / `half.y` and the east/north rectangle at sea-level or mean terrain, not the raised OBB center). Geometric distance is to that rectangle (min 1 m), not `max(ellipsoid altitude, distance_to_obb)`. Projected extent may raise SSE when all four corners are in front with sane NDC.
 - `tile_obb_sse_pixels` (full eight-corner AABB) is not used by `select_tiles`.
 
 ## Related

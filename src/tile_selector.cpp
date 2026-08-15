@@ -28,18 +28,43 @@ double distance_to_obb_(const glm::dvec3& eye, const Tile_obb& obb)
   return glm::length(d - q);
 }
 
-// Geometric SSE distance. Floor by altitude so a camera inside a tall mesh OBB does not
-// see dist = 0 and explode LOD to max_z.
+bool unmeshed_terrain3d_fallback_(const Tile_obb& obb)
+{
+  return obb.height_min_m <= geo::c_terrain_height_min_m + 0.5 &&
+         obb.height_max_m >= geo::c_terrain_height_max_m - 0.5;
+}
+
+// Plan-view origin for imagery SSE: sea-level when the box is the Terrain3D fallback slab
+// (camera is often inside that slab; using its center under-refines). Mesh / ancestor range
+// keeps the OBB center (mean terrain height).
+glm::dvec3 sse_origin_(const Tile_obb& obb)
+{
+  if (unmeshed_terrain3d_fallback_(obb))
+  {
+    const double mean_h = 0.5 * (obb.height_min_m + obb.height_max_m);
+    return obb.center - obb.axis[2] * mean_h;
+  }
+  else
+    return obb.center;
+}
+
+// Distance to the horizontal tile rectangle in the SSE origin plane. Not ellipsoid
+// altitude (that is ~1.8 km at Denver while AGL is ~200 m) and not 3D distance to a
+// tall height-padded box (0 when the eye is inside).
 double imagery_view_distance_(const Tile_obb& obb, const glm::dvec3& eye)
 {
-  const double alt = std::max(1.0, glm::length(eye) - geo::c_earth_radius);
-  return std::max(alt, distance_to_obb_(eye, obb));
+  const glm::dvec3 origin = sse_origin_(obb);
+  const glm::dvec3 d(glm::dot(eye - origin, obb.axis[0]), glm::dot(eye - origin, obb.axis[1]),
+                     glm::dot(eye - origin, obb.axis[2]));
+  const double     qx = std::clamp(d.x, -obb.half.x, obb.half.x);
+  const double     qy = std::clamp(d.y, -obb.half.y, obb.half.y);
+  return std::max(1.0, glm::length(glm::dvec3(d.x - qx, d.y - qy, d.z)));
 }
 
 // Imagery SSE: screen pixels covered by one texture texel. 1.0 means 1:1 pixel match.
 // Geometric meters-per-texel is the authority. Projected horizontal extent may raise SSE
-// slightly when all four corners project into a sane AABB; wild NDC (camera inside the tile)
-// is ignored so LOD cannot jump to max_z.
+// when all four corners are in front with sane NDC. Wild NDC (camera inside the tile) is
+// ignored so LOD cannot jump to max_z.
 double imagery_sse_(const Tile_obb& obb, const Tile_select_params& params, const glm::dvec3& eye)
 {
   const double tile_px = static_cast<double>(geo::c_web_mercator_tile_size_px);
@@ -52,15 +77,17 @@ double imagery_sse_(const Tile_obb& obb, const Tile_select_params& params, const
 
   double min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
   int    n_proj = 0;
-  // Project the horizontal tile rectangle only. OBB up-extent is mesh height and must not
-  // drive imagery SSE / LOD.
+  bool   ndc_sane = true;
+  const glm::dvec3 origin = sse_origin_(obb);
+  // Project the horizontal tile rectangle at the SSE origin. OBB up-extent / raised center
+  // must not drive imagery SSE / LOD.
   for (int iy = 0; iy < 2; ++iy)
   {
     for (int ix = 0; ix < 2; ++ix)
     {
       const double     sx   = (ix == 0) ? -obb.half.x : obb.half.x;
       const double     sy   = (iy == 0) ? -obb.half.y : obb.half.y;
-      const glm::dvec3 p    = obb.center + obb.axis[0] * sx + obb.axis[1] * sy;
+      const glm::dvec3 p    = origin + obb.axis[0] * sx + obb.axis[1] * sy;
       const glm::dvec4 clip = params.view_proj * glm::dvec4(p, 1.0);
       if (clip.w <= 1e-9)
         continue;
@@ -68,6 +95,9 @@ double imagery_sse_(const Tile_obb& obb, const Tile_select_params& params, const
       const double inv_w = 1.0 / clip.w;
       const double ndc_x = clip.x * inv_w;
       const double ndc_y = clip.y * inv_w;
+      if (std::abs(ndc_x) > 4.0 || std::abs(ndc_y) > 4.0)
+        ndc_sane = false;
+
       const double sx_px = (ndc_x * 0.5 + 0.5) * static_cast<double>(params.viewport_w);
       const double sy_px = (1.0 - (ndc_y * 0.5 + 0.5)) * static_cast<double>(params.viewport_h);
       if (n_proj == 0)
@@ -86,12 +116,11 @@ double imagery_sse_(const Tile_obb& obb, const Tile_select_params& params, const
     }
   }
 
-  if (n_proj == 4)
+  if (n_proj == 4 && ndc_sane)
   {
     const double screen_ext = std::max(max_x - min_x, max_y - min_y);
     const double projected  = screen_ext / tile_px;
-    // Projected SSE above this is a close-up / behind-camera artifact, not extra detail.
-    if (projected > 1.0 && projected < 8.0)
+    if (projected > 1.0)
       return std::max(geometric, projected);
   }
   return geometric;

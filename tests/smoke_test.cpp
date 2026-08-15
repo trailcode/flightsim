@@ -325,6 +325,33 @@ TEST(Globe, SelectTilesCloseUpDoesNotJumpToMaxZ)
   EXPECT_LE(stats.selected_level_max, 20);
 }
 
+TEST(Globe, SelectTilesZoomInDoesNotCoarsenWithHeightPad)
+{
+  // Terrain3D fallback pad used to floor SSE by ellipsoid altitude and drop projected
+  // SSE once a tile filled more than ~8 texels, so zooming in selected coarser parents.
+  globe::set_unmeshed_obb_height_pad(true, nullptr);
+
+  camera::Globe_camera cam;
+  cam.set_view_lat_lon(40.0 * geo::c_deg_to_rad, -105.0 * geo::c_deg_to_rad);
+
+  cam.set_distance(geo::c_earth_radius + 2000.0);
+  globe::Tile_selector_stats far_stats{};
+  globe::select_tiles(make_select_params_(cam, 1280, 720), &far_stats);
+
+  cam.set_distance(geo::c_earth_radius + 500.0);
+  globe::Tile_select_params near_p = make_select_params_(cam, 1280, 720);
+  near_p.max_z                     = 22;
+  globe::Tile_selector_stats near_stats{};
+  globe::select_tiles(near_p, &near_stats);
+
+  EXPECT_FALSE(near_stats.tile_count == 0);
+  EXPECT_GE(near_stats.selected_level_max, far_stats.selected_level_max);
+  EXPECT_GE(near_stats.selected_level_max, 14);
+  EXPECT_LE(near_stats.selected_level_max, 20);
+
+  globe::set_unmeshed_obb_height_pad(false, nullptr);
+}
+
 TEST(Globe, GpuDrawIdsUsesAncestorForHoles)
 {
   const geo::Tile_id p{1, 0, 0};
