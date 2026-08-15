@@ -119,6 +119,26 @@ TEST(Geo, TileUvRectInAncestor)
   EXPECT_NEAR(deep.v_offset, 0.50, 1e-12); // local_y = 2 - 0*4 = 2
 }
 
+TEST(Globe, TileObbClosestPointHitsFace)
+{
+  globe::Tile_obb obb;
+  obb.center  = glm::dvec3(0.0);
+  obb.axis[0] = glm::dvec3(1.0, 0.0, 0.0);
+  obb.axis[1] = glm::dvec3(0.0, 1.0, 0.0);
+  obb.axis[2] = glm::dvec3(0.0, 0.0, 1.0);
+  obb.half    = glm::dvec3(10.0, 20.0, 30.0);
+
+  const glm::dvec3 hit = globe::tile_obb_closest_point(obb, glm::dvec3(100.0, 0.0, 0.0));
+  EXPECT_NEAR(hit.x, 10.0, 1e-9);
+  EXPECT_NEAR(hit.y, 0.0, 1e-9);
+  EXPECT_NEAR(hit.z, 0.0, 1e-9);
+
+  const glm::dvec3 inside = globe::tile_obb_closest_point(obb, glm::dvec3(1.0, 2.0, 3.0));
+  EXPECT_NEAR(inside.x, 1.0, 1e-9);
+  EXPECT_NEAR(inside.y, 2.0, 1e-9);
+  EXPECT_NEAR(inside.z, 3.0, 1e-9);
+}
+
 TEST(Globe, TileObbHasExtent)
 {
   const globe::Tile_obb obb = globe::make_tile_obb({2, 1, 1});
@@ -128,12 +148,29 @@ TEST(Globe, TileObbHasExtent)
   EXPECT_NEAR(glm::dot(obb.axis[0], obb.axis[1]), 0.0, 1e-6);
 }
 
-TEST(Globe, TileObbPadsTerrainHeight)
+TEST(Globe, TileObbSeaLevelIsThin)
 {
-  // Fine tiles have little sphere curvature, so half.z is dominated by the Terrain3D pad.
+  // Fine tiles have little sphere curvature; without a mesh they are not padded to Terrain3D max.
   const globe::Tile_obb obb = globe::make_tile_obb({14, 100, 100});
-  const double          pad_half = 0.5 * (geo::c_terrain_height_max_m - geo::c_terrain_height_min_m);
-  EXPECT_GE(obb.half.z, pad_half - 50.0);
+  EXPECT_GT(obb.half.z, 0.0);
+  EXPECT_LT(obb.half.z, 200.0);
+}
+
+TEST(Globe, TileObbFitsMeshHeight)
+{
+  const geo::Tile_id id{14, 200, 300};
+  (void)globe::make_tile_obb(id);
+
+  tiles::Elevation_tile elev;
+  elev.width     = 2;
+  elev.height    = 2;
+  elev.heights_m = {0.0f, 0.0f, 2000.0f, 2000.0f};
+  const tiles::Mesh_terrain mesh = tiles::build_mesh_terrain(id, &elev, 4);
+  globe::set_tile_obb_from_mesh(id, mesh);
+
+  const globe::Tile_obb obb = globe::make_tile_obb(id);
+  EXPECT_GT(obb.half.z, 800.0);
+  EXPECT_LT(obb.half.z, 1600.0);
 }
 
 TEST(Globe, HorizonCullNadirVsFarSide)
@@ -211,8 +248,8 @@ TEST(Globe, SelectTilesNeverEmptyWhenZoomedIn)
 
 TEST(Globe, SelectTilesCloseUpDoesNotJumpToMaxZ)
 {
-  // Regression: eye inside the ~9 km Terrain3D OBB pad made geometric SSE use dist = 1 m,
-  // so LOD jumped from ~z18 to basemap max_z (22) and DFS spent the budget on a postage stamp.
+  // Regression: eye inside a tall OBB made geometric SSE use dist = 1 m, so LOD jumped
+  // from ~z18 to basemap max_z (22) and DFS spent the budget on a postage stamp.
   camera::Globe_camera cam;
   cam.set_view_lat_lon(40.0 * geo::c_deg_to_rad, -105.0 * geo::c_deg_to_rad);
   cam.set_distance(geo::c_earth_radius + 500.0);

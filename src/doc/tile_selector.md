@@ -21,13 +21,13 @@ BFS (near-to-far among siblings when enqueueing children):
 | Step    | Action                                                                                                                          |
 | ------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | Horizon | `tile_horizon_visible` (lon/lat rect intersect spherical cap)                                                                   |
-| Frustum | `tile_frustum_visible` (OBB + sea-level narrowphase; OBB includes Terrain3D height pad)                                         |
+| Frustum | `tile_frustum_visible` (OBB + sea-level narrowphase; OBB is mesh-fitted when a mesh exists)                                      |
 | SSE     | If imagery error > `maximum_sse / lod_multiplier` and z < `max_z` and four children fit in `max_tiles`, enqueue children; else **select** |
 | Budget  | Split only when `selected + remaining work + 4 <= max_tiles`; otherwise keep the parent (no holes from a hard cap)              |
 
 BFS so one nadir branch cannot consume the whole budget at `max_z` while the rest of the screen is dropped. DFS near-to-far did that at close-up.
 
-SSE is geometric meters-per-texel using `max(altitude, distance_to_obb)`. Distance to the padded OBB is 0 when the eye is inside the ~9 km Terrain3D height box; using that (clamped to 1 m) made SSE explode and LOD jump to `max_z` (e.g. 18 -> 22). Projected horizontal extent / 256 may raise SSE only when all four corners project into a sane AABB ([tile_obb.md](tile_obb.md)).
+SSE is geometric meters-per-texel using `max(altitude, distance_to_obb)`. Distance to a tall mesh OBB is 0 when the eye is inside the box; using that (clamped to 1 m) made SSE explode and LOD jump to `max_z` (e.g. 18 -> 22). Projected horizontal extent / 256 may raise SSE only when all four corners project into a sane AABB ([tile_obb.md](tile_obb.md)).
 
 ## Empty selection fallback
 

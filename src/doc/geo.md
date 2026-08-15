@@ -4,7 +4,7 @@ Developer reference for sphere Earth math and Web Mercator tile identifiers. Eve
 
 | File                                     | Role                                                             |
 | ---------------------------------------- | ---------------------------------------------------------------- |
-| [`constants.h`](../constants.h)          | Radii, pi helpers, Mercator extent / 256px, Terrain3D height pad |
+| [`constants.h`](../constants.h)          | Radii, pi helpers, Mercator extent / 256px, Terrain3D height range |
 | [`ecef.h`](../ecef.h)                    | Geodetic <-> ECEF, ENU basis                                     |
 | [`web_mercator.h`](../web_mercator.h)    | `Tile_id`, bounds, parent/UV helpers                             |
 
@@ -13,7 +13,7 @@ Maintainers: update this file when coordinate conventions or tile id math change
 ## Model
 
 - **Sphere**, not WGS84 ellipsoid. Radius = WGS84 mean (`c_earth_radius` ~ 6371008.8 m).
-- Height is meters above that sphere surface. Tile OBBs pad `c_terrain_height_min_m` .. `c_terrain_height_max_m` for Terrain3D.
+- Height is meters above that sphere surface. Tile OBBs fit the current mesh (sea-level until one is published).
 
 ## Geodetic / ECEF (`ecef.h`)
 

@@ -1,5 +1,6 @@
 #include "tile_obb.h"
 
+#include "mesh_terrain.h"
 #include "constants.h"
 #include "ecef.h"
 
@@ -11,24 +12,42 @@ namespace globe
 {
 namespace
 {
+struct Cached_obb
+{
+  Tile_obb obb;
+  bool     from_mesh = false;
+};
+
+std::unordered_map<geo::Tile_id, Cached_obb, geo::Tile_id_hash>& obb_cache_()
+{
+  static std::unordered_map<geo::Tile_id, Cached_obb, geo::Tile_id_hash> cache;
+  return cache;
+}
+
+void evict_sea_level_obbs_if_full_(std::unordered_map<geo::Tile_id, Cached_obb, geo::Tile_id_hash>& cache)
+{
+  if (cache.size() < 16384u)
+    return;
+
+  for (auto it = cache.begin(); it != cache.end();)
+  {
+    if (!it->second.from_mesh)
+      it = cache.erase(it);
+    else
+      ++it;
+  }
+
+  if (cache.size() >= 16384u)
+    cache.clear();
+}
+
 void sample_surface_(double lat, double lon, glm::dvec3& out)
 {
   out = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, 0.0});
 }
 
-double distance_to_obb_(const glm::dvec3& eye, const Tile_obb& obb)
+void init_obb_axes_(const geo::Tile_id& id, Tile_obb& obb)
 {
-  const glm::dvec3 d(glm::dot(eye - obb.center, obb.axis[0]), glm::dot(eye - obb.center, obb.axis[1]),
-                     glm::dot(eye - obb.center, obb.axis[2]));
-  const glm::dvec3 q(std::clamp(d.x, -obb.half.x, obb.half.x), std::clamp(d.y, -obb.half.y, obb.half.y),
-                     std::clamp(d.z, -obb.half.z, obb.half.z));
-  return glm::length(d - q);
-}
-
-Tile_obb make_tile_obb_uncached_(const geo::Tile_id& id)
-{
-  Tile_obb obb;
-
   double clon = 0.0, clat = 0.0;
   geo::tile_uv_to_lon_lat(id, 0.5, 0.5, clon, clat);
   obb.center = geo::geodetic_to_ecef(geo::Geodetic{clat, clon, 0.0});
@@ -37,32 +56,12 @@ Tile_obb make_tile_obb_uncached_(const geo::Tile_id& id)
   obb.axis[0]          = enu[0];
   obb.axis[1]          = enu[1];
   obb.axis[2]          = enu[2];
+}
 
-  // Surface samples: corners + edge midpoints (curvature).
-  glm::dvec3 samples[9];
-  const double uvs[9][2] = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}, {0.5, 0.0},
-                            {0.5, 1.0}, {0.0, 0.5}, {1.0, 0.5}, {0.5, 0.5}};
-  for (int i = 0; i < 9; ++i)
-  {
-    double lon = 0.0, lat = 0.0;
-    geo::tile_uv_to_lon_lat(id, uvs[i][0], uvs[i][1], lon, lat);
-    sample_surface_(lat, lon, samples[i]);
-  }
-
-  glm::dvec3 local_min(1e300);
-  glm::dvec3 local_max(-1e300);
-  for (const glm::dvec3& p : samples)
-  {
-    const glm::dvec3 d = p - obb.center;
-    const glm::dvec3 l(glm::dot(d, obb.axis[0]), glm::dot(d, obb.axis[1]), glm::dot(d, obb.axis[2]));
-    local_min = glm::min(local_min, l);
-    local_max = glm::max(local_max, l);
-  }
-
-  // Slight pad on up so the box clears the chord between samples, then expand to the
-  // Terrain3D height range so elevated meshes stay inside cull / near-far boxes.
-  local_min.z = std::min(local_min.z, geo::c_terrain_height_min_m) - 1.0;
-  local_max.z = std::max(local_max.z, geo::c_terrain_height_max_m) + 1.0;
+void finish_obb_(Tile_obb& obb, glm::dvec3 local_min, glm::dvec3 local_max)
+{
+  local_min -= glm::dvec3(1.0);
+  local_max += glm::dvec3(1.0);
 
   const glm::dvec3 local_center = 0.5 * (local_min + local_max);
   obb.half                      = 0.5 * (local_max - local_min);
@@ -79,22 +78,91 @@ Tile_obb make_tile_obb_uncached_(const geo::Tile_id& id)
         const double sz = (iz == 0) ? -obb.half.z : obb.half.z;
         obb.corners[ci++] = obb.center + obb.axis[0] * sx + obb.axis[1] * sy + obb.axis[2] * sz;
       }
+}
 
+void accumulate_local_(const Tile_obb& obb, const glm::dvec3& p, glm::dvec3& local_min, glm::dvec3& local_max)
+{
+  const glm::dvec3 d = p - obb.center;
+  const glm::dvec3 l(glm::dot(d, obb.axis[0]), glm::dot(d, obb.axis[1]), glm::dot(d, obb.axis[2]));
+  local_min = glm::min(local_min, l);
+  local_max = glm::max(local_max, l);
+}
+
+Tile_obb make_sea_level_obb_(const geo::Tile_id& id)
+{
+  Tile_obb obb;
+  init_obb_axes_(id, obb);
+
+  glm::dvec3 samples[9];
+  const double uvs[9][2] = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}, {0.5, 0.0},
+                            {0.5, 1.0}, {0.0, 0.5}, {1.0, 0.5}, {0.5, 0.5}};
+  glm::dvec3 local_min(1e300);
+  glm::dvec3 local_max(-1e300);
+  for (int i = 0; i < 9; ++i)
+  {
+    double lon = 0.0, lat = 0.0;
+    geo::tile_uv_to_lon_lat(id, uvs[i][0], uvs[i][1], lon, lat);
+    sample_surface_(lat, lon, samples[i]);
+    accumulate_local_(obb, samples[i], local_min, local_max);
+  }
+
+  finish_obb_(obb, local_min, local_max);
+  return obb;
+}
+
+Tile_obb make_mesh_obb_(const geo::Tile_id& id, const tiles::Mesh_terrain& mesh)
+{
+  Tile_obb obb;
+  init_obb_axes_(id, obb);
+
+  const glm::dvec3 origin(mesh.origin_x, mesh.origin_y, mesh.origin_z);
+  glm::dvec3       local_min(1e300);
+  glm::dvec3       local_max(-1e300);
+  for (const tiles::Mesh_terrain_vertex& vtx : mesh.vertices)
+  {
+    const glm::dvec3 p(origin.x + static_cast<double>(vtx.px), origin.y + static_cast<double>(vtx.py),
+                       origin.z + static_cast<double>(vtx.pz));
+    accumulate_local_(obb, p, local_min, local_max);
+  }
+
+  finish_obb_(obb, local_min, local_max);
   return obb;
 }
 } // namespace
 
 Tile_obb make_tile_obb(const geo::Tile_id& id)
 {
-  static std::unordered_map<geo::Tile_id, Tile_obb, geo::Tile_id_hash> cache;
-  auto it = cache.find(id);
+  auto& cache = obb_cache_();
+  auto  it    = cache.find(id);
   if (it != cache.end())
-    return it->second;
-  if (cache.size() >= 16384u)
-    cache.clear();
-  Tile_obb obb = make_tile_obb_uncached_(id);
-  cache.emplace(id, obb);
+    return it->second.obb;
+
+  evict_sea_level_obbs_if_full_(cache);
+  Tile_obb obb = make_sea_level_obb_(id);
+  cache.emplace(id, Cached_obb{obb, false});
   return obb;
+}
+
+void set_tile_obb_from_mesh(const geo::Tile_id& id, const tiles::Mesh_terrain& mesh)
+{
+  if (mesh.vertices.empty())
+    return;
+
+  auto& cache = obb_cache_();
+  auto  it    = cache.find(id);
+  if (it == cache.end())
+    evict_sea_level_obbs_if_full_(cache);
+
+  cache[id] = Cached_obb{make_mesh_obb_(id, mesh), true};
+}
+
+glm::dvec3 tile_obb_closest_point(const Tile_obb& obb, const glm::dvec3& p)
+{
+  const glm::dvec3 d(glm::dot(p - obb.center, obb.axis[0]), glm::dot(p - obb.center, obb.axis[1]),
+                     glm::dot(p - obb.center, obb.axis[2]));
+  const glm::dvec3 q(std::clamp(d.x, -obb.half.x, obb.half.x), std::clamp(d.y, -obb.half.y, obb.half.y),
+                     std::clamp(d.z, -obb.half.z, obb.half.z));
+  return obb.center + obb.axis[0] * q.x + obb.axis[1] * q.y + obb.axis[2] * q.z;
 }
 
 bool tile_horizon_visible(const geo::Tile_id& id, const glm::dvec3& eye_ecef)
@@ -206,7 +274,7 @@ bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm
       return false;
   }
 
-  const double eye_dist = distance_to_obb_(eye_ecef, obb);
+  const double eye_dist = glm::length(tile_obb_closest_point(obb, eye_ecef) - eye_ecef);
   const double tile_r   = std::max(obb.half.x, std::max(obb.half.y, obb.half.z));
   const double alt_m    = std::max(1.0, glm::length(eye_ecef) - geo::c_earth_radius);
 

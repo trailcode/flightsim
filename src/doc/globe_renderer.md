@@ -32,7 +32,7 @@ Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU t
 
 1. `find_render_source` Imagery and Elevation (decoded payloads only; undecoded Ready tiles stay invisible to the renderer until a CPU worker finishes).
 2. Elevation (skipped when **Apply elevation** is off): `Tile_data::decoded_elev` shared_ptr when present. Ancestor elevation uses `tile_uv_rect_in_ancestor` into the mesh job. The GPU tile `pin`s that Elevation cache key until it switches source or is released, so LRU cannot drop the grid children still need.
-3. `submit_cpu_mesh_` -> `build_mesh_terrain` on a worker (elevation UV remap only). New tiles: if decoded elevation is already in cache (exact or ancestor, with `tile_uv_rect_in_ancestor`), upload a cheap elevated 4-quad on this thread so they are not drawn at sea level. If elevation is not decoded yet and a parent GPU mesh exists, skip the placeholder -- `gpu_draw_ids` keeps the parent. A sea-level 4-quad is only for the first load of an area (nothing to cover the hole). Mesh UVs stay 0-1.
+3. `submit_cpu_mesh_` -> `build_mesh_terrain` on a worker (elevation UV remap only). New tiles: if decoded elevation is already in cache (exact or ancestor, with `tile_uv_rect_in_ancestor`), upload a cheap elevated 4-quad on this thread so they are not drawn at sea level. If elevation is not decoded yet and a parent GPU mesh exists, skip the placeholder -- `gpu_draw_ids` keeps the parent. A sea-level 4-quad is only for the first load of an area (nothing to cover the hole). Mesh UVs stay 0-1. `write_tile_mesh_` publishes a mesh-fitted OBB (`set_tile_obb_from_mesh`) so later `select_tiles` / debug draw / near-far use the real height range.
 4. Imagery pixels: reuse this tile's texture; else **borrow** the ancestor GPU texture; else upload `decoded_img` (already decoded on a worker).
 5. Bind group / UBO updates stay on the render thread.
 
@@ -50,7 +50,7 @@ Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is o
 
 **Sun angle** (default 330 deg): directional light rotating about Earth's +Z. 0 deg is ECEF +X (lon 0). Terrain normals are area-weighted averages of connected triangles, including neighbor tiles and coarser parent fallbacks; they update when that set changes.
 
-Tile OBBs are padded ~9 km up. When zoomed in the eye sits inside those boxes, so near is `min(obb-corner heuristic, 2% of altitude)` and back-face cull is off so a camera under the mesh still draws.
+Tile OBBs start as sea-level boxes and are refit to each GPU mesh on build/rebuild. Near is `min(closest-point-on-OBB heuristic, 2% of altitude)` so a tilted camera does not clip tile faces that sit closer than any OBB corner. Back-face cull is off so a camera under the mesh still draws.
 
 ## Related
 

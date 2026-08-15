@@ -653,6 +653,15 @@ void Globe_renderer::compute_near_far_(const camera::Globe_camera& cam)
     const Tile_obb obb = make_tile_obb(id);
     for (const glm::dvec3& corner : obb.corners)
       consider(corner);
+
+    // Tilted views often hit a box face, which is closer than any corner. Using only corners
+    // pushed near past the mesh; OBB wireframes (far edges) still drew over the hole.
+    const glm::dvec3 closest = tile_obb_closest_point(obb, eye);
+    const double     dist    = glm::length(closest - eye);
+    if (dist < 1e-6)
+      min_z = std::min(min_z, 0.1);
+    else
+      consider(closest);
   }
 
   // Keep the frozen frustum wireframe (Lock tile set) from clipping if the camera has since
@@ -684,9 +693,8 @@ void Globe_renderer::compute_near_far_(const camera::Globe_camera& cam)
     return;
   }
 
-  // Margin: OBBs are padded ~9 km up for Terrain3D, so the eye is often *inside* the box
-  // when zoomed in. Corner depths then skip behind-camera points and leave min_z at the
-  // far side of that pad -- a near plane there clips the surface under the camera.
+  // Margin: a mesh OBB can contain the eye, or the closest point can be a face (tilted).
+  // Corner-only depths then leave min_z at a far edge and the near plane clips the surface.
   const double alt      = cam.range();
   const double alt_near = std::max(0.05, alt * 0.02);
   m_near                = std::min(std::max(0.05, min_z * 0.5), alt_near);
@@ -1744,6 +1752,7 @@ void Globe_renderer::write_tile_mesh_(Gpu_tile& gpu, const tiles::Mesh_terrain& 
   }
 
   gpu.mesh_res = mesh_res;
+  set_tile_obb_from_mesh(gpu.id, gpu.cpu_mesh);
 }
 
 void Globe_renderer::upload_tile_vertices_(Gpu_tile& gpu)

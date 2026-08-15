@@ -23,7 +23,7 @@ UVs are 0-1 across the tile. The renderer remaps them in the vertex shader (`uv_
 
 `build_mesh_terrain` fills intra-tile smooth normals. The renderer keeps a CPU copy of each GPU mesh and restitches with `apply_smooth_normals` when a touching visible tile (same z, children, or coarser parent fallback) is added, removed, or rebuilt -- looked up from the 8 adjacent slots, not by comparing every visible pair -- then re-uploads vertices.
 
-`ray_hit_mesh_terrain` ray-tests that CPU mesh (closest triangle, both faces) so pan, tilt, and zoom can pivot on elevated terrain.
+`ray_hit_mesh_terrain` ray-tests that CPU mesh (closest triangle, both faces) so pan, tilt, and zoom can pivot on elevated terrain. The renderer also fits that tile's OBB to the mesh vertices (`set_tile_obb_from_mesh`) for cull, SSE, and debug draw.
 
 ## Naming
 

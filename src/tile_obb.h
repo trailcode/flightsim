@@ -4,6 +4,11 @@
 
 #include <glm/glm.hpp>
 
+namespace tiles
+{
+struct Mesh_terrain;
+}
+
 namespace globe
 {
 // Oriented box for a Web Mercator tile on the sphere (ENU axes at tile center).
@@ -15,7 +20,9 @@ struct Tile_obb
   glm::dvec3 corners[8]{};
 };
 
+// Sea-level box until a mesh is published; then the fitted box (used by cull / SSE / debug).
 Tile_obb make_tile_obb(const geo::Tile_id& id);
+void     set_tile_obb_from_mesh(const geo::Tile_id& id, const tiles::Mesh_terrain& mesh);
 
 // True if the tile's lon/lat rectangle intersects the visible spherical cap around the eye nadir.
 bool tile_horizon_visible(const geo::Tile_id& id, const glm::dvec3& eye_ecef);
@@ -25,13 +32,16 @@ bool tile_horizon_visible(const geo::Tile_id& id, const glm::dvec3& eye_ecef);
 bool project_tile_obb_screen(const Tile_obb& obb, const glm::dmat4& view_proj, int viewport_w, int viewport_h,
                              double& out_min_x, double& out_min_y, double& out_max_x, double& out_max_y);
 
+// Closest point on the OBB to p (p itself when inside). Face/edge hits can be nearer than any corner.
+glm::dvec3 tile_obb_closest_point(const Tile_obb& obb, const glm::dvec3& p);
+
 // Screen-space error proxy: max projected OBB AABB extent in pixels.
 double tile_obb_sse_pixels(const Tile_obb& obb, const glm::dmat4& view_proj, int viewport_w, int viewport_h);
 
 // True if the tile may intersect the view frustum. Broadphase: OBB vs side planes.
 // Narrowphase: sea-level surface samples must overlap the NDC viewport (rejects fat OBBs
-// that poke into the frustum while the tile surface is off-screen). Elevated meshes are
-// covered by the OBB height pad plus the close-up shortcut.
+// that poke into the frustum while the tile surface is off-screen). Elevated meshes use
+// the mesh-fitted OBB plus the close-up shortcut.
 bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm::dmat4& view_proj,
                           const glm::dvec3& eye_ecef);
 } // namespace globe

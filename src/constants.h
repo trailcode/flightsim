@@ -24,7 +24,6 @@ constexpr double c_web_mercator_extent_m       = 20037508.342789244 * 2.0;
 constexpr int    c_web_mercator_tile_size_px   = 256;
 
 // Conservative height range for Esri Terrain3D (service min/max about -450 / 8700 m).
-// Used to pad tile OBBs so elevated meshes stay inside cull / near-far boxes.
 constexpr double c_terrain_height_min_m = -500.0;
 constexpr double c_terrain_height_max_m = 9000.0;
 } // namespace geo

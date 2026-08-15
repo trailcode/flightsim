@@ -28,8 +28,8 @@ double distance_to_obb_(const glm::dvec3& eye, const Tile_obb& obb)
   return glm::length(d - q);
 }
 
-// Geometric SSE distance. OBB up-extent includes the Terrain3D height pad (~9 km), so a close-up
-// camera sits inside the box (distance 0). Floor by altitude so LOD does not explode to max_z.
+// Geometric SSE distance. Floor by altitude so a camera inside a tall mesh OBB does not
+// see dist = 0 and explode LOD to max_z.
 double imagery_view_distance_(const Tile_obb& obb, const glm::dvec3& eye)
 {
   const double alt = std::max(1.0, glm::length(eye) - geo::c_earth_radius);
@@ -52,8 +52,8 @@ double imagery_sse_(const Tile_obb& obb, const Tile_select_params& params, const
 
   double min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
   int    n_proj = 0;
-  // Project the horizontal tile rectangle only. OBB up-extent includes Terrain3D height
-  // pad (~9 km) and must not drive imagery SSE / LOD.
+  // Project the horizontal tile rectangle only. OBB up-extent is mesh height and must not
+  // drive imagery SSE / LOD.
   for (int iy = 0; iy < 2; ++iy)
   {
     for (int ix = 0; ix < 2; ++ix)
