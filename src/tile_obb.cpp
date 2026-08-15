@@ -165,6 +165,17 @@ glm::dvec3 tile_obb_closest_point(const Tile_obb& obb, const glm::dvec3& p)
   return obb.center + obb.axis[0] * q.x + obb.axis[1] * q.y + obb.axis[2] * q.z;
 }
 
+void tile_obb_view_depth_range(const Tile_obb& obb, const glm::dvec3& eye, const glm::dvec3& forward, double& out_min_z,
+                               double& out_max_z)
+{
+  const double cz = glm::dot(obb.center - eye, forward);
+  const double rz = std::abs(glm::dot(obb.axis[0], forward)) * obb.half.x +
+                    std::abs(glm::dot(obb.axis[1], forward)) * obb.half.y +
+                    std::abs(glm::dot(obb.axis[2], forward)) * obb.half.z;
+  out_min_z = cz - rz;
+  out_max_z = cz + rz;
+}
+
 bool tile_horizon_visible(const geo::Tile_id& id, const glm::dvec3& eye_ecef)
 {
   // Visible surface = spherical cap around the eye nadir with angular radius acos(R/d).

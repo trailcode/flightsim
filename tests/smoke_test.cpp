@@ -139,6 +139,32 @@ TEST(Globe, TileObbClosestPointHitsFace)
   EXPECT_NEAR(inside.z, 3.0, 1e-9);
 }
 
+TEST(Globe, TileObbViewDepthRange)
+{
+  globe::Tile_obb obb;
+  obb.center  = glm::dvec3(0.0, 100.0, 0.0);
+  obb.axis[0] = glm::dvec3(1.0, 0.0, 0.0);
+  obb.axis[1] = glm::dvec3(0.0, 1.0, 0.0);
+  obb.axis[2] = glm::dvec3(0.0, 0.0, 1.0);
+  obb.half    = glm::dvec3(10.0, 20.0, 30.0);
+
+  double min_z = 0.0;
+  double max_z = 0.0;
+  globe::tile_obb_view_depth_range(obb, glm::dvec3(0.0), glm::dvec3(0.0, 1.0, 0.0), min_z, max_z);
+  EXPECT_NEAR(min_z, 80.0, 1e-9);
+  EXPECT_NEAR(max_z, 120.0, 1e-9);
+
+  // Straddle: Euclidean closest point sits on the look plane (z=0) and is skipped by a
+  // z<=0 test; corners in front are the far face. Support min is negative.
+  obb.center = glm::dvec3(100.0, 50.0, 0.0);
+  obb.half   = glm::dvec3(20.0, 80.0, 10.0);
+  globe::tile_obb_view_depth_range(obb, glm::dvec3(0.0), glm::dvec3(0.0, 1.0, 0.0), min_z, max_z);
+  EXPECT_LT(min_z, 0.0);
+  EXPECT_GT(max_z, 0.0);
+  const glm::dvec3 closest = globe::tile_obb_closest_point(obb, glm::dvec3(0.0));
+  EXPECT_NEAR(glm::dot(closest, glm::dvec3(0.0, 1.0, 0.0)), 0.0, 1e-9);
+}
+
 TEST(Globe, TileObbHasExtent)
 {
   const globe::Tile_obb obb = globe::make_tile_obb({2, 1, 1});

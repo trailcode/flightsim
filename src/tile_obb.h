@@ -35,6 +35,10 @@ bool project_tile_obb_screen(const Tile_obb& obb, const glm::dmat4& view_proj, i
 // Closest point on the OBB to p (p itself when inside). Face/edge hits can be nearer than any corner.
 glm::dvec3 tile_obb_closest_point(const Tile_obb& obb, const glm::dvec3& p);
 
+// Min/max signed depth along unit `forward` (view-space z if forward is the look direction).
+void tile_obb_view_depth_range(const Tile_obb& obb, const glm::dvec3& eye, const glm::dvec3& forward, double& out_min_z,
+                               double& out_max_z);
+
 // Screen-space error proxy: max projected OBB AABB extent in pixels.
 double tile_obb_sse_pixels(const Tile_obb& obb, const glm::dmat4& view_proj, int viewport_w, int viewport_h);
 

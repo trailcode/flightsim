@@ -17,13 +17,14 @@ Maintainers: update this file when OBB construction or cull/SSE math change (see
 
 ## Visibility
 
-| Function                  | Role                                                                 |
-| ------------------------- | -------------------------------------------------------------------- |
-| `tile_horizon_visible`    | Lon/lat rectangle intersect visible spherical cap around eye nadir (~0.05 rad pad). Uses the geographic rect, not OBB corners, so coarse tiles are not over-culled. |
-| `tile_frustum_visible`    | Broadphase: OBB vs frustum side planes. Narrowphase: sea-level surface samples must overlap the NDC viewport (rejects fat OBBs that poke the frustum while the surface is off-screen). Close-up shortcut when the eye is near/under the tile. Elevated meshes rely on the mesh-fitted OBB plus that shortcut. |
-| `project_tile_obb_screen` | Project corners; axis-aligned screen bounds (y down). False if all behind near. |
-| `tile_obb_closest_point`  | Closest point on the box to a query (the query when inside).         |
-| `tile_obb_sse_pixels`     | Max projected OBB AABB extent in pixels (SSE proxy).                 |
+| Function                    | Role                                                                 |
+| --------------------------- | -------------------------------------------------------------------- |
+| `tile_horizon_visible`      | Lon/lat rectangle intersect visible spherical cap around eye nadir (~0.05 rad pad). Uses the geographic rect, not OBB corners, so coarse tiles are not over-culled. |
+| `tile_frustum_visible`      | Broadphase: OBB vs frustum side planes. Narrowphase: sea-level surface samples must overlap the NDC viewport (rejects fat OBBs that poke the frustum while the surface is off-screen). Close-up shortcut when the eye is near/under the tile. Elevated meshes rely on the mesh-fitted OBB plus that shortcut. |
+| `project_tile_obb_screen`   | Project corners; axis-aligned screen bounds (y down). False if all behind near. |
+| `tile_obb_closest_point`    | Closest point on the box to a query (the query when inside).         |
+| `tile_obb_view_depth_range` | Min/max signed depth along a unit look direction (near-plane support). |
+| `tile_obb_sse_pixels`       | Max projected OBB AABB extent in pixels (SSE proxy).                 |
 
 ## Invariants
 
@@ -34,5 +35,5 @@ Maintainers: update this file when OBB construction or cull/SSE math change (see
 ## Related
 
 - [tile_selector.md](tile_selector.md)
-- [globe_renderer.md](globe_renderer.md) -- near/far from OBB closest point + corners; optional OBB debug draw
+- [globe_renderer.md](globe_renderer.md) -- near/far from OBB support along the look direction + corners; optional OBB debug draw
 - [geo.md](geo.md)

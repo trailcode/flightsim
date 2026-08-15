@@ -50,7 +50,7 @@ Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is o
 
 **Sun angle** (default 330 deg): directional light rotating about Earth's +Z. 0 deg is ECEF +X (lon 0). Terrain normals are area-weighted averages of connected triangles, including neighbor tiles and coarser parent fallbacks; they update when that set changes.
 
-Tile OBBs start as sea-level boxes and are refit to each GPU mesh on build/rebuild. Near is `min(closest-point-on-OBB heuristic, 2% of altitude)` so a tilted camera does not clip tile faces that sit closer than any OBB corner. Back-face cull is off so a camera under the mesh still draws.
+Tile OBBs start as sea-level boxes and are refit to each GPU mesh on build/rebuild. Near is `min(OBB support along the look direction, 2% of altitude)` so a tilted camera does not clip a tile face that sits closer than any corner (including mid-screen ridges whose Euclidean closest point is behind the camera). Back-face cull is off so a camera under the mesh still draws.
 
 ## Related
 

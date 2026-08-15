@@ -654,14 +654,19 @@ void Globe_renderer::compute_near_far_(const camera::Globe_camera& cam)
     for (const glm::dvec3& corner : obb.corners)
       consider(corner);
 
-    // Tilted views often hit a box face, which is closer than any corner. Using only corners
-    // pushed near past the mesh; OBB wireframes (far edges) still drew over the hole.
-    const glm::dvec3 closest = tile_obb_closest_point(obb, eye);
-    const double     dist    = glm::length(closest - eye);
-    if (dist < 1e-6)
+    // Near plane is perpendicular to `forward`. Euclidean closest-to-eye can sit behind that
+    // plane (z <= 0) on a tilted mid-field ridge; corners then leave min_z at the far face
+    // and the mesh is clipped while OBB wireframes remain. Use the box support along forward.
+    double box_min_z = 0.0;
+    double box_max_z = 0.0;
+    tile_obb_view_depth_range(obb, eye, forward, box_min_z, box_max_z);
+    if (box_max_z <= 0.0)
+      continue;
+
+    if (box_min_z <= 0.0)
       min_z = std::min(min_z, 0.1);
     else
-      consider(closest);
+      min_z = std::min(min_z, box_min_z);
   }
 
   // Keep the frozen frustum wireframe (Lock tile set) from clipping if the camera has since
@@ -693,8 +698,8 @@ void Globe_renderer::compute_near_far_(const camera::Globe_camera& cam)
     return;
   }
 
-  // Margin: a mesh OBB can contain the eye, or the closest point can be a face (tilted).
-  // Corner-only depths then leave min_z at a far edge and the near plane clips the surface.
+  // Margin: a mesh OBB can contain the eye or straddle the look-direction plane when tilted.
+  // Corner-only / closest-to-eye depths then leave min_z at a far face and clip the surface.
   const double alt      = cam.range();
   const double alt_near = std::max(0.05, alt * 0.02);
   m_near                = std::min(std::max(0.05, min_z * 0.5), alt_near);
