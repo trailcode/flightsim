@@ -172,6 +172,9 @@ class Globe_renderer
   // culling, dot product per corner). Falls back to the altitude heuristic when nothing is visible.
   void        compute_near_far_(const camera::Globe_camera& cam);
   glm::dmat4  active_projection_(const camera::Globe_camera& cam, float aspect) const;
+  void        prefetch_obb_elevation_atlas_(const camera::Globe_camera& cam);
+  void        sync_obb_elev_pins_();
+  void        unpin_obb_elev_pins_();
 
   WGPUDevice          m_device{nullptr};
   WGPUQueue           m_queue{nullptr};
@@ -235,5 +238,7 @@ class Globe_renderer
   bool m_pending_frustum_capture  = false;
   glm::dvec3 m_lock_frustum_corners[8]{}; // ECEF at lock time
   std::uint64_t m_mesh_job_seq = 1;
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> m_obb_elev_pins;
+  std::vector<geo::Tile_id>                           m_obb_atlas_ids;
 };
 } // namespace globe

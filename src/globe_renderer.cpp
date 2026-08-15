@@ -1,6 +1,7 @@
 #include "globe_renderer.h"
 
 #include "constants.h"
+#include "ecef.h"
 #include "tile_obb.h"
 #include "tile_selector.h"
 #include "mesh_terrain.h"
@@ -414,6 +415,8 @@ void Globe_renderer::clear_tiles()
   m_gpu_tiles.clear();
   m_visible.clear();
   m_draw.clear();
+  unpin_obb_elev_pins_();
+  set_unmeshed_obb_height_pad(false, nullptr);
   m_imagery.clear();
   m_stats = {};
 }
@@ -443,6 +446,13 @@ void Globe_renderer::set_lock_tile_set(bool locked)
 void Globe_renderer::update(const camera::Globe_camera& cam)
 {
   m_imagery.poll();
+
+  set_unmeshed_obb_height_pad(m_apply_elevation, &m_imagery);
+  begin_unmeshed_obb_height_frame();
+  if (m_apply_elevation)
+    prefetch_obb_elevation_atlas_(cam);
+  else
+    m_obb_atlas_ids.clear();
 
   if (!m_lock_tile_set)
   {
@@ -611,6 +621,7 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
   m_stats.near_m = m_near;
   m_stats.far_m  = m_far;
 
+  sync_obb_elev_pins_();
   m_imagery.cancel_unneeded_downloads();
 
   const tiles::Tile_cache_stats cache = m_imagery.stats();
@@ -621,6 +632,61 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
   m_stats.cache_failed      = cache.failed;
   m_stats.cache_ready_bytes = cache.ready_bytes;
   m_stats.gpu_tiles         = static_cast<int>(m_gpu_tiles.size());
+}
+
+void Globe_renderer::prefetch_obb_elevation_atlas_(const camera::Globe_camera& cam)
+{
+  m_obb_atlas_ids.clear();
+  const geo::Geodetic  g = geo::ecef_to_geodetic(cam.eye_ecef());
+  constexpr int        z = 8;
+  const geo::Tile_id   c = geo::lon_lat_to_tile(g.lon_rad, g.lat_rad, z);
+  const int            n = geo::tile_count_at_level(z);
+  for (int dy = -1; dy <= 1; ++dy)
+  {
+    const int y = c.y + dy;
+    if (y < 0 || y >= n)
+      continue;
+
+    for (int dx = -1; dx <= 1; ++dx)
+    {
+      int x = c.x + dx;
+      x     = ((x % n) + n) % n;
+      const geo::Tile_id id{z, y, x};
+      m_imagery.find_render_source({tiles::Tile_layer::Elevation, id});
+      m_obb_atlas_ids.push_back(id);
+    }
+  }
+}
+
+void Globe_renderer::sync_obb_elev_pins_()
+{
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> used;
+  for (const geo::Tile_id& id : take_unmeshed_obb_elevation_ids())
+    used.insert(id);
+  for (const geo::Tile_id& id : m_obb_atlas_ids)
+    used.insert(id);
+
+  for (const geo::Tile_id& id : m_obb_elev_pins)
+  {
+    if (used.find(id) == used.end())
+      m_imagery.unpin({tiles::Tile_layer::Elevation, id});
+  }
+
+  for (const geo::Tile_id& id : used)
+  {
+    if (m_obb_elev_pins.find(id) == m_obb_elev_pins.end())
+      m_imagery.pin({tiles::Tile_layer::Elevation, id});
+  }
+
+  m_obb_elev_pins.swap(used);
+}
+
+void Globe_renderer::unpin_obb_elev_pins_()
+{
+  for (const geo::Tile_id& id : m_obb_elev_pins)
+    m_imagery.unpin({tiles::Tile_layer::Elevation, id});
+  m_obb_elev_pins.clear();
+  m_obb_atlas_ids.clear();
 }
 
 // The near/far actually used for a draw call this frame: tightened to the visible tile set when
@@ -801,6 +867,8 @@ void Globe_renderer::shutdown()
   m_gpu_tiles.clear();
   m_visible.clear();
   m_draw.clear();
+  unpin_obb_elev_pins_();
+  set_unmeshed_obb_height_pad(false, nullptr);
   m_imagery.clear();
 
   m_http.shutdown();

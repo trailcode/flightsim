@@ -109,6 +109,11 @@ class Tile_cache
   Tile_data*         try_get(const Tile_key& key); // nullptr if not Ready; may start fetch
   // Request the desired tile; if not Ready, return nearest Ready ancestor (fallback UVs).
   Tile_render_source find_render_source(const Tile_key& key);
+  // Min/max height in `imagery_id`'s footprint from a decoded Elevation ancestor already in
+  // the map. Does not start HTTP. Ready-but-undecoded ancestors get `kick_decode_` for later
+  // frames. Writes `out_source` when true.
+  bool               peek_elevation_height_range(const geo::Tile_id& imagery_id, double& out_min_m, double& out_max_m,
+                                                 geo::Tile_id& out_source);
   void               request(const Tile_key& key);
   // Keep an entry out of LRU eviction while GPU tiles still sample it (elevation grids).
   void               pin(const Tile_key& key);
@@ -160,4 +165,8 @@ geo::Tile_id elevation_request_id(const geo::Tile_id& imagery_id, float lod_mult
 constexpr int c_elevation_mesh_res_at_match = 16;
 constexpr int c_elevation_mesh_res_min      = 4;
 int           elevation_mesh_res(const geo::Tile_id& imagery_id, const geo::Tile_id& elevation_id);
+
+// Min/max finite height in the UV rectangle of an elevation grid (v=0 north). False if empty / all no-data.
+bool elevation_uv_height_range(const Elevation_tile& elev, const geo::Tile_uv_rect& uv, double& out_min_m,
+                               double& out_max_m);
 } // namespace tiles

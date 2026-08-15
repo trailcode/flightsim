@@ -176,10 +176,43 @@ TEST(Globe, TileObbHasExtent)
 
 TEST(Globe, TileObbSeaLevelIsThin)
 {
+  globe::set_unmeshed_obb_height_pad(false, nullptr);
   // Fine tiles have little sphere curvature; without a mesh they are not padded to Terrain3D max.
   const globe::Tile_obb obb = globe::make_tile_obb({14, 100, 100});
   EXPECT_GT(obb.half.z, 0.0);
   EXPECT_LT(obb.half.z, 200.0);
+}
+
+TEST(Globe, TileObbUnmeshedPadKeepsHorizontalExtent)
+{
+  const geo::Tile_id id{14, 104, 104};
+  globe::set_unmeshed_obb_height_pad(false, nullptr);
+  const globe::Tile_obb sea = globe::make_tile_obb(id);
+
+  globe::set_unmeshed_obb_height_pad(true, nullptr);
+  const globe::Tile_obb pad = globe::make_tile_obb(id);
+  EXPECT_NEAR(pad.half.x, sea.half.x, 1.0);
+  EXPECT_NEAR(pad.half.y, sea.half.y, 1.0);
+  EXPECT_GT(pad.half.z, 4000.0);
+  EXPECT_LT(pad.half.z, 5000.0);
+  EXPECT_NEAR(pad.height_min_m, geo::c_terrain_height_min_m, 1e-9);
+  EXPECT_NEAR(pad.height_max_m, geo::c_terrain_height_max_m, 1e-9);
+  globe::set_unmeshed_obb_height_pad(false, nullptr);
+}
+
+TEST(Tiles, ElevationUvHeightRange)
+{
+  tiles::Elevation_tile elev;
+  elev.width     = 2;
+  elev.height    = 2;
+  elev.no_data   = -9999.0f;
+  elev.heights_m = {10.f, 40.f, 20.f, -9999.0f};
+
+  double min_m = 0.0;
+  double max_m = 0.0;
+  ASSERT_TRUE(tiles::elevation_uv_height_range(elev, {}, min_m, max_m));
+  EXPECT_NEAR(min_m, 10.0, 1e-6);
+  EXPECT_NEAR(max_m, 40.0, 1e-6);
 }
 
 TEST(Globe, TileObbFitsMeshHeight)

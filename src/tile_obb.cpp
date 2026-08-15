@@ -3,10 +3,13 @@
 #include "mesh_terrain.h"
 #include "constants.h"
 #include "ecef.h"
+#include "tile_cache.h"
 
 #include <algorithm>
 #include <cmath>
 #include <unordered_map>
+#include <unordered_set>
+#include <vector>
 
 namespace globe
 {
@@ -16,7 +19,13 @@ struct Cached_obb
 {
   Tile_obb obb;
   bool     from_mesh = false;
+  double   h_min     = 0.0;
+  double   h_max     = 0.0;
 };
+
+bool              s_unmeshed_height_pad = false;
+tiles::Tile_cache* s_elev_cache          = nullptr;
+std::unordered_set<geo::Tile_id, geo::Tile_id_hash> s_obb_elev_used;
 
 std::unordered_map<geo::Tile_id, Cached_obb, geo::Tile_id_hash>& obb_cache_()
 {
@@ -88,7 +97,28 @@ void accumulate_local_(const Tile_obb& obb, const glm::dvec3& p, glm::dvec3& loc
   local_max = glm::max(local_max, l);
 }
 
-Tile_obb make_sea_level_obb_(const geo::Tile_id& id)
+void unmeshed_height_range_(const geo::Tile_id& id, double& h_min, double& h_max)
+{
+  h_min = 0.0;
+  h_max = 0.0;
+  if (!s_unmeshed_height_pad)
+    return;
+
+  if (s_elev_cache)
+  {
+    geo::Tile_id source{};
+    if (s_elev_cache->peek_elevation_height_range(id, h_min, h_max, source))
+    {
+      s_obb_elev_used.insert(source);
+      return;
+    }
+  }
+
+  h_min = geo::c_terrain_height_min_m;
+  h_max = geo::c_terrain_height_max_m;
+}
+
+Tile_obb make_unmeshed_obb_(const geo::Tile_id& id, double h_min, double h_max)
 {
   Tile_obb obb;
   init_obb_axes_(id, obb);
@@ -106,6 +136,11 @@ Tile_obb make_sea_level_obb_(const geo::Tile_id& id)
     accumulate_local_(obb, samples[i], local_min, local_max);
   }
 
+  // ENU-Z only so half.x / half.y (imagery SSE) stay the sea-level footprint.
+  local_min.z += h_min;
+  local_max.z += h_max;
+  obb.height_min_m = h_min;
+  obb.height_max_m = h_max;
   finish_obb_(obb, local_min, local_max);
   return obb;
 }
@@ -125,21 +160,51 @@ Tile_obb make_mesh_obb_(const geo::Tile_id& id, const tiles::Mesh_terrain& mesh)
     accumulate_local_(obb, p, local_min, local_max);
   }
 
+  obb.height_min_m = local_min.z;
+  obb.height_max_m = local_max.z;
   finish_obb_(obb, local_min, local_max);
   return obb;
 }
 } // namespace
 
+void set_unmeshed_obb_height_pad(bool enabled, tiles::Tile_cache* cache)
+{
+  s_unmeshed_height_pad = enabled;
+  if (!enabled)
+    s_elev_cache = nullptr;
+  else
+    s_elev_cache = cache;
+}
+
+void begin_unmeshed_obb_height_frame()
+{
+  s_obb_elev_used.clear();
+}
+
+std::vector<geo::Tile_id> take_unmeshed_obb_elevation_ids()
+{
+  std::vector<geo::Tile_id> ids(s_obb_elev_used.begin(), s_obb_elev_used.end());
+  s_obb_elev_used.clear();
+  return ids;
+}
+
 Tile_obb make_tile_obb(const geo::Tile_id& id)
 {
   auto& cache = obb_cache_();
   auto  it    = cache.find(id);
-  if (it != cache.end())
+  if (it != cache.end() && it->second.from_mesh)
+    return it->second.obb;
+
+  double h_min = 0.0;
+  double h_max = 0.0;
+  unmeshed_height_range_(id, h_min, h_max);
+
+  if (it != cache.end() && !it->second.from_mesh && it->second.h_min == h_min && it->second.h_max == h_max)
     return it->second.obb;
 
   evict_sea_level_obbs_if_full_(cache);
-  Tile_obb obb = make_sea_level_obb_(id);
-  cache.emplace(id, Cached_obb{obb, false});
+  Tile_obb obb = make_unmeshed_obb_(id, h_min, h_max);
+  cache[id]    = Cached_obb{obb, false, h_min, h_max};
   return obb;
 }
 
@@ -153,7 +218,7 @@ void set_tile_obb_from_mesh(const geo::Tile_id& id, const tiles::Mesh_terrain& m
   if (it == cache.end())
     evict_sea_level_obbs_if_full_(cache);
 
-  cache[id] = Cached_obb{make_mesh_obb_(id, mesh), true};
+  cache[id] = Cached_obb{make_mesh_obb_(id, mesh), true, 0.0, 0.0};
 }
 
 glm::dvec3 tile_obb_closest_point(const Tile_obb& obb, const glm::dvec3& p)
@@ -285,49 +350,59 @@ bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm
       return false;
   }
 
-  const double eye_dist = glm::length(tile_obb_closest_point(obb, eye_ecef) - eye_ecef);
-  const double tile_r   = std::max(obb.half.x, std::max(obb.half.y, obb.half.z));
-  const double alt_m    = std::max(1.0, glm::length(eye_ecef) - geo::c_earth_radius);
+  const double alt_m = std::max(1.0, glm::length(eye_ecef) - geo::c_earth_radius);
+
+  const glm::dvec3 d(glm::dot(eye_ecef - obb.center, obb.axis[0]), glm::dot(eye_ecef - obb.center, obb.axis[1]),
+                     glm::dot(eye_ecef - obb.center, obb.axis[2]));
+  const double     qx         = std::clamp(d.x, -obb.half.x, obb.half.x);
+  const double     qy         = std::clamp(d.y, -obb.half.y, obb.half.y);
+  const double     horiz_dist = std::hypot(d.x - qx, d.y - qy);
+  const double     horiz_r    = std::max(obb.half.x, obb.half.y);
 
   // Close-up / underfoot: surface samples often straddle the near plane or sit behind the eye
-  // when tilted. After side-plane broadphase passes, keep the tile.
-  if (eye_dist <= std::max(tile_r * 1.5, alt_m * 2.0))
+  // when tilted. Use the plan-view radius so a tall height pad does not keep off-screen tiles.
+  if (horiz_dist <= std::max(horiz_r * 1.5, alt_m * 2.0))
     return true;
 
-  // Narrowphase: project sea-level surface samples; require NDC AABB overlap with the viewport.
+  // Narrowphase: project surface samples at the OBB height range; require NDC AABB overlap.
   constexpr double c_uvs[5][2] = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}, {0.5, 0.5}};
-  bool             any_front = false;
+  const double     heights[2]  = {obb.height_min_m, obb.height_max_m};
+  const int        n_h         = (obb.height_min_m == obb.height_max_m) ? 1 : 2;
+  bool             any_front   = false;
   double           min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
 
-  for (const auto& uv : c_uvs)
+  for (int ih = 0; ih < n_h; ++ih)
   {
-    double lon = 0.0, lat = 0.0;
-    geo::tile_uv_to_lon_lat(id, uv[0], uv[1], lon, lat);
-    const glm::dvec3 p    = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, 0.0});
-    const glm::dvec4 clip = view_proj * glm::dvec4(p, 1.0);
-    if (clip.w <= 1e-9)
-      continue;
+    for (const auto& uv : c_uvs)
+    {
+      double lon = 0.0, lat = 0.0;
+      geo::tile_uv_to_lon_lat(id, uv[0], uv[1], lon, lat);
+      const glm::dvec3 p    = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, heights[ih]});
+      const glm::dvec4 clip = view_proj * glm::dvec4(p, 1.0);
+      if (clip.w <= 1e-9)
+        continue;
 
-    const double inv_w = 1.0 / clip.w;
-    const double ndc_x = clip.x * inv_w;
-    const double ndc_y = clip.y * inv_w;
-    if (!any_front)
-    {
-      min_x = max_x = ndc_x;
-      min_y = max_y = ndc_y;
-      any_front     = true;
-    }
-    else
-    {
-      min_x = std::min(min_x, ndc_x);
-      max_x = std::max(max_x, ndc_x);
-      min_y = std::min(min_y, ndc_y);
-      max_y = std::max(max_y, ndc_y);
+      const double inv_w = 1.0 / clip.w;
+      const double ndc_x = clip.x * inv_w;
+      const double ndc_y = clip.y * inv_w;
+      if (!any_front)
+      {
+        min_x     = max_x = ndc_x;
+        min_y     = max_y = ndc_y;
+        any_front = true;
+      }
+      else
+      {
+        min_x = std::min(min_x, ndc_x);
+        max_x = std::max(max_x, ndc_x);
+        min_y = std::min(min_y, ndc_y);
+        max_y = std::max(max_y, ndc_y);
+      }
     }
   }
 
   if (!any_front)
-    return eye_dist <= tile_r * 2.0;
+    return horiz_dist <= horiz_r * 2.0;
 
   constexpr double c_margin = 0.15;
   return max_x >= -1.0 - c_margin && min_x <= 1.0 + c_margin && max_y >= -1.0 - c_margin &&

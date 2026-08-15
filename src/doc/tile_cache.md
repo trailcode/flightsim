@@ -22,6 +22,8 @@ Esri World Imagery often returns HTTP 200 with a gray JPEG ("Map data not yet av
 
 `try_get` returns Ready data only (may kick a fetch); used less often than `find_render_source` on the draw path.
 
+`peek_elevation_height_range(imagery_id, ...)` walks Elevation ancestors already in the map (no new HTTP). Ready-but-undecoded grids get `kick_decode_`. The first decoded ancestor with finite heights in `tile_uv_rect_in_ancestor` wins. `elevation_uv_height_range` is the grid scan (skips `no_data` / non-finite). The globe renderer uses this to pad unmeshed OBBs and pins those source keys for the frame.
+
 ## Frame stamp / eviction / cancel
 
 - `poll()` increments `m_frame`, drains `Http_client` completions, then `Job_cpu::poll()`.

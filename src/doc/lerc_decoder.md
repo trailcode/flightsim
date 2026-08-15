@@ -22,4 +22,4 @@ File naming note: convention prefers `decoder_lerc` over `lerc_decoder` for new 
 - [mesh_terrain.md](mesh_terrain.md)
 - [tile_cache.md](tile_cache.md)
 - [globe_renderer.md](globe_renderer.md)
-- [tile_obb.md](tile_obb.md) -- OBB up-extent padded for Terrain3D height range
+- [tile_obb.md](tile_obb.md) -- unmeshed OBB ENU-Z from elevation height range (Terrain3D fallback)

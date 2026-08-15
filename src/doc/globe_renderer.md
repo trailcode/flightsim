@@ -23,10 +23,11 @@ Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU t
 ## `update(cam)`
 
 1. `m_imagery.poll()` -- frame stamp, HTTP completions, CPU decode/mesh `done` callbacks.
-2. Build `Tile_select_params` (view-proj, viewport, LoD multiplier, `max_z` from current basemap).
-3. `select_tiles` -> `m_visible` (or keep locked set).
-4. For each visible id: `find_render_source` Imagery (and Elevation when **Apply elevation** is on; Ready **and decoded**) -> queue GPU rebuilds. Missing imagery first, then upgrades, at most `c_max_new_gpu_tiles_per_frame` (16) `rebuild_tile_` calls; the rest wait until the next frame. Decode and mesh builds run on `Job_cpu`; this thread uploads textures and applies finished meshes.
-5. `evict_invisible_` (LRU among tiles not in `m_visible` and not ancestor fallbacks, until the GPU map is at the cap); `build_draw_list_` (`gpu_draw_ids`); `stitch_tile_normals_`; `compute_near_far_`; `cancel_unneeded_downloads`.
+2. If **Apply elevation**: `set_unmeshed_obb_height_pad` + prefetch a 3x3 Elevation atlas at z8 around the eye nadir (pins those keys). Else pad off (thin sea-level unmeshed boxes).
+3. Build `Tile_select_params` (view-proj, viewport, LoD multiplier, `max_z` from current basemap).
+4. `select_tiles` -> `m_visible` (or keep locked set). Unmeshed OBBs use ancestor elevation height range when decoded, else Terrain3D min/max.
+5. For each visible id: `find_render_source` Imagery (and Elevation when **Apply elevation** is on; Ready **and decoded**) -> queue GPU rebuilds. Missing imagery first, then upgrades, at most `c_max_new_gpu_tiles_per_frame` (16) `rebuild_tile_` calls; the rest wait until the next frame. Decode and mesh builds run on `Job_cpu`; this thread uploads textures and applies finished meshes.
+6. `evict_invisible_` (LRU among tiles not in `m_visible` and not ancestor fallbacks, until the GPU map is at the cap); `build_draw_list_` (`gpu_draw_ids`); `stitch_tile_normals_`; `compute_near_far_`; pin Elevation grids used for unmeshed OBB heights; `cancel_unneeded_downloads`.
 
 ## `rebuild_tile_`
 
@@ -50,7 +51,7 @@ Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is o
 
 **Sun angle** (default 330 deg): directional light rotating about Earth's +Z. 0 deg is ECEF +X (lon 0). Terrain normals are area-weighted averages of connected triangles, including neighbor tiles and coarser parent fallbacks; they update when that set changes.
 
-Tile OBBs start as sea-level boxes and are refit to each GPU mesh on build/rebuild. Near is `min(OBB support along the look direction, 2% of altitude)` so a tilted camera does not clip a tile face that sits closer than any corner (including mid-screen ridges whose Euclidean closest point is behind the camera). Back-face cull is off so a camera under the mesh still draws.
+Tile OBBs start as sea-level footprints with ENU-Z padded by a height range (decoded ancestor Elevation, else Terrain3D -500..9000 m) while **Apply elevation** is on, then are refit to each GPU mesh on build/rebuild. Imagery SSE stays on the horizontal footprint. Near is `min(OBB support along the look direction, 2% of altitude)` so a tilted camera does not clip a tile face that sits closer than any corner (including mid-screen ridges whose Euclidean closest point is behind the camera). Back-face cull is off so a camera under the mesh still draws.
 
 ## Related
 

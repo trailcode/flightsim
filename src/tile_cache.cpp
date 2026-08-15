@@ -2,6 +2,7 @@
 
 #include "decoder_imagery.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <memory>
@@ -14,6 +15,86 @@ namespace
 constexpr const char* c_elevation_base =
     "https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer/tile";
 } // namespace
+
+bool elevation_uv_height_range(const Elevation_tile& elev, const geo::Tile_uv_rect& uv, double& out_min_m,
+                               double& out_max_m)
+{
+  if (elev.width < 1 || elev.height < 1)
+    return false;
+
+  const int w = elev.width;
+  const int h = elev.height;
+  if (static_cast<int>(elev.heights_m.size()) < w * h)
+    return false;
+
+  const double u0 = std::clamp(uv.u_offset, 0.0, 1.0);
+  const double v0 = std::clamp(uv.v_offset, 0.0, 1.0);
+  const double u1 = std::clamp(uv.u_offset + uv.uv_scale, 0.0, 1.0);
+  const double v1 = std::clamp(uv.v_offset + uv.uv_scale, 0.0, 1.0);
+
+  auto col = [w](double u)
+  {
+    if (w == 1)
+      return 0;
+    return std::clamp(static_cast<int>(std::floor(u * static_cast<double>(w - 1))), 0, w - 1);
+  };
+  auto row = [h](double v)
+  {
+    if (h == 1)
+      return 0;
+    return std::clamp(static_cast<int>(std::floor(v * static_cast<double>(h - 1))), 0, h - 1);
+  };
+  auto col_ceil = [w](double u)
+  {
+    if (w == 1)
+      return 0;
+    return std::clamp(static_cast<int>(std::ceil(u * static_cast<double>(w - 1))), 0, w - 1);
+  };
+  auto row_ceil = [h](double v)
+  {
+    if (h == 1)
+      return 0;
+    return std::clamp(static_cast<int>(std::ceil(v * static_cast<double>(h - 1))), 0, h - 1);
+  };
+
+  const int x0 = std::min(col(u0), col_ceil(u0));
+  const int x1 = std::max(col(u1), col_ceil(u1));
+  const int y0 = std::min(row(v0), row_ceil(v0));
+  const int y1 = std::max(row(v1), row_ceil(v1));
+
+  bool   any = false;
+  double mn  = 0.0;
+  double mx  = 0.0;
+  for (int y = y0; y <= y1; ++y)
+  {
+    for (int x = x0; x <= x1; ++x)
+    {
+      const float s = elev.heights_m[static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
+                                     static_cast<std::size_t>(x)];
+      if (!std::isfinite(s) || s == elev.no_data)
+        continue;
+
+      if (!any)
+      {
+        mn  = static_cast<double>(s);
+        mx  = mn;
+        any = true;
+      }
+      else
+      {
+        mn = std::min(mn, static_cast<double>(s));
+        mx = std::max(mx, static_cast<double>(s));
+      }
+    }
+  }
+
+  if (!any)
+    return false;
+
+  out_min_m = mn;
+  out_max_m = mx;
+  return true;
+}
 
 geo::Tile_id elevation_request_id(const geo::Tile_id& imagery_id, float lod_multiplier)
 {
@@ -305,6 +386,39 @@ Tile_render_source Tile_cache::find_render_source(const Tile_key& key)
     request(Tile_key{key.layer, geo::parent_tile(key.id)});
 
   return out;
+}
+
+bool Tile_cache::peek_elevation_height_range(const geo::Tile_id& imagery_id, double& out_min_m, double& out_max_m,
+                                             geo::Tile_id& out_source)
+{
+  geo::Tile_id id = imagery_id;
+  while (id.z > c_elevation_max_z)
+    id = geo::parent_tile(id);
+
+  while (true)
+  {
+    const Tile_key key{Tile_layer::Elevation, id};
+    if (Tile_data* data = peek_ready_(key))
+    {
+      kick_decode_(key);
+      if (elevation_decoded_(*data))
+      {
+        const geo::Tile_uv_rect uv = geo::tile_uv_rect_in_ancestor(imagery_id, id);
+        if (elevation_uv_height_range(*data->decoded_elev, uv, out_min_m, out_max_m))
+        {
+          out_source = id;
+          return true;
+        }
+      }
+    }
+
+    if (id.z == 0)
+      break;
+    else
+      id = geo::parent_tile(id);
+  }
+
+  return false;
 }
 
 void Tile_cache::on_http_(Tile_key key, Http_response resp)
