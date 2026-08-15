@@ -2,7 +2,10 @@
 
 #include "decoder_imagery.h"
 
+#include <algorithm>
+#include <cmath>
 #include <cstdio>
+#include <memory>
 #include <utility>
 
 namespace tiles
@@ -12,6 +15,126 @@ namespace
 constexpr const char* c_elevation_base =
     "https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer/tile";
 } // namespace
+
+bool elevation_uv_height_range(const Elevation_tile& elev, const geo::Tile_uv_rect& uv, double& out_min_m,
+                               double& out_max_m)
+{
+  if (elev.width < 1 || elev.height < 1)
+    return false;
+
+  const int w = elev.width;
+  const int h = elev.height;
+  if (static_cast<int>(elev.heights_m.size()) < w * h)
+    return false;
+
+  const double u0 = std::clamp(uv.u_offset, 0.0, 1.0);
+  const double v0 = std::clamp(uv.v_offset, 0.0, 1.0);
+  const double u1 = std::clamp(uv.u_offset + uv.uv_scale, 0.0, 1.0);
+  const double v1 = std::clamp(uv.v_offset + uv.uv_scale, 0.0, 1.0);
+
+  auto col = [w](double u)
+  {
+    if (w == 1)
+      return 0;
+    return std::clamp(static_cast<int>(std::floor(u * static_cast<double>(w - 1))), 0, w - 1);
+  };
+  auto row = [h](double v)
+  {
+    if (h == 1)
+      return 0;
+    return std::clamp(static_cast<int>(std::floor(v * static_cast<double>(h - 1))), 0, h - 1);
+  };
+  auto col_ceil = [w](double u)
+  {
+    if (w == 1)
+      return 0;
+    return std::clamp(static_cast<int>(std::ceil(u * static_cast<double>(w - 1))), 0, w - 1);
+  };
+  auto row_ceil = [h](double v)
+  {
+    if (h == 1)
+      return 0;
+    return std::clamp(static_cast<int>(std::ceil(v * static_cast<double>(h - 1))), 0, h - 1);
+  };
+
+  const int x0 = std::min(col(u0), col_ceil(u0));
+  const int x1 = std::max(col(u1), col_ceil(u1));
+  const int y0 = std::min(row(v0), row_ceil(v0));
+  const int y1 = std::max(row(v1), row_ceil(v1));
+
+  bool   any = false;
+  double mn  = 0.0;
+  double mx  = 0.0;
+  for (int y = y0; y <= y1; ++y)
+  {
+    for (int x = x0; x <= x1; ++x)
+    {
+      const float s = elev.heights_m[static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
+                                     static_cast<std::size_t>(x)];
+      if (!std::isfinite(s) || s == elev.no_data)
+        continue;
+
+      if (!any)
+      {
+        mn  = static_cast<double>(s);
+        mx  = mn;
+        any = true;
+      }
+      else
+      {
+        mn = std::min(mn, static_cast<double>(s));
+        mx = std::max(mx, static_cast<double>(s));
+      }
+    }
+  }
+
+  if (!any)
+    return false;
+
+  out_min_m = mn;
+  out_max_m = mx;
+  return true;
+}
+
+geo::Tile_id elevation_request_id(const geo::Tile_id& imagery_id, float lod_multiplier)
+{
+  geo::Tile_id e = imagery_id;
+  while (e.z > c_elevation_max_z)
+    e = geo::parent_tile(e);
+
+  double mul = static_cast<double>(lod_multiplier);
+  if (mul < 0.05)
+    mul = 0.05;
+
+  int drop = 0;
+  if (mul < 1.0)
+    drop = static_cast<int>(std::lround(std::log2(1.0 / mul)));
+
+  int target_z = e.z - drop;
+  if (target_z < 0)
+    target_z = 0;
+
+  while (e.z > target_z)
+    e = geo::parent_tile(e);
+  return e;
+}
+
+int elevation_mesh_res(const geo::Tile_id& imagery_id, const geo::Tile_id& elevation_id)
+{
+  int dz = imagery_id.z - elevation_id.z;
+  if (dz < 0)
+    dz = 0;
+
+  int res = c_elevation_mesh_res_at_match;
+  while (dz > 0 && res > c_elevation_mesh_res_min)
+  {
+    res /= 2;
+    --dz;
+  }
+  if (res < c_elevation_mesh_res_min)
+    res = c_elevation_mesh_res_min;
+  return res;
+}
 
 Tile_cache::Tile_cache(Http_client& http, std::size_t capacity)
   : m_http(http)
@@ -80,6 +203,40 @@ void Tile_cache::touch_(Tile_data& data)
   data.last_used = m_frame;
 }
 
+void Tile_cache::pin(const Tile_key& key)
+{
+  auto it = m_map.find(key);
+  if (it == m_map.end())
+    return;
+  else
+    ++it->second.pin_count;
+}
+
+void Tile_cache::unpin(const Tile_key& key)
+{
+  auto it = m_map.find(key);
+  if (it == m_map.end())
+    return;
+  if (it->second.pin_count == 0)
+    return;
+  else
+    --it->second.pin_count;
+}
+
+bool Tile_cache::contains(const Tile_key& key) const
+{
+  return m_map.find(key) != m_map.end();
+}
+
+int Tile_cache::pin_count(const Tile_key& key) const
+{
+  auto it = m_map.find(key);
+  if (it == m_map.end())
+    return 0;
+  else
+    return it->second.pin_count;
+}
+
 void Tile_cache::cancel_http_(Tile_data& data)
 {
   if (data.http_id == 0)
@@ -103,6 +260,10 @@ void Tile_cache::evict_()
 
     for (auto it = m_map.begin(); it != m_map.end(); ++it)
     {
+      if (it->second.pin_count > 0)
+        continue;
+      if (it->second.img_decode_pending || it->second.elev_decode_pending)
+        continue;
       if (victim == m_map.end() || it->second.last_used < best_age)
       {
         victim   = it;
@@ -179,20 +340,30 @@ Tile_render_source Tile_cache::find_render_source(const Tile_key& key)
   out.request_id = key.id;
   out.source_id  = key.id;
 
-  // Always pull the desired tile; refine when it arrives. Failed (including Esri's
-  // "Map data not yet available" JPEG) is not Ready, so ancestors are used instead.
   request(key);
+
+  auto usable = [&](const Tile_key& k, Tile_data* data) -> bool
+  {
+    if (!data)
+      return false;
+    kick_decode_(k);
+    if (k.layer == Tile_layer::Imagery)
+      return imagery_decoded_(*data);
+    return elevation_decoded_(*data);
+  };
 
   if (Tile_data* exact = peek_ready_(key))
   {
-    out.data        = exact;
-    out.source_id   = key.id;
-    out.uv          = {};
-    out.is_fallback = false;
-    return out;
+    if (usable(key, exact))
+    {
+      out.data        = exact;
+      out.source_id   = key.id;
+      out.uv          = {};
+      out.is_fallback = false;
+      return out;
+    }
   }
 
-  // Walk ancestors for a Ready stand-in (blurry but covers the mesh).
   geo::Tile_id id = key.id;
   while (id.z > 0)
   {
@@ -200,19 +371,54 @@ Tile_render_source Tile_cache::find_render_source(const Tile_key& key)
     Tile_key parent_key{key.layer, id};
     if (Tile_data* parent = peek_ready_(parent_key))
     {
-      out.data        = parent;
-      out.source_id   = id;
-      out.uv          = geo::tile_uv_rect_in_ancestor(key.id, id);
-      out.is_fallback = true;
-      return out;
+      if (usable(parent_key, parent))
+      {
+        out.data        = parent;
+        out.source_id   = id;
+        out.uv          = geo::tile_uv_rect_in_ancestor(key.id, id);
+        out.is_fallback = true;
+        return out;
+      }
     }
   }
 
-  // Cold start: kick the parent so the next frames can fall back sooner.
   if (key.id.z > 0)
     request(Tile_key{key.layer, geo::parent_tile(key.id)});
 
   return out;
+}
+
+bool Tile_cache::peek_elevation_height_range(const geo::Tile_id& imagery_id, double& out_min_m, double& out_max_m,
+                                             geo::Tile_id& out_source)
+{
+  geo::Tile_id id = imagery_id;
+  while (id.z > c_elevation_max_z)
+    id = geo::parent_tile(id);
+
+  while (true)
+  {
+    const Tile_key key{Tile_layer::Elevation, id};
+    if (Tile_data* data = peek_ready_(key))
+    {
+      kick_decode_(key);
+      if (elevation_decoded_(*data))
+      {
+        const geo::Tile_uv_rect uv = geo::tile_uv_rect_in_ancestor(imagery_id, id);
+        if (elevation_uv_height_range(*data->decoded_elev, uv, out_min_m, out_max_m))
+        {
+          out_source = id;
+          return true;
+        }
+      }
+    }
+
+    if (id.z == 0)
+      break;
+    else
+      id = geo::parent_tile(id);
+  }
+
+  return false;
 }
 
 void Tile_cache::on_http_(Tile_key key, Http_response resp)
@@ -229,6 +435,13 @@ void Tile_cache::on_http_(Tile_key key, Http_response resp)
     return;
   }
 
+  it->second.decoded_elev        = {};
+  it->second.elev_decode_failed  = false;
+  it->second.elev_decode_pending = false;
+  it->second.decoded_img         = {};
+  it->second.img_decode_failed   = false;
+  it->second.img_decode_pending  = false;
+
   if (resp.status == 200 && !resp.body.empty() && resp.error.empty())
   {
     if (key.layer == Tile_layer::Imagery && is_no_data_imagery(resp.body.data(), resp.body.size()))
@@ -240,6 +453,7 @@ void Tile_cache::on_http_(Tile_key key, Http_response resp)
     {
       it->second.status = Tile_status::Ready;
       it->second.bytes  = std::move(resp.body);
+      kick_decode_(key);
     }
   }
   else
@@ -256,6 +470,100 @@ void Tile_cache::poll()
   if (m_frame == 0)
     m_frame = 1;
   m_http.poll();
+  m_jobs.poll();
+}
+
+bool Tile_cache::imagery_decoded_(const Tile_data& d) const
+{
+  return !d.decoded_img.rgba.empty();
+}
+
+bool Tile_cache::elevation_decoded_(const Tile_data& d) const
+{
+  return d.decoded_elev && !d.decoded_elev->heights_m.empty();
+}
+
+void Tile_cache::kick_decode_(const Tile_key& key)
+{
+  auto it = m_map.find(key);
+  if (it == m_map.end() || it->second.status != Tile_status::Ready)
+    return;
+
+  Tile_data& d = it->second;
+  if (key.layer == Tile_layer::Imagery)
+  {
+    if (d.img_decode_failed || d.img_decode_pending || imagery_decoded_(d))
+      return;
+
+    d.img_decode_pending = true;
+    ++d.decode_gen;
+    const std::uint64_t gen = d.decode_gen;
+    auto                bytes = d.bytes;
+    auto                out   = std::make_shared<Image_rgba>();
+    auto                failed = std::make_shared<bool>(false);
+
+    m_jobs.submit(
+        [bytes = std::move(bytes), out, failed]()
+        {
+          std::string err;
+          if (!decode_image_rgba(bytes.data(), bytes.size(), *out, err) || out->width <= 0)
+          {
+            *failed = true;
+            *out    = {};
+          }
+        },
+        [this, key, gen, out, failed]()
+        {
+          auto jt = m_map.find(key);
+          if (jt == m_map.end() || jt->second.decode_gen != gen)
+            return;
+          jt->second.img_decode_pending = false;
+          if (*failed)
+          {
+            jt->second.img_decode_failed = true;
+            jt->second.decoded_img       = {};
+          }
+          else
+            jt->second.decoded_img = std::move(*out);
+        });
+  }
+  else
+  {
+    if (d.elev_decode_failed || d.elev_decode_pending || elevation_decoded_(d))
+      return;
+
+    d.elev_decode_pending = true;
+    ++d.decode_gen;
+    const std::uint64_t gen = d.decode_gen;
+    auto                bytes = d.bytes;
+    auto                out   = std::make_shared<Elevation_tile>();
+    auto                failed = std::make_shared<bool>(false);
+
+    m_jobs.submit(
+        [bytes = std::move(bytes), out, failed]()
+        {
+          std::string err;
+          if (!decode_lerc_elevation(bytes.data(), bytes.size(), *out, err) || out->heights_m.empty())
+          {
+            *failed = true;
+            *out    = {};
+          }
+        },
+        [this, key, gen, out, failed]()
+        {
+          auto jt = m_map.find(key);
+          if (jt == m_map.end() || jt->second.decode_gen != gen)
+            return;
+          jt->second.elev_decode_pending = false;
+          if (*failed)
+          {
+            jt->second.elev_decode_failed = true;
+            jt->second.decoded_elev       = {};
+          }
+          else
+            jt->second.decoded_elev = std::move(out);
+        });
+  }
 }
 
 void Tile_cache::cancel_unneeded_downloads()
@@ -276,6 +584,7 @@ void Tile_cache::cancel_unneeded_downloads()
 
 void Tile_cache::clear()
 {
+  m_jobs.bump_epoch();
   for (auto& kv : m_map)
     cancel_http_(kv.second);
   m_map.clear();

@@ -59,6 +59,8 @@ void glfw_error_callback_(int error, const char* description);
 void resize_surface_(int width, int height);
 bool init_wgpu_(GLFWwindow* window);
 std::vector<tiles::Basemap_def> load_basemaps_or_default_();
+bool pick_surface_(camera::Globe_camera& cam, globe::Globe_renderer& renderer, double x, double y, double vw, double vh,
+                   glm::dvec3& hit);
 #ifndef __EMSCRIPTEN__
 WGPUSurface create_wgpu_surface_(const WGPUInstance& instance, GLFWwindow* window);
 #endif
@@ -267,7 +269,7 @@ int main(int argc, char** argv)
       ImGui::EndMainMenuBar();
     }
 
-    // LMB arcball; RMB tilt/spin; scroll or MMB-drag zoom about cursor pick.
+    // LMB pan (arcball); RMB tilt/spin; scroll or MMB-drag zoom. Mesh pick at press / scroll.
     if (!io.WantCaptureMouse)
     {
       const float vw = io.DisplaySize.x > 1.0f ? io.DisplaySize.x : 1.0f;
@@ -275,24 +277,35 @@ int main(int argc, char** argv)
 
       if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
       {
+        const ImVec2 p = ImGui::GetMousePos();
+        glm::dvec3   hit;
+        if (pick_surface_(camera, renderer, p.x, p.y, vw, vh, hit))
+          camera.begin_arcball_at(hit);
+        else
+          camera.begin_arcball();
         arcball_dragging = true;
         tilt_dragging    = false;
         zoom_dragging    = false;
         camera.end_tilt();
         camera.end_zoom();
-        arcball_prev = ImGui::GetMousePos();
+        arcball_prev = p;
       }
       if (ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+      {
         arcball_dragging = false;
+        camera.end_arcball();
+      }
 
       if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
       {
         const ImVec2 p = ImGui::GetMousePos();
-        if (camera.begin_tilt(p.x, p.y, vw, vh))
+        glm::dvec3   hit;
+        if (pick_surface_(camera, renderer, p.x, p.y, vw, vh, hit) && camera.begin_tilt_at(hit))
         {
           tilt_dragging    = true;
           arcball_dragging = false;
           zoom_dragging    = false;
+          camera.end_arcball();
           camera.end_zoom();
           tilt_prev = p;
         }
@@ -306,10 +319,15 @@ int main(int argc, char** argv)
       if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
       {
         const ImVec2 p = ImGui::GetMousePos();
-        camera.begin_zoom(p.x, p.y, vw, vh);
+        glm::dvec3   hit;
+        if (pick_surface_(camera, renderer, p.x, p.y, vw, vh, hit))
+          camera.begin_zoom_at(p.x, p.y, vw, vh, hit);
+        else
+          camera.begin_zoom(p.x, p.y, vw, vh);
         zoom_dragging    = true;
         arcball_dragging = false;
         tilt_dragging    = false;
+        camera.end_arcball();
         camera.end_tilt();
       }
       if (ImGui::IsMouseReleased(ImGuiMouseButton_Middle))
@@ -347,7 +365,11 @@ int main(int argc, char** argv)
       if (io.MouseWheel != 0.0f)
       {
         const ImVec2 p = ImGui::GetMousePos();
-        camera.zoom(io.MouseWheel, p.x, p.y, vw, vh);
+        glm::dvec3   hit;
+        if (pick_surface_(camera, renderer, p.x, p.y, vw, vh, hit))
+          camera.zoom_about(hit, io.MouseWheel);
+        else
+          camera.zoom(io.MouseWheel, p.x, p.y, vw, vh);
       }
     }
     else
@@ -356,6 +378,7 @@ int main(int argc, char** argv)
         camera.end_tilt();
       if (zoom_dragging)
         camera.end_zoom();
+      camera.end_arcball();
       arcball_dragging = false;
       tilt_dragging    = false;
       zoom_dragging    = false;
@@ -364,7 +387,7 @@ int main(int argc, char** argv)
     renderer.update(camera);
 
     ImGui::Begin("flightsim");
-    ImGui::Text("Streaming World Imagery (sea-level sphere)");
+    ImGui::Text("Streaming World Imagery + Terrain3D elevation");
     ImGui::Text("Average %.3f ms/frame (%.1f FPS)", 1000.0f / io.Framerate, io.Framerate);
     ImGui::Text("Eye lat %.4f  lon %.4f", camera.eye_lat() * geo::c_rad_to_deg, camera.eye_lon() * geo::c_rad_to_deg);
     ImGui::Text("Alt %.0f m  tilt %.1f deg", camera.range(), camera.tilt_deg());
@@ -376,7 +399,8 @@ int main(int argc, char** argv)
     ImGui::Text("Cache %d/%d  ready %d  loading %d  failed %d  (%.1f MB)", renderer.stats().cache_entries,
                 renderer.stats().cache_capacity, renderer.stats().cache_ready, renderer.stats().cache_loading,
                 renderer.stats().cache_failed, renderer.stats().cache_ready_bytes / (1024.0 * 1024.0));
-    ImGui::Text("GPU tiles %d", renderer.stats().gpu_tiles);
+    ImGui::Text("GPU tiles %d  mesh res %d..%d quads/edge", renderer.stats().gpu_tiles,
+                renderer.stats().mesh_res_min, renderer.stats().mesh_res_max);
     ImGui::Text("Near/Far %.2f m / %.1f km", renderer.stats().near_m, renderer.stats().far_m / 1000.0);
 
     {
@@ -409,12 +433,52 @@ int main(int argc, char** argv)
     }
 
     {
+      bool apply_elev = renderer.apply_elevation();
+      if (ImGui::Checkbox("Apply elevation", &apply_elev))
+        renderer.set_apply_elevation(apply_elev);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("When off, tile meshes sit on the WGS84 sphere (no Terrain3D heights).");
+    }
+
+    {
+      float elev_lod = renderer.elevation_lod_multiplier();
+      if (!renderer.apply_elevation())
+        ImGui::BeginDisabled();
+      if (ImGui::SliderFloat("Elevation LoD multiplier", &elev_lod, 0.25f, 4.0f, "%.2f"))
+        renderer.set_elevation_lod_multiplier(elev_lod);
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip(
+            "Elevation zoom and mesh tessellation relative to imagery tiles. 1.0 = same z / 16 quads per edge "
+            "(capped at 16). Lower = coarser DEM and fewer triangles.");
+      if (!renderer.apply_elevation())
+        ImGui::EndDisabled();
+    }
+
+    {
+      float sun = renderer.sun_angle_deg();
+      if (ImGui::SliderFloat("Sun angle", &sun, 0.0f, 360.0f, "%.0f deg"))
+        renderer.set_sun_angle_deg(sun);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Sun direction around Earth's axis (0 deg = lon 0). Lights terrain from smooth vertex normals.");
+    }
+
+    {
       int workers = static_cast<int>(renderer.max_concurrent_downloads());
       if (ImGui::SliderInt("Worker threads", &workers, static_cast<int>(tiles::c_min_concurrent_tile_downloads),
                            static_cast<int>(tiles::c_max_concurrent_tile_downloads)))
         renderer.set_max_concurrent_downloads(static_cast<unsigned>(workers));
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Simultaneous tile downloads (native threads / WASM Web Workers).");
+    }
+
+    {
+      int uploads = renderer.max_gpu_uploads_per_frame();
+      if (ImGui::SliderInt("GPU uploads / frame", &uploads, globe::c_min_gpu_uploads_per_frame,
+                           globe::c_max_gpu_uploads_per_frame))
+        renderer.set_max_gpu_uploads_per_frame(uploads);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "Max new or upgraded GPU tiles (mesh/texture) per frame. Lower keeps FPS steadier; higher fills holes faster.");
     }
 
     ImGui::Separator();
@@ -431,6 +495,12 @@ int main(int argc, char** argv)
           renderer.set_debug_obb_depth_test(obb_depth);
       }
 
+      bool wireframe = renderer.debug_wireframe();
+      if (ImGui::Checkbox("Wireframe tiles", &wireframe))
+        renderer.set_debug_wireframe(wireframe);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Draw tile meshes as a grid instead of filled triangles.");
+
       bool lock_tiles = renderer.lock_tile_set();
       if (ImGui::Checkbox("Lock tile set", &lock_tiles))
         renderer.set_lock_tile_set(lock_tiles);
@@ -445,7 +515,7 @@ int main(int argc, char** argv)
     }
 
     ImGui::Separator();
-    ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom (under cursor)");
+    ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom");
     if (const tiles::Basemap_def* basemap = renderer.current_basemap())
     {
       if (basemap->attribution_url.empty())
@@ -584,6 +654,18 @@ namespace
 void glfw_error_callback_(int error, const char* description)
 {
   std::fprintf(stderr, "GLFW Error %d: %s\n", error, description);
+}
+
+bool pick_surface_(camera::Globe_camera& cam, globe::Globe_renderer& renderer, double x, double y, double vw, double vh,
+                   glm::dvec3& hit)
+{
+  glm::dvec3 origin, dir;
+  if (!cam.world_ray(x, y, vw, vh, origin, dir))
+    return false;
+
+  if (renderer.pick_terrain(origin, dir, hit))
+    return true;
+  return camera::Globe_camera::pick_sea_level(origin, dir, hit);
 }
 
 void resize_surface_(int width, int height)

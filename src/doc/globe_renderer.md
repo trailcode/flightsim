@@ -1,47 +1,62 @@
 # `globe::Globe_renderer`
 
-Developer reference for streaming XYZ imagery onto sea-level ECEF tile meshes. Owns the HTTP imagery cache, GPU tile map, WGSL pipeline, and depth buffer. Public API: [`globe_renderer.h`](../globe_renderer.h), [`globe_renderer.cpp`](../globe_renderer.cpp).
+Developer reference for streaming XYZ imagery onto ECEF tile meshes with Esri Terrain3D elevation. Owns the HTTP tile cache (imagery + elevation), GPU tile map, WGSL pipeline, and depth buffer. Public API: [`globe_renderer.h`](../globe_renderer.h), [`globe_renderer.cpp`](../globe_renderer.cpp).
 
 Maintainers: update this file when update/draw, GPU tile lifetime, or near/far policy change (see [agents/conventions/token-lean.md](../../agents/conventions/token-lean.md#developer-docs-in-srcdoc)). Overview: [architecture.md](architecture.md).
 
 ## Responsibilities
 
-| Concern      | Behavior                                                      |
-| ------------ | ------------------------------------------------------------- |
-| Selection    | Calls `select_tiles` each update (unless **Lock tile set**)   |
-| Cache / HTTP | `tiles::Tile_cache` over `tiles::Http_client` (capacity 2048) |
-| GPU tiles    | Per-id mesh, texture, UBO, bind group; evict when invisible   |
-| Color        | `tile_texture_format_()` -- sRGB texture iff swapchain is sRGB |
-| Near / far   | `compute_near_far_` from selected tile OBBs; else altitude heuristic |
-| Debug        | Draw tile OBBs; lock frustum; faint Earth sphere while locked |
+| Concern      | Behavior                                                                                          |
+| ------------ | ------------------------------------------------------------------------------------------------- |
+| Selection    | Calls `select_tiles` each update (unless **Lock tile set**)                                       |
+| Cache / HTTP | `tiles::Tile_cache` over `tiles::Http_client` (capacity 4096; Imagery + Elevation)                |
+| GPU tiles    | Per-id mesh, texture, UBO, bind group; LRU keep-alive around the view (see below)                 |
+| Color        | `tile_texture_format_()` -- sRGB texture iff swapchain is sRGB                                    |
+| Near / far   | OBB depths, near capped by altitude (close-up must not clip)                                      |
+| Lighting     | **Sun angle** about Earth's axis; Lambert from smooth vertex normals (stitched across tile edges) |
+| Debug        | Draw tile OBBs; wireframe tile meshes; lock frustum; faint Earth sphere while locked              |
 
-Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU tile count, near/far.
+`evict_invisible_` keeps GPU tiles that just left the frustum: cap is `max(128, visible*2)` up to 512, plus ancestor meshes that cover selected tiles not yet drawable. Draw uses `m_draw` from `gpu_draw_ids` (ready selected tiles, or an ancestor mesh for holes; a fallback parent suppresses its selected children so they do not overlap). When **Apply elevation** is on, a GPU tile still at sea level is treated as a hole when an ancestor mesh exists, so zoom-in keeps the parent terrain until elevation (exact or cache-fallback) is applied. When it is off, meshes are sea-level sphere grids (`build_mesh_terrain` with a null height tile) and Elevation HTTP is not requested. `rebuild_tile_` is limited to `max_gpu_uploads_per_frame` (default 16, ImGui **GPU uploads / frame**) calls per `update`: missing tiles first, then imagery/elevation upgrades; the rest wait until the next frame.
+
+Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU tile count, mesh res range, near/far.
 
 ## `update(cam)`
 
-1. `m_imagery.poll()` -- frame stamp + drain HTTP completions.
-2. Build `Tile_select_params` (view-proj, viewport, LoD multiplier, `max_z` from current basemap).
-3. `select_tiles` -> `m_visible` (or keep locked set).
-4. For each visible id: `find_render_source` -> `rebuild_tile_` when missing / imagery changed / fallback upgraded.
-5. `evict_invisible_`; `compute_near_far_`; `cancel_unneeded_downloads`.
+1. `m_imagery.poll()` -- frame stamp, HTTP completions, CPU decode/mesh `done` callbacks.
+2. If **Apply elevation**: `set_unmeshed_obb_height_pad` + prefetch a 3x3 Elevation atlas at z8 around the eye nadir (pins those keys). Else pad off (thin sea-level unmeshed boxes).
+3. Build `Tile_select_params` (view-proj, viewport, LoD multiplier, `max_z` from current basemap).
+4. `select_tiles` -> `m_visible` (or keep locked set). Unmeshed OBBs use ancestor elevation height range when decoded, else Terrain3D min/max.
+5. For each visible id: `find_render_source` Imagery (and Elevation when **Apply elevation** is on; Ready **and decoded**) -> queue GPU rebuilds. Missing imagery first, then upgrades, at most `max_gpu_uploads_per_frame` `rebuild_tile_` calls; the rest wait until the next frame. Decode and mesh builds run on `Job_cpu`; this thread uploads textures and applies finished meshes.
+6. `evict_invisible_` (LRU among tiles not in `m_visible` and not ancestor fallbacks, until the GPU map is at the cap); `build_draw_list_` (`gpu_draw_ids`); `stitch_tile_normals_`; `compute_near_far_`; pin Elevation grids used for unmeshed OBB heights; `cancel_unneeded_downloads`.
 
 ## `rebuild_tile_`
 
-1. `build_mesh_terrain(id, nullptr, m_mesh_res)` -- elevation off (`nullptr`); default `m_mesh_res = 32`.
-2. Remap UVs if imagery is an ancestor fallback.
-3. `decode_image_rgba` -> upload texture; placeholder if not ready.
-4. Create/update vertex, index, uniform buffers and bind group. Positions stay relative to an ECEF tile origin for precision; draw uses a relative-to-eye view.
+1. `find_render_source` Imagery and Elevation (decoded payloads only; undecoded Ready tiles stay invisible to the renderer until a CPU worker finishes).
+2. Elevation (skipped when **Apply elevation** is off): `Tile_data::decoded_elev` shared_ptr when present. Ancestor elevation uses `tile_uv_rect_in_ancestor` into the mesh job. The GPU tile `pin`s that Elevation cache key until it switches source or is released, so LRU cannot drop the grid children still need.
+3. `submit_cpu_mesh_` -> `build_mesh_terrain` on a worker (elevation UV remap only). New tiles: if decoded elevation is already in cache (exact or ancestor, with `tile_uv_rect_in_ancestor`), upload a cheap elevated 4-quad on this thread so they are not drawn at sea level. If elevation is not decoded yet and a parent GPU mesh exists, skip the placeholder -- `gpu_draw_ids` keeps the parent. A sea-level 4-quad is only for the first load of an area (nothing to cover the hole). Mesh UVs stay 0-1. `write_tile_mesh_` publishes a mesh-fitted OBB (`set_tile_obb_from_mesh`) so later `select_tiles` / debug draw / near-far use the real height range.
+4. Imagery pixels: reuse this tile's texture; else **borrow** the ancestor GPU texture; else upload `decoded_img` (already decoded on a worker).
+5. Bind group / UBO updates stay on the render thread.
 
 ## `draw(pass, cam, aspect)`
 
-Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is on (drawn first, very transparent); per-tile MVP in UBO; optional OBB / lock-frustum line overlays after the globe.
+Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is on (drawn first, very transparent); `m_draw` (not raw `m_visible`) so ancestor GPU tiles fill holes until children exist; per-tile MVP and imagery UV rect (`tile_uv_rect_in_ancestor` vs `imagery_source`) in the UBO so ancestor textures line up the frame the texture is bound; **Wireframe tiles** swaps the triangle pipeline for a line-list grid; optional OBB / lock-frustum line overlays after the globe; while RMB tilt or MMB zoom has a grab pivot, a yellow Phong-shaded pick marker (7px screen-space radius, depth-tested) at that point.
 
 ## Public knobs (from `main`)
 
-`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_max_concurrent_downloads`, `set_debug_draw_obbs`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
+`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_apply_elevation`, `set_elevation_lod_multiplier`, `set_sun_angle_deg`, `set_max_concurrent_downloads`, `set_max_gpu_uploads_per_frame`, `set_debug_draw_obbs`, `set_debug_wireframe`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
+
+**GPU uploads / frame** (default 16, range 1-64): max `rebuild_tile_` calls per `update` (new meshes/textures). Lower steadies frame time; higher fills holes faster after pan/zoom.
+
+**Apply elevation** (default on): Terrain3D heights on tile meshes. Off builds sphere meshes and does not fetch Elevation tiles.
+
+**Elevation LoD multiplier** (default 0.5): elevation zoom **and mesh tessellation** relative to the imagery tile. `1.0` requests the same z (still capped at 16) with 16 quads per edge; `0.5` / `0.25` drop one / two zoom levels and halve / quarter the grid (min 4). Disabled in the UI while Apply elevation is off.
+
+**Sun angle** (default 330 deg): directional light rotating about Earth's +Z. 0 deg is ECEF +X (lon 0). Terrain normals are area-weighted averages of connected triangles, including neighbor tiles and coarser parent fallbacks; they update when that set changes.
+
+Tile OBBs start as sea-level footprints with ENU-Z padded by a height range (decoded ancestor Elevation, else Terrain3D -500..9000 m) while **Apply elevation** is on, then are refit to each GPU mesh on build/rebuild. Imagery SSE stays on the horizontal footprint. Near is `min(OBB support along the look direction, 2% of altitude)` so a tilted camera does not clip a tile face that sits closer than any corner (including mid-screen ridges whose Euclidean closest point is behind the camera). Back-face cull is off so a camera under the mesh still draws.
 
 ## Related
 
 - [tile_selector.md](tile_selector.md), [tile_obb.md](tile_obb.md)
-- [tile_cache.md](tile_cache.md), [decoder_imagery.md](decoder_imagery.md), [mesh_terrain.md](mesh_terrain.md)
+- [tile_cache.md](tile_cache.md), [decoder_imagery.md](decoder_imagery.md), [mesh_terrain.md](mesh_terrain.md), [lerc_decoder.md](lerc_decoder.md)
 - [main.md](main.md)

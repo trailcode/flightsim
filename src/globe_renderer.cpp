@@ -1,17 +1,21 @@
 #include "globe_renderer.h"
 
 #include "constants.h"
+#include "ecef.h"
 #include "tile_obb.h"
 #include "tile_selector.h"
-#include "decoder_imagery.h"
 #include "mesh_terrain.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <limits>
+#include <memory>
+#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -23,12 +27,23 @@ namespace
 struct Uniforms
 {
   float mvp[16];
+  float sun_dir[4];    // ECEF, w unused
+  float rte_origin[4]; // tile origin relative to eye, w unused
+  float uv_rect[4];    // ancestor imagery: xy offset, z scale, w unused
 };
 
 struct Obb_uniforms
 {
   float mvp[16];
   float color[4];
+};
+
+struct Pick_uniforms
+{
+  float mvp[16];
+  float sun_dir[4];
+  float color[4];
+  float center_rte[4]; // xyz = pick-eye, w = world radius
 };
 
 struct Obb_vertex
@@ -39,6 +54,9 @@ struct Obb_vertex
 const char* c_shader_wgsl = R"(
 struct Uniforms {
   mvp : mat4x4f,
+  sun_dir : vec4f,
+  rte_origin : vec4f,
+  uv_rect : vec4f,
 };
 
 @group(0) @binding(0) var<uniform> uniforms : Uniforms;
@@ -47,26 +65,44 @@ struct Uniforms {
 
 struct VertexInput {
   @location(0) position : vec3f,
-  @location(1) uv : vec2f,
+  @location(1) normal : vec3f,
+  @location(2) uv : vec2f,
 };
 
 struct VertexOutput {
   @builtin(position) position : vec4f,
   @location(0) uv : vec2f,
+  @location(1) rte : vec3f,
+  @location(2) n : vec3f,
 };
 
 @vertex
 fn vs_main(in : VertexInput) -> VertexOutput {
   var out : VertexOutput;
   out.position = uniforms.mvp * vec4f(in.position, 1.0);
-  out.uv = in.uv;
+  out.uv = uniforms.uv_rect.xy + in.uv * uniforms.uv_rect.z;
+  out.rte = uniforms.rte_origin.xyz + in.position;
+  out.n = in.normal;
   return out;
 }
 
 @fragment
 fn fs_main(in : VertexOutput) -> @location(0) vec4f {
   let c = textureSample(terrain_tex, terrain_samp, in.uv);
-  return vec4f(c.rgb, 1.0);
+  var n = in.n;
+  let nlen = length(n);
+  if (nlen < 1e-20) {
+    n = -in.rte;
+    n = n / max(length(n), 1e-20);
+  } else {
+    n = n / nlen;
+  }
+  if (dot(n, in.rte) > 0.0) {
+    n = -n;
+  }
+  let ndotl = max(dot(n, uniforms.sun_dir.xyz), 0.0);
+  let lit = 0.22 + 0.78 * ndotl;
+  return vec4f(c.rgb * lit, 1.0);
 }
 )";
 
@@ -99,11 +135,59 @@ fn fs_main(in : VertexOutput) -> @location(0) vec4f {
 }
 )";
 
+const char* c_pick_marker_shader_wgsl = R"(
+struct Uniforms {
+  mvp : mat4x4f,
+  sun_dir : vec4f,
+  color : vec4f,
+  center_rte : vec4f,
+};
+
+@group(0) @binding(0) var<uniform> uniforms : Uniforms;
+
+struct VertexInput {
+  @location(0) position : vec3f,
+};
+
+struct VertexOutput {
+  @builtin(position) position : vec4f,
+  @location(0) n : vec3f,
+  @location(1) view : vec3f,
+};
+
+@vertex
+fn vs_main(in : VertexInput) -> VertexOutput {
+  var out : VertexOutput;
+  out.position = uniforms.mvp * vec4f(in.position, 1.0);
+  out.n = in.position;
+  let rte = uniforms.center_rte.xyz + in.position * uniforms.center_rte.w;
+  out.view = -rte;
+  return out;
+}
+
+@fragment
+fn fs_main(in : VertexOutput) -> @location(0) vec4f {
+  let n = normalize(in.n);
+  let l = normalize(uniforms.sun_dir.xyz);
+  let v = normalize(in.view);
+  let ndotl = max(dot(n, l), 0.0);
+  let h = normalize(l + v);
+  let spec = pow(max(dot(n, h), 0.0), 32.0);
+  let lit = 0.16 + 0.62 * ndotl + 0.40 * spec;
+  return vec4f(uniforms.color.rgb * lit, uniforms.color.a);
+}
+)";
+
 // OBB corner edge pairs (line list).
 constexpr int c_obb_edge_pairs[24] = {0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7};
 
 // Ghost Earth while Lock tile set is enabled (very transparent).
-constexpr float c_lock_earth_alpha = 0.08f;
+constexpr float c_lock_earth_alpha     = 0.08f;
+constexpr float  c_pick_marker_alpha = 0.45f;
+constexpr float  c_pick_marker_r     = 0.95f;
+constexpr float  c_pick_marker_g     = 0.82f;
+constexpr float  c_pick_marker_b     = 0.12f;
+constexpr double c_pick_marker_px    = 7.0;
 constexpr int   c_earth_sphere_slices = 64;
 constexpr int   c_earth_sphere_stacks = 32;
 
@@ -169,7 +253,136 @@ void fill_mvp_(float* dst, const glm::dmat4& mvp)
   const glm::mat4 f = glm::mat4(mvp);
   std::memcpy(dst, &f[0][0], sizeof(float) * 16);
 }
+
+glm::dvec3 sun_dir_ecef_(float angle_deg)
+{
+  double a = static_cast<double>(angle_deg);
+  a = std::fmod(a, 360.0);
+  if (a < 0.0)
+    a += 360.0;
+  a *= geo::c_deg_to_rad;
+  // Rotate about Earth's axis; slight +Z so polar regions keep some light.
+  return glm::normalize(glm::dvec3(std::cos(a), std::sin(a), 0.35));
+}
+
+// Buffer/texture creates and uploads stay on the render thread. Cap rebuild_tile_ so a
+// pan/zoom cannot stall a frame with hundreds of new GPU tiles (`m_max_gpu_uploads_per_frame`).
+
+std::uint64_t mix_u64_(std::uint64_t h, std::uint64_t v)
+{
+  h ^= v + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+  return h;
+}
+
+geo::Tile_id same_z_neighbor_(const geo::Tile_id& id, int dx, int dy)
+{
+  const int n = geo::tile_count_at_level(id.z);
+  const int y = id.y + dy;
+  if (y < 0 || y >= n)
+    return geo::Tile_id{-1, 0, 0};
+
+  int x = id.x + dx;
+  if (x < 0)
+    x += n;
+  else if (x >= n)
+    x -= n;
+  return geo::Tile_id{id.z, y, x};
+}
+
+void append_adjacent_visible_(const geo::Tile_id& id,
+                              const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& vis,
+                              const std::unordered_map<geo::Tile_id, std::vector<geo::Tile_id>, geo::Tile_id_hash>& under,
+                              std::vector<geo::Tile_id>& out)
+{
+  static const int c_dx[8] = {1, -1, 0, 0, 1, 1, -1, -1};
+  static const int c_dy[8] = {0, 0, -1, 1, -1, 1, -1, 1};
+
+  for (int d = 0; d < 8; ++d)
+  {
+    const geo::Tile_id cand = same_z_neighbor_(id, c_dx[d], c_dy[d]);
+    if (cand.z < 0)
+      continue;
+
+    if (vis.find(cand) == vis.end())
+    {
+      auto uit = under.find(cand);
+      if (uit != under.end())
+      {
+        for (const geo::Tile_id& desc : uit->second)
+        {
+          if (tiles::tile_contact(id, desc).valid)
+            out.push_back(desc);
+        }
+      }
+      else
+      {
+        geo::Tile_id a = cand;
+        while (a.z > 0)
+        {
+          a = geo::parent_tile(a);
+          if (vis.find(a) != vis.end())
+          {
+            out.push_back(a);
+            break;
+          }
+        }
+      }
+    }
+    else
+      out.push_back(cand);
+  }
+}
 } // namespace
+
+std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>& selected,
+                                       const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& gpu_ready)
+{
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> fallback;
+  for (const geo::Tile_id& id : selected)
+  {
+    if (gpu_ready.find(id) == gpu_ready.end())
+    {
+      geo::Tile_id a = id;
+      while (a.z > 0)
+      {
+        a = geo::parent_tile(a);
+        if (gpu_ready.find(a) != gpu_ready.end())
+        {
+          fallback.insert(a);
+          break;
+        }
+      }
+    }
+  }
+
+  std::vector<geo::Tile_id> out;
+  out.reserve(selected.size());
+  for (const geo::Tile_id& id : selected)
+  {
+    if (gpu_ready.find(id) == gpu_ready.end())
+      continue;
+
+    geo::Tile_id a       = id;
+    bool         covered = false;
+    while (a.z > 0)
+    {
+      a = geo::parent_tile(a);
+      if (fallback.find(a) != fallback.end())
+      {
+        covered = true;
+        break;
+      }
+    }
+    if (covered)
+      continue;
+    else
+      out.push_back(id);
+  }
+
+  for (const geo::Tile_id& a : fallback)
+    out.push_back(a);
+  return out;
+}
 
 bool Globe_renderer::init(WGPUDevice device, WGPUTextureFormat surface_format, std::string& error)
 {
@@ -199,8 +412,21 @@ void Globe_renderer::clear_tiles()
     release_gpu_tile_(kv.second);
 
   m_gpu_tiles.clear();
+  m_visible.clear();
+  m_draw.clear();
+  unpin_obb_elev_pins_();
+  set_unmeshed_obb_height_pad(false, nullptr);
   m_imagery.clear();
   m_stats = {};
+}
+
+void Globe_renderer::set_max_gpu_uploads_per_frame(int n)
+{
+  if (n < c_min_gpu_uploads_per_frame)
+    n = c_min_gpu_uploads_per_frame;
+  else if (n > c_max_gpu_uploads_per_frame)
+    n = c_max_gpu_uploads_per_frame;
+  m_max_gpu_uploads_per_frame = n;
 }
 
 void Globe_renderer::set_basemap(int index)
@@ -228,6 +454,13 @@ void Globe_renderer::set_lock_tile_set(bool locked)
 void Globe_renderer::update(const camera::Globe_camera& cam)
 {
   m_imagery.poll();
+
+  set_unmeshed_obb_height_pad(m_apply_elevation, &m_imagery);
+  begin_unmeshed_obb_height_frame();
+  if (m_apply_elevation)
+    prefetch_obb_elevation_atlas_(cam);
+  else
+    m_obb_atlas_ids.clear();
 
   if (!m_lock_tile_set)
   {
@@ -263,11 +496,24 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
 
   int loading = 0;
   int ready   = 0;
+  int mesh_lo = 99;
+  int mesh_hi = 0;
+  std::vector<geo::Tile_id> rebuild_missing;
+  std::vector<geo::Tile_id> rebuild_upgrade;
 
   for (const geo::Tile_id& id : m_visible)
   {
     tiles::Tile_key           img_key{tiles::Tile_layer::Imagery, id};
     tiles::Tile_render_source src = m_imagery.find_render_source(img_key);
+
+    tiles::Tile_key           elev_key{tiles::Tile_layer::Elevation,
+                             tiles::elevation_request_id(id, m_elevation_lod_multiplier)};
+    tiles::Tile_render_source elev_src{};
+    if (m_apply_elevation)
+      elev_src = m_imagery.find_render_source(elev_key);
+    const int want_mesh_res = tiles::elevation_mesh_res(id, elev_key.id);
+    mesh_lo                                 = std::min(mesh_lo, want_mesh_res);
+    mesh_hi                                 = std::max(mesh_hi, want_mesh_res);
 
     if (src.data && !src.is_fallback)
       ++ready;
@@ -277,15 +523,33 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
     auto git = m_gpu_tiles.find(id);
 
     // While locked, keep existing textured tiles on the GPU. Only create missing ones or
-    // fill/upgrade imagery -- never replace a good draw with a placeholder.
+    // fill/upgrade imagery / elevation -- never replace a good draw with a placeholder.
     if (m_lock_tile_set)
     {
+      bool lock_rebuild = false;
       if (git == m_gpu_tiles.end())
-        rebuild_tile_(id);
+        lock_rebuild = true;
       else if (!git->second.has_imagery && src.data)
-        rebuild_tile_(id);
+        lock_rebuild = true;
       else if (src.data && !src.is_fallback && !git->second.has_exact_imagery)
-        rebuild_tile_(id);
+        lock_rebuild = true;
+      else if (m_apply_elevation && elev_src.data && !elev_src.is_fallback && !git->second.has_exact_elevation)
+        lock_rebuild = true;
+      else if (m_apply_elevation && elev_src.data && elev_src.is_fallback && !git->second.has_elevation)
+        lock_rebuild = true;
+      else if (m_apply_elevation && elev_src.data && git->second.elevation_request != elev_key.id)
+        lock_rebuild = true;
+      else if (!m_apply_elevation && git->second.has_elevation)
+        lock_rebuild = true;
+      else if (git->second.mesh_res != want_mesh_res)
+        lock_rebuild = true;
+      if (lock_rebuild)
+      {
+        if (git == m_gpu_tiles.end() || !git->second.has_imagery)
+          rebuild_missing.push_back(id);
+        else
+          rebuild_upgrade.push_back(id);
+      }
       continue;
     }
 
@@ -298,23 +562,74 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
     if (!need_rebuild && want_fb && !git->second.has_imagery)
       need_rebuild = true;
     if (!need_rebuild && want_fb && !git->second.has_exact_imagery &&
-        git->second.imagery_source.z < src.source_id.z)
+        git->second.imagery_source != src.source_id)
+      need_rebuild = true;
+
+    if (!m_apply_elevation)
+    {
+      if (!need_rebuild && git->second.has_elevation)
+        need_rebuild = true;
+    }
+    else
+    {
+      const bool want_exact_elev = elev_src.data && !elev_src.is_fallback;
+      const bool want_fb_elev    = elev_src.data && elev_src.is_fallback;
+      if (!need_rebuild && want_exact_elev && !git->second.has_exact_elevation)
+        need_rebuild = true;
+      if (!need_rebuild && want_fb_elev && !git->second.has_elevation)
+        need_rebuild = true;
+      if (!need_rebuild && want_fb_elev && !git->second.has_exact_elevation &&
+          git->second.elevation_source.z < elev_src.source_id.z)
+        need_rebuild = true;
+      if (!need_rebuild && elev_src.data && git->second.elevation_request != elev_key.id)
+        need_rebuild = true;
+    }
+    if (!need_rebuild && git->second.mesh_res != want_mesh_res)
       need_rebuild = true;
 
     if (need_rebuild)
-      rebuild_tile_(id);
+    {
+      if (git == m_gpu_tiles.end() || !git->second.has_imagery)
+        rebuild_missing.push_back(id);
+      else
+        rebuild_upgrade.push_back(id);
+    }
   }
+
+  int budget = m_max_gpu_uploads_per_frame;
+  for (const geo::Tile_id& id : rebuild_missing)
+  {
+    if (budget <= 0)
+      break;
+    rebuild_tile_(id);
+    --budget;
+  }
+  for (const geo::Tile_id& id : rebuild_upgrade)
+  {
+    if (budget <= 0)
+      break;
+    rebuild_tile_(id);
+    --budget;
+  }
+
+  m_imagery.cpu_jobs().poll();
 
   if (!m_lock_tile_set)
     evict_invisible_();
 
+  build_draw_list_();
+  stitch_tile_normals_();
+
   m_stats.tiles_loading = loading;
   m_stats.tiles_ready   = ready;
+  m_stats.mesh_res_min  = (mesh_hi > 0) ? mesh_lo : 0;
+  m_stats.mesh_res_max  = mesh_hi;
 
   compute_near_far_(cam);
   m_stats.near_m = m_near;
   m_stats.far_m  = m_far;
 
+  sync_obb_elev_pins_();
   m_imagery.cancel_unneeded_downloads();
 
   const tiles::Tile_cache_stats cache = m_imagery.stats();
@@ -325,6 +640,61 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
   m_stats.cache_failed      = cache.failed;
   m_stats.cache_ready_bytes = cache.ready_bytes;
   m_stats.gpu_tiles         = static_cast<int>(m_gpu_tiles.size());
+}
+
+void Globe_renderer::prefetch_obb_elevation_atlas_(const camera::Globe_camera& cam)
+{
+  m_obb_atlas_ids.clear();
+  const geo::Geodetic  g = geo::ecef_to_geodetic(cam.eye_ecef());
+  constexpr int        z = 8;
+  const geo::Tile_id   c = geo::lon_lat_to_tile(g.lon_rad, g.lat_rad, z);
+  const int            n = geo::tile_count_at_level(z);
+  for (int dy = -1; dy <= 1; ++dy)
+  {
+    const int y = c.y + dy;
+    if (y < 0 || y >= n)
+      continue;
+
+    for (int dx = -1; dx <= 1; ++dx)
+    {
+      int x = c.x + dx;
+      x     = ((x % n) + n) % n;
+      const geo::Tile_id id{z, y, x};
+      m_imagery.find_render_source({tiles::Tile_layer::Elevation, id});
+      m_obb_atlas_ids.push_back(id);
+    }
+  }
+}
+
+void Globe_renderer::sync_obb_elev_pins_()
+{
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> used;
+  for (const geo::Tile_id& id : take_unmeshed_obb_elevation_ids())
+    used.insert(id);
+  for (const geo::Tile_id& id : m_obb_atlas_ids)
+    used.insert(id);
+
+  for (const geo::Tile_id& id : m_obb_elev_pins)
+  {
+    if (used.find(id) == used.end())
+      m_imagery.unpin({tiles::Tile_layer::Elevation, id});
+  }
+
+  for (const geo::Tile_id& id : used)
+  {
+    if (m_obb_elev_pins.find(id) == m_obb_elev_pins.end())
+      m_imagery.pin({tiles::Tile_layer::Elevation, id});
+  }
+
+  m_obb_elev_pins.swap(used);
+}
+
+void Globe_renderer::unpin_obb_elev_pins_()
+{
+  for (const geo::Tile_id& id : m_obb_elev_pins)
+    m_imagery.unpin({tiles::Tile_layer::Elevation, id});
+  m_obb_elev_pins.clear();
+  m_obb_atlas_ids.clear();
 }
 
 // The near/far actually used for a draw call this frame: tightened to the visible tile set when
@@ -357,6 +727,20 @@ void Globe_renderer::compute_near_far_(const camera::Globe_camera& cam)
     const Tile_obb obb = make_tile_obb(id);
     for (const glm::dvec3& corner : obb.corners)
       consider(corner);
+
+    // Near plane is perpendicular to `forward`. Euclidean closest-to-eye can sit behind that
+    // plane (z <= 0) on a tilted mid-field ridge; corners then leave min_z at the far face
+    // and the mesh is clipped while OBB wireframes remain. Use the box support along forward.
+    double box_min_z = 0.0;
+    double box_max_z = 0.0;
+    tile_obb_view_depth_range(obb, eye, forward, box_min_z, box_max_z);
+    if (box_max_z <= 0.0)
+      continue;
+
+    if (box_min_z <= 0.0)
+      min_z = std::min(min_z, 0.1);
+    else
+      min_z = std::min(min_z, box_min_z);
   }
 
   // Keep the frozen frustum wireframe (Lock tile set) from clipping if the camera has since
@@ -388,10 +772,12 @@ void Globe_renderer::compute_near_far_(const camera::Globe_camera& cam)
     return;
   }
 
-  // Margin: OBBs are axis boxes around a curved tile surface and debug wireframes draw slightly
-  // outside them, so pad both planes rather than clip exactly at the tile set's extent.
-  m_near = std::max(0.05, min_z * 0.5);
-  m_far  = std::max(max_z * 1.5, m_near * 2.0);
+  // Margin: a mesh OBB can contain the eye or straddle the look-direction plane when tilted.
+  // Corner-only / closest-to-eye depths then leave min_z at a far face and clip the surface.
+  const double alt      = cam.range();
+  const double alt_near = std::max(0.05, alt * 0.02);
+  m_near                = std::min(std::max(0.05, min_z * 0.5), alt_near);
+  m_far                 = std::max(max_z * 1.5, std::max(m_near * 2.0, alt + 1.0));
 }
 
 void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect)
@@ -419,10 +805,12 @@ void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera
   if (m_lock_tile_set)
     draw_lock_earth_sphere_(pass, cam, aspect);
 
-  wgpuRenderPassEncoderSetPipeline(pass, m_pipeline);
+  const glm::dvec3 sun = sun_dir_ecef_(m_sun_angle_deg);
+
+  wgpuRenderPassEncoderSetPipeline(pass, (m_debug_wireframe && m_wireframe_pipeline) ? m_wireframe_pipeline : m_pipeline);
 
   int drawn = 0;
-  for (const geo::Tile_id& id : m_visible)
+  for (const geo::Tile_id& id : m_draw)
   {
     auto it = m_gpu_tiles.find(id);
     if (it == m_gpu_tiles.end() || !it->second.bind_group || !it->second.uniform_buffer || it->second.index_count == 0)
@@ -430,17 +818,45 @@ void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera
 
     Gpu_tile&        t      = it->second;
     const glm::dvec3 origin(t.origin_x, t.origin_y, t.origin_z);
-    const glm::dmat4 model = glm::translate(glm::dmat4(1.0), origin - eye);
-    const glm::dmat4 mvp   = proj * view * model;
+    const glm::dvec3 rte0   = origin - eye;
+    const glm::dmat4 model  = glm::translate(glm::dmat4(1.0), rte0);
+    const glm::dmat4 mvp    = proj * view * model;
 
     Uniforms u{};
     fill_mvp_(u.mvp, mvp);
+    u.sun_dir[0]    = static_cast<float>(sun.x);
+    u.sun_dir[1]    = static_cast<float>(sun.y);
+    u.sun_dir[2]    = static_cast<float>(sun.z);
+    u.sun_dir[3]    = 0.0f;
+    u.rte_origin[0] = static_cast<float>(rte0.x);
+    u.rte_origin[1] = static_cast<float>(rte0.y);
+    u.rte_origin[2] = static_cast<float>(rte0.z);
+    u.rte_origin[3] = 0.0f;
+    // Mesh UVs stay 0-1 on the draw tile. Remap here so borrowing an ancestor texture
+    // (or swapping to the exact tile) is correct on the same frame as the bind.
+    geo::Tile_uv_rect img_uv{};
+    if (!t.has_imagery)
+      img_uv = geo::Tile_uv_rect{};
+    else
+      img_uv = geo::tile_uv_rect_in_ancestor(id, t.imagery_source);
+    u.uv_rect[0] = static_cast<float>(img_uv.u_offset);
+    u.uv_rect[1] = static_cast<float>(img_uv.v_offset);
+    u.uv_rect[2] = static_cast<float>(img_uv.uv_scale);
+    u.uv_rect[3] = 0.0f;
     wgpuQueueWriteBuffer(m_queue, t.uniform_buffer, 0, &u, sizeof(u));
 
     wgpuRenderPassEncoderSetBindGroup(pass, 0, t.bind_group, 0, nullptr);
     wgpuRenderPassEncoderSetVertexBuffer(pass, 0, t.vertex_buffer, 0, WGPU_WHOLE_SIZE);
-    wgpuRenderPassEncoderSetIndexBuffer(pass, t.index_buffer, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
-    wgpuRenderPassEncoderDrawIndexed(pass, t.index_count, 1, 0, 0, 0);
+    if (m_debug_wireframe && t.line_index_buffer && t.line_index_count > 0)
+    {
+      wgpuRenderPassEncoderSetIndexBuffer(pass, t.line_index_buffer, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
+      wgpuRenderPassEncoderDrawIndexed(pass, t.line_index_count, 1, 0, 0, 0);
+    }
+    else
+    {
+      wgpuRenderPassEncoderSetIndexBuffer(pass, t.index_buffer, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
+      wgpuRenderPassEncoderDrawIndexed(pass, t.index_count, 1, 0, 0, 0);
+    }
     ++drawn;
   }
   m_stats.tiles_drawn = drawn;
@@ -449,6 +865,7 @@ void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera
     draw_obb_debug_(pass, cam, aspect);
   if (m_draw_lock_frustum)
     draw_lock_frustum_(pass, cam, aspect);
+  draw_pick_marker_(pass, cam, aspect);
 }
 
 void Globe_renderer::shutdown()
@@ -457,6 +874,10 @@ void Globe_renderer::shutdown()
     release_gpu_tile_(kv.second);
   m_gpu_tiles.clear();
   m_visible.clear();
+  m_draw.clear();
+  unpin_obb_elev_pins_();
+  set_unmeshed_obb_height_pad(false, nullptr);
+  m_imagery.clear();
 
   m_http.shutdown();
 
@@ -487,6 +908,26 @@ void Globe_renderer::shutdown()
     m_earth_vertex_buffer = nullptr;
   }
   m_earth_index_count = 0;
+  if (m_pick_bind_group)
+  {
+    wgpuBindGroupRelease(m_pick_bind_group);
+    m_pick_bind_group = nullptr;
+  }
+  if (m_pick_uniform_buffer)
+  {
+    wgpuBufferRelease(m_pick_uniform_buffer);
+    m_pick_uniform_buffer = nullptr;
+  }
+  if (m_pick_bind_group_layout)
+  {
+    wgpuBindGroupLayoutRelease(m_pick_bind_group_layout);
+    m_pick_bind_group_layout = nullptr;
+  }
+  if (m_pick_marker_pipeline)
+  {
+    wgpuRenderPipelineRelease(m_pick_marker_pipeline);
+    m_pick_marker_pipeline = nullptr;
+  }
   if (m_earth_pipeline)
   {
     wgpuRenderPipelineRelease(m_earth_pipeline);
@@ -536,6 +977,11 @@ void Globe_renderer::shutdown()
   {
     wgpuRenderPipelineRelease(m_pipeline);
     m_pipeline = nullptr;
+  }
+  if (m_wireframe_pipeline)
+  {
+    wgpuRenderPipelineRelease(m_wireframe_pipeline);
+    m_wireframe_pipeline = nullptr;
   }
   if (m_bind_group_layout)
   {
@@ -622,7 +1068,7 @@ bool Globe_renderer::create_pipeline_(std::string& error)
   // Per-tile UBOs are created in rebuild_tile_; layout only needs the binding size.
   WGPUBindGroupLayoutEntry entries[3] = {};
   entries[0].binding                  = 0;
-  entries[0].visibility               = WGPUShaderStage_Vertex;
+  entries[0].visibility               = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
   entries[0].buffer.type              = WGPUBufferBindingType_Uniform;
   entries[0].buffer.minBindingSize    = sizeof(Uniforms);
   entries[1].binding                  = 1;
@@ -643,18 +1089,21 @@ bool Globe_renderer::create_pipeline_(std::string& error)
   pll_desc.bindGroupLayouts             = &m_bind_group_layout;
   WGPUPipelineLayout pipeline_layout    = wgpuDeviceCreatePipelineLayout(m_device, &pll_desc);
 
-  WGPUVertexAttribute attrs[2] = {};
+  WGPUVertexAttribute attrs[3] = {};
   attrs[0].format              = WGPUVertexFormat_Float32x3;
-  attrs[0].offset              = 0;
+  attrs[0].offset              = offsetof(tiles::Mesh_terrain_vertex, px);
   attrs[0].shaderLocation      = 0;
-  attrs[1].format              = WGPUVertexFormat_Float32x2;
-  attrs[1].offset              = sizeof(float) * 3;
+  attrs[1].format              = WGPUVertexFormat_Float32x3;
+  attrs[1].offset              = offsetof(tiles::Mesh_terrain_vertex, nx);
   attrs[1].shaderLocation      = 1;
+  attrs[2].format              = WGPUVertexFormat_Float32x2;
+  attrs[2].offset              = offsetof(tiles::Mesh_terrain_vertex, u);
+  attrs[2].shaderLocation      = 2;
 
   WGPUVertexBufferLayout vbl = {};
   vbl.arrayStride            = sizeof(tiles::Mesh_terrain_vertex);
   vbl.stepMode               = WGPUVertexStepMode_Vertex;
-  vbl.attributeCount         = 2;
+  vbl.attributeCount         = 3;
   vbl.attributes             = attrs;
 
   WGPUColorTargetState color_target = {};
@@ -681,17 +1130,21 @@ bool Globe_renderer::create_pipeline_(std::string& error)
   pipeline_desc.fragment                     = &fragment;
   pipeline_desc.primitive.topology           = WGPUPrimitiveTopology_TriangleList;
   pipeline_desc.primitive.frontFace          = WGPUFrontFace_CCW;
-  pipeline_desc.primitive.cullMode           = WGPUCullMode_Back;
+  pipeline_desc.primitive.cullMode           = WGPUCullMode_None;
   pipeline_desc.depthStencil                 = &depth;
   pipeline_desc.multisample.count            = 1;
   pipeline_desc.multisample.mask             = ~0u;
 
   m_pipeline = wgpuDeviceCreateRenderPipeline(m_device, &pipeline_desc);
 
+  pipeline_desc.primitive.topology = WGPUPrimitiveTopology_LineList;
+  pipeline_desc.primitive.cullMode = WGPUCullMode_None;
+  m_wireframe_pipeline             = wgpuDeviceCreateRenderPipeline(m_device, &pipeline_desc);
+
   wgpuPipelineLayoutRelease(pipeline_layout);
   wgpuShaderModuleRelease(shader);
 
-  if (!m_pipeline || !m_sampler || !m_bind_group_layout)
+  if (!m_pipeline || !m_wireframe_pipeline || !m_sampler || !m_bind_group_layout)
   {
     error = "Failed to create globe pipeline";
     return false;
@@ -901,6 +1354,63 @@ bool Globe_renderer::create_earth_sphere_pipeline_(std::string& error)
     error = "Failed to create earth sphere pipeline";
     return false;
   }
+
+  WGPUShaderModule pick_shader = create_shader_module_(m_device, c_pick_marker_shader_wgsl);
+  if (!pick_shader)
+  {
+    error = "Failed to create pick marker shader";
+    return false;
+  }
+
+  WGPUBufferDescriptor pick_ubo = {};
+  pick_ubo.usage                = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+  pick_ubo.size                 = sizeof(Pick_uniforms);
+  m_pick_uniform_buffer         = wgpuDeviceCreateBuffer(m_device, &pick_ubo);
+
+  WGPUBindGroupLayoutEntry pick_entry = {};
+  pick_entry.binding                  = 0;
+  pick_entry.visibility               = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+  pick_entry.buffer.type              = WGPUBufferBindingType_Uniform;
+  pick_entry.buffer.minBindingSize    = sizeof(Pick_uniforms);
+
+  WGPUBindGroupLayoutDescriptor pick_bgl = {};
+  pick_bgl.entryCount                    = 1;
+  pick_bgl.entries                       = &pick_entry;
+  m_pick_bind_group_layout               = wgpuDeviceCreateBindGroupLayout(m_device, &pick_bgl);
+
+  WGPUBindGroupEntry pick_bg_entry = {};
+  pick_bg_entry.binding            = 0;
+  pick_bg_entry.buffer             = m_pick_uniform_buffer;
+  pick_bg_entry.size               = sizeof(Pick_uniforms);
+
+  WGPUBindGroupDescriptor pick_bg = {};
+  pick_bg.layout                  = m_pick_bind_group_layout;
+  pick_bg.entryCount              = 1;
+  pick_bg.entries                 = &pick_bg_entry;
+  m_pick_bind_group               = wgpuDeviceCreateBindGroup(m_device, &pick_bg);
+
+  WGPUPipelineLayoutDescriptor pick_pll = {};
+  pick_pll.bindGroupLayoutCount         = 1;
+  pick_pll.bindGroupLayouts             = &m_pick_bind_group_layout;
+  WGPUPipelineLayout pick_layout        = wgpuDeviceCreatePipelineLayout(m_device, &pick_pll);
+
+  depth.depthWriteEnabled = WGPUOptionalBool_False;
+  depth.depthCompare      = WGPUCompareFunction_Less;
+  fragment.module                            = pick_shader;
+  pipeline_desc.layout                       = pick_layout;
+  pipeline_desc.vertex.module                = pick_shader;
+  pipeline_desc.fragment                     = &fragment;
+  pipeline_desc.depthStencil                 = &depth;
+  m_pick_marker_pipeline                     = wgpuDeviceCreateRenderPipeline(m_device, &pipeline_desc);
+
+  wgpuPipelineLayoutRelease(pick_layout);
+  wgpuShaderModuleRelease(pick_shader);
+
+  if (!m_pick_marker_pipeline || !m_pick_uniform_buffer || !m_pick_bind_group)
+  {
+    error = "Failed to create pick marker pipeline";
+    return false;
+  }
   return true;
 }
 
@@ -931,6 +1441,81 @@ void Globe_renderer::draw_lock_earth_sphere_(WGPURenderPassEncoder pass, const c
 
   wgpuRenderPassEncoderSetPipeline(pass, m_earth_pipeline);
   wgpuRenderPassEncoderSetBindGroup(pass, 0, m_obb_bind_group, 0, nullptr);
+  wgpuRenderPassEncoderSetVertexBuffer(pass, 0, m_earth_vertex_buffer, 0, WGPU_WHOLE_SIZE);
+  wgpuRenderPassEncoderSetIndexBuffer(pass, m_earth_index_buffer, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
+  wgpuRenderPassEncoderDrawIndexed(pass, m_earth_index_count, 1, 0, 0, 0);
+}
+
+bool Globe_renderer::pick_terrain(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out) const
+{
+  const glm::dvec3 nd = glm::normalize(dir);
+  bool             any  = false;
+  double           best = 0.0;
+  for (const geo::Tile_id& id : m_draw)
+  {
+    auto it = m_gpu_tiles.find(id);
+    if (it == m_gpu_tiles.end() || it->second.cpu_mesh.indices.size() < 3)
+      continue;
+
+    double t = 0.0;
+    if (!tiles::ray_hit_mesh_terrain(it->second.cpu_mesh, origin, nd, t))
+      continue;
+    if (!any || t < best)
+    {
+      best = t;
+      any  = true;
+    }
+  }
+  if (!any)
+    return false;
+
+  hit_out = origin + nd * best;
+  return true;
+}
+
+void Globe_renderer::draw_pick_marker_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect)
+{
+  if (!cam.pick_marker_active() || !m_pick_marker_pipeline || !m_pick_bind_group || !m_earth_vertex_buffer ||
+      !m_earth_index_buffer || m_earth_index_count == 0)
+    return;
+  if (m_viewport_h < 1)
+    return;
+
+  const glm::dvec3 eye    = cam.eye_ecef();
+  const glm::dvec3 target = cam.target_ecef();
+  const glm::dvec3 up     = cam.up_ecef();
+  const glm::dmat4 view   = glm::lookAt(glm::dvec3(0.0), target - eye, up);
+  const glm::dmat4 proj   = active_projection_(cam, aspect);
+  const glm::dvec3 pick   = cam.pick_marker_pivot();
+  const glm::dvec3 rte0   = pick - eye;
+  const double     dist   = glm::length(rte0);
+  if (dist < 1e-6)
+    return;
+
+  const double world_r =
+      c_pick_marker_px * dist * std::tan(0.5 * cam.fovy_rad()) / (0.5 * static_cast<double>(m_viewport_h));
+  const glm::dmat4 model = glm::translate(glm::dmat4(1.0), rte0) * glm::scale(glm::dmat4(1.0), glm::dvec3(world_r));
+  const glm::dmat4 mvp   = proj * view * model;
+  const glm::dvec3 sun   = sun_dir_ecef_(m_sun_angle_deg);
+
+  Pick_uniforms u{};
+  fill_mvp_(u.mvp, mvp);
+  u.sun_dir[0]    = static_cast<float>(sun.x);
+  u.sun_dir[1]    = static_cast<float>(sun.y);
+  u.sun_dir[2]    = static_cast<float>(sun.z);
+  u.sun_dir[3]    = 0.0f;
+  u.color[0]      = c_pick_marker_r;
+  u.color[1]      = c_pick_marker_g;
+  u.color[2]      = c_pick_marker_b;
+  u.color[3]      = c_pick_marker_alpha;
+  u.center_rte[0] = static_cast<float>(rte0.x);
+  u.center_rte[1] = static_cast<float>(rte0.y);
+  u.center_rte[2] = static_cast<float>(rte0.z);
+  u.center_rte[3] = static_cast<float>(world_r);
+  wgpuQueueWriteBuffer(m_queue, m_pick_uniform_buffer, 0, &u, sizeof(u));
+
+  wgpuRenderPassEncoderSetPipeline(pass, m_pick_marker_pipeline);
+  wgpuRenderPassEncoderSetBindGroup(pass, 0, m_pick_bind_group, 0, nullptr);
   wgpuRenderPassEncoderSetVertexBuffer(pass, 0, m_earth_vertex_buffer, 0, WGPU_WHOLE_SIZE);
   wgpuRenderPassEncoderSetIndexBuffer(pass, m_earth_index_buffer, WGPUIndexFormat_Uint32, 0, WGPU_WHOLE_SIZE);
   wgpuRenderPassEncoderDrawIndexed(pass, m_earth_index_count, 1, 0, 0, 0);
@@ -1118,6 +1703,7 @@ WGPUTexture Globe_renderer::create_placeholder_texture_()
 
 void Globe_renderer::release_gpu_tile_(Gpu_tile& t)
 {
+  bind_elevation_cache_(t, false, {}, {}, false);
   if (t.bind_group)
   {
     wgpuBindGroupRelease(t.bind_group);
@@ -1138,6 +1724,11 @@ void Globe_renderer::release_gpu_tile_(Gpu_tile& t)
     wgpuBufferRelease(t.index_buffer);
     t.index_buffer = nullptr;
   }
+  if (t.line_index_buffer)
+  {
+    wgpuBufferRelease(t.line_index_buffer);
+    t.line_index_buffer = nullptr;
+  }
   if (t.vertex_buffer)
   {
     wgpuBufferRelease(t.vertex_buffer);
@@ -1149,9 +1740,271 @@ void Globe_renderer::release_gpu_tile_(Gpu_tile& t)
     t.uniform_buffer = nullptr;
   }
   t.index_count         = 0;
+  t.line_index_count    = 0;
   t.has_imagery         = false;
   t.has_exact_imagery   = false;
   t.imagery_source      = {};
+  t.mesh_res            = 0;
+  t.last_used           = 0;
+  t.pending_mesh_res    = 0;
+  t.pending_elev_src    = {};
+  t.pending_mesh_job    = 0;
+  t.cpu_mesh            = {};
+  t.mesh_gen            = 0;
+  t.normals_sig         = 0;
+}
+
+void Globe_renderer::write_tile_mesh_(Gpu_tile& gpu, const tiles::Mesh_terrain& mesh, int mesh_res)
+{
+  gpu.cpu_mesh = mesh;
+  if (gpu.cpu_mesh.mesh_res < 1)
+    gpu.cpu_mesh.mesh_res = mesh_res;
+  tiles::apply_smooth_normals(gpu.cpu_mesh, nullptr, 0);
+  ++gpu.mesh_gen;
+  gpu.normals_sig = 0;
+
+  gpu.origin_x = gpu.cpu_mesh.origin_x;
+  gpu.origin_y = gpu.cpu_mesh.origin_y;
+  gpu.origin_z = gpu.cpu_mesh.origin_z;
+
+  if (gpu.vertex_buffer)
+  {
+    wgpuBufferRelease(gpu.vertex_buffer);
+    gpu.vertex_buffer = nullptr;
+  }
+  if (gpu.index_buffer)
+  {
+    wgpuBufferRelease(gpu.index_buffer);
+    gpu.index_buffer = nullptr;
+  }
+  if (gpu.line_index_buffer)
+  {
+    wgpuBufferRelease(gpu.line_index_buffer);
+    gpu.line_index_buffer = nullptr;
+  }
+
+  {
+    const std::size_t    vbytes = gpu.cpu_mesh.vertices.size() * sizeof(tiles::Mesh_terrain_vertex);
+    WGPUBufferDescriptor vd     = {};
+    vd.usage                    = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
+    vd.size                     = vbytes;
+    gpu.vertex_buffer           = wgpuDeviceCreateBuffer(m_device, &vd);
+    wgpuQueueWriteBuffer(m_queue, gpu.vertex_buffer, 0, gpu.cpu_mesh.vertices.data(), vbytes);
+  }
+  {
+    const std::size_t    ibytes = gpu.cpu_mesh.indices.size() * sizeof(std::uint32_t);
+    WGPUBufferDescriptor idesc  = {};
+    idesc.usage                 = WGPUBufferUsage_Index | WGPUBufferUsage_CopyDst;
+    idesc.size                  = ibytes;
+    gpu.index_buffer            = wgpuDeviceCreateBuffer(m_device, &idesc);
+    wgpuQueueWriteBuffer(m_queue, gpu.index_buffer, 0, gpu.cpu_mesh.indices.data(), ibytes);
+    gpu.index_count = static_cast<std::uint32_t>(gpu.cpu_mesh.indices.size());
+  }
+  {
+    const int verts = mesh_res + 1;
+    std::vector<std::uint32_t> lines;
+    lines.reserve(static_cast<std::size_t>(verts) * static_cast<std::size_t>(mesh_res) * 4u);
+    for (int j = 0; j <= mesh_res; ++j)
+    {
+      for (int i = 0; i < mesh_res; ++i)
+      {
+        const std::uint32_t a = static_cast<std::uint32_t>(j * verts + i);
+        lines.push_back(a);
+        lines.push_back(a + 1);
+      }
+    }
+    for (int i = 0; i <= mesh_res; ++i)
+    {
+      for (int j = 0; j < mesh_res; ++j)
+      {
+        const std::uint32_t a = static_cast<std::uint32_t>(j * verts + i);
+        lines.push_back(a);
+        lines.push_back(a + static_cast<std::uint32_t>(verts));
+      }
+    }
+
+    const std::size_t    lbytes = lines.size() * sizeof(std::uint32_t);
+    WGPUBufferDescriptor ldesc  = {};
+    ldesc.usage                 = WGPUBufferUsage_Index | WGPUBufferUsage_CopyDst;
+    ldesc.size                  = lbytes;
+    gpu.line_index_buffer       = wgpuDeviceCreateBuffer(m_device, &ldesc);
+    wgpuQueueWriteBuffer(m_queue, gpu.line_index_buffer, 0, lines.data(), lbytes);
+    gpu.line_index_count = static_cast<std::uint32_t>(lines.size());
+  }
+
+  gpu.mesh_res = mesh_res;
+  set_tile_obb_from_mesh(gpu.id, gpu.cpu_mesh);
+}
+
+void Globe_renderer::upload_tile_vertices_(Gpu_tile& gpu)
+{
+  if (!gpu.vertex_buffer || gpu.cpu_mesh.vertices.empty() || !m_queue)
+    return;
+  const std::size_t vbytes = gpu.cpu_mesh.vertices.size() * sizeof(tiles::Mesh_terrain_vertex);
+  wgpuQueueWriteBuffer(m_queue, gpu.vertex_buffer, 0, gpu.cpu_mesh.vertices.data(), vbytes);
+}
+
+void Globe_renderer::stitch_tile_normals_()
+{
+  if (m_visible.empty())
+    return;
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> vis(m_visible.begin(), m_visible.end());
+  std::unordered_map<geo::Tile_id, std::vector<geo::Tile_id>, geo::Tile_id_hash> under;
+  under.reserve(m_visible.size() * 4);
+  for (const geo::Tile_id& id : m_visible)
+  {
+    geo::Tile_id a = id;
+    while (a.z > 0)
+    {
+      a = geo::parent_tile(a);
+      under[a].push_back(id);
+    }
+  }
+
+  struct Nbr
+  {
+    geo::Tile_id               id{};
+    std::uint64_t              gen  = 0;
+    const tiles::Mesh_terrain* mesh = nullptr;
+  };
+
+  std::vector<geo::Tile_id> adj;
+  adj.reserve(8);
+
+  for (const geo::Tile_id& id : m_visible)
+  {
+    auto it = m_gpu_tiles.find(id);
+    if (it == m_gpu_tiles.end() || it->second.cpu_mesh.vertices.empty() || !it->second.vertex_buffer)
+      continue;
+
+    Gpu_tile& gpu = it->second;
+    adj.clear();
+    append_adjacent_visible_(id, vis, under, adj);
+
+    std::vector<Nbr> nbrs;
+    nbrs.reserve(adj.size());
+    for (const geo::Tile_id& oid : adj)
+    {
+      auto jt = m_gpu_tiles.find(oid);
+      if (jt == m_gpu_tiles.end() || jt->second.cpu_mesh.vertices.empty())
+        continue;
+      nbrs.push_back(Nbr{oid, jt->second.mesh_gen, &jt->second.cpu_mesh});
+    }
+
+    std::sort(nbrs.begin(), nbrs.end(),
+              [](const Nbr& a, const Nbr& b)
+              {
+                if (a.id.z != b.id.z)
+                  return a.id.z < b.id.z;
+                if (a.id.y != b.id.y)
+                  return a.id.y < b.id.y;
+                return a.id.x < b.id.x;
+              });
+    nbrs.erase(std::unique(nbrs.begin(), nbrs.end(), [](const Nbr& a, const Nbr& b) { return a.id == b.id; }),
+               nbrs.end());
+
+    std::uint64_t sig = mix_u64_(gpu.mesh_gen, static_cast<std::uint64_t>(gpu.cpu_mesh.mesh_res));
+    for (const Nbr& n : nbrs)
+    {
+      sig = mix_u64_(sig, static_cast<std::uint64_t>(n.id.z));
+      sig = mix_u64_(sig, static_cast<std::uint64_t>(n.id.y));
+      sig = mix_u64_(sig, static_cast<std::uint64_t>(n.id.x));
+      sig = mix_u64_(sig, n.gen);
+    }
+
+    if (sig == gpu.normals_sig)
+      continue;
+
+    std::vector<const tiles::Mesh_terrain*> ptrs;
+    ptrs.reserve(nbrs.size());
+    for (const Nbr& n : nbrs)
+      ptrs.push_back(n.mesh);
+
+    const tiles::Mesh_terrain* const* nptr = ptrs.empty() ? nullptr : ptrs.data();
+    tiles::apply_smooth_normals(gpu.cpu_mesh, nptr, static_cast<int>(ptrs.size()));
+    upload_tile_vertices_(gpu);
+    gpu.normals_sig = sig;
+  }
+}
+
+void Globe_renderer::submit_cpu_mesh_(Gpu_tile& gpu, const geo::Tile_id& id, const tiles::Tile_render_source& elev_src,
+                                      const tiles::Elevation_tile* elev_ptr, const geo::Tile_uv_rect& elev_uv,
+                                      int mesh_res)
+{
+  const geo::Tile_id elev_sid = elev_ptr ? elev_src.source_id : geo::Tile_id{};
+  if (gpu.pending_mesh_job != 0 && gpu.pending_mesh_res == mesh_res && gpu.pending_elev_src == elev_sid)
+    return;
+
+  const std::uint64_t job_id = m_mesh_job_seq++;
+  gpu.pending_mesh_job       = job_id;
+  gpu.pending_mesh_res       = mesh_res;
+  gpu.pending_elev_src       = elev_sid;
+
+  Cpu_mesh job;
+  job.job_id               = job_id;
+  job.id                   = id;
+  job.mesh_res             = mesh_res;
+  job.elevation_source     = elev_sid;
+  job.elevation_request    = elev_src.request_id;
+  job.has_elevation        = elev_ptr != nullptr;
+  job.has_exact_elevation  = job.has_elevation && !elev_src.is_fallback;
+
+  std::shared_ptr<const tiles::Elevation_tile> elev_hold;
+  if (elev_src.data && elev_src.data->decoded_elev)
+    elev_hold = elev_src.data->decoded_elev;
+
+  if (job.has_elevation)
+    bind_elevation_cache_(gpu, true, elev_sid, job.elevation_request, job.has_exact_elevation);
+
+  auto result = std::make_shared<Cpu_mesh>(std::move(job));
+
+  m_imagery.cpu_jobs().submit(
+      [id, mesh_res, elev_uv, elev_hold, result]()
+      {
+        const tiles::Elevation_tile* e = elev_hold ? elev_hold.get() : nullptr;
+        result->mesh                   = tiles::build_mesh_terrain(id, e, mesh_res, elev_uv);
+      },
+      [this, result]() { apply_cpu_mesh_(std::move(*result)); });
+}
+
+void Globe_renderer::apply_cpu_mesh_(Cpu_mesh&& job)
+{
+  auto it = m_gpu_tiles.find(job.id);
+  if (it == m_gpu_tiles.end())
+    return;
+  Gpu_tile& gpu = it->second;
+  if (gpu.pending_mesh_job != job.job_id)
+    return;
+  if (!m_apply_elevation && job.has_elevation)
+  {
+    gpu.pending_mesh_job    = 0;
+    gpu.pending_mesh_res    = 0;
+    gpu.pending_elev_src    = {};
+    bind_elevation_cache_(gpu, false, {}, {}, false);
+    return;
+  }
+
+  write_tile_mesh_(gpu, job.mesh, job.mesh_res);
+  bind_elevation_cache_(gpu, job.has_elevation, job.elevation_source, job.elevation_request, job.has_exact_elevation);
+  gpu.pending_mesh_job    = 0;
+  gpu.pending_mesh_res    = 0;
+  gpu.pending_elev_src    = {};
+}
+
+void Globe_renderer::bind_elevation_cache_(Gpu_tile& gpu, bool has_elev, const geo::Tile_id& source,
+                                           const geo::Tile_id& request, bool exact)
+{
+  if (gpu.has_elevation && (!has_elev || gpu.elevation_source != source))
+    m_imagery.unpin(tiles::Tile_key{tiles::Tile_layer::Elevation, gpu.elevation_source});
+
+  if (has_elev && (!gpu.has_elevation || gpu.elevation_source != source))
+    m_imagery.pin(tiles::Tile_key{tiles::Tile_layer::Elevation, source});
+
+  gpu.has_elevation       = has_elev;
+  gpu.has_exact_elevation = has_elev && exact;
+  gpu.elevation_source    = has_elev ? source : geo::Tile_id{};
+  gpu.elevation_request   = request;
 }
 
 void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
@@ -1159,121 +2012,322 @@ void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
   tiles::Tile_key           img_key{tiles::Tile_layer::Imagery, id};
   tiles::Tile_render_source src = m_imagery.find_render_source(img_key);
 
-  // Sea-level sphere mesh (elevation streaming left for a later pass).
-  tiles::Mesh_terrain mesh = tiles::build_mesh_terrain(id, nullptr, m_mesh_res);
-
-  // Parent fallback: remap child UVs into the ancestor texture quadrant.
-  if (src.data && src.is_fallback)
+  tiles::Tile_key           elev_key{tiles::Tile_layer::Elevation,
+                           tiles::elevation_request_id(id, m_elevation_lod_multiplier)};
+  tiles::Tile_render_source elev_src{};
+  const tiles::Elevation_tile* elev_ptr = nullptr;
+  geo::Tile_uv_rect            elev_uv  = {};
+  if (m_apply_elevation)
   {
-    const float u0 = static_cast<float>(src.uv.u_offset);
-    const float v0 = static_cast<float>(src.uv.v_offset);
-    const float s  = static_cast<float>(src.uv.uv_scale);
-    for (tiles::Mesh_terrain_vertex& vtx : mesh.vertices)
+    elev_src = m_imagery.find_render_source(elev_key);
+    if (elev_src.data && elev_src.data->decoded_elev && !elev_src.data->decoded_elev->heights_m.empty())
     {
-      vtx.u = u0 + vtx.u * s;
-      vtx.v = v0 + vtx.v * s;
+      elev_ptr = elev_src.data->decoded_elev.get();
+      elev_uv  = geo::tile_uv_rect_in_ancestor(id, elev_src.source_id);
     }
   }
 
-  Gpu_tile gpu;
-  gpu.id       = id;
-  gpu.origin_x = mesh.origin_x;
-  gpu.origin_y = mesh.origin_y;
-  gpu.origin_z = mesh.origin_z;
+  const int mesh_res = tiles::elevation_mesh_res(id, elev_key.id);
 
+  auto git       = m_gpu_tiles.find(id);
+  Gpu_tile* existing = (git != m_gpu_tiles.end()) ? &git->second : nullptr;
+
+  const bool can_reuse_tex =
+      existing && existing->has_imagery && src.data && existing->imagery_source == src.source_id;
+
+  WGPUTexture              borrowed_tex = nullptr;
+  const tiles::Image_rgba* img_ptr      = nullptr;
+  bool                     have_new_image = false;
+  if (src.data && !can_reuse_tex)
+  {
+    if (src.is_fallback)
+    {
+      auto ait = m_gpu_tiles.find(src.source_id);
+      if (ait != m_gpu_tiles.end() && ait->second.has_imagery && ait->second.texture &&
+          ait->second.imagery_source == src.source_id)
+        borrowed_tex = ait->second.texture;
+    }
+
+    if (!borrowed_tex && !src.data->decoded_img.rgba.empty())
+      img_ptr = &src.data->decoded_img;
+
+    if (img_ptr)
+      have_new_image = true;
+  }
+
+  const bool have_elev           = elev_ptr != nullptr;
+  const geo::Tile_id elev_src_id = have_elev ? elev_src.source_id : geo::Tile_id{};
+  const bool         keep_old_tex = existing && existing->has_imagery && can_reuse_tex;
+
+  bool want_new_mesh = true;
+  if (existing)
+  {
+    if (!m_apply_elevation)
+      want_new_mesh = existing->has_elevation || existing->mesh_res != mesh_res;
+    else
+    {
+      const bool elev_same = existing->mesh_res == mesh_res && existing->has_elevation == have_elev &&
+                             existing->elevation_source == elev_src_id &&
+                             existing->elevation_request == elev_key.id;
+      want_new_mesh = !elev_same;
+      if (want_new_mesh && !have_elev && existing->has_elevation)
+        want_new_mesh = false;
+    }
+  }
+
+  if (existing && !want_new_mesh && !have_new_image && !borrowed_tex)
+    return;
+
+  if (!existing)
+  {
+    Gpu_tile created;
+    created.id = id;
+    git        = m_gpu_tiles.emplace(id, std::move(created)).first;
+    existing   = &git->second;
+  }
+  Gpu_tile& gpu = *existing;
+
+  if (!gpu.uniform_buffer)
   {
     WGPUBufferDescriptor ubo = {};
     ubo.usage                = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
     ubo.size                 = sizeof(Uniforms);
     gpu.uniform_buffer       = wgpuDeviceCreateBuffer(m_device, &ubo);
   }
-  {
-    const std::size_t    vbytes = mesh.vertices.size() * sizeof(tiles::Mesh_terrain_vertex);
-    WGPUBufferDescriptor vd     = {};
-    vd.usage                    = WGPUBufferUsage_Vertex | WGPUBufferUsage_CopyDst;
-    vd.size                     = vbytes;
-    gpu.vertex_buffer           = wgpuDeviceCreateBuffer(m_device, &vd);
-    wgpuQueueWriteBuffer(m_queue, gpu.vertex_buffer, 0, mesh.vertices.data(), vbytes);
-  }
-  {
-    const std::size_t    ibytes = mesh.indices.size() * sizeof(std::uint32_t);
-    WGPUBufferDescriptor idesc  = {};
-    idesc.usage                 = WGPUBufferUsage_Index | WGPUBufferUsage_CopyDst;
-    idesc.size                  = ibytes;
-    gpu.index_buffer            = wgpuDeviceCreateBuffer(m_device, &idesc);
-    wgpuQueueWriteBuffer(m_queue, gpu.index_buffer, 0, mesh.indices.data(), ibytes);
-    gpu.index_count = static_cast<std::uint32_t>(mesh.indices.size());
-  }
 
-  WGPUTextureView tex_view = m_placeholder_view;
-  if (src.data && src.data->status == tiles::Tile_status::Ready)
+  const bool ancestor_mesh = m_apply_elevation && has_elevated_gpu_ancestor_(id);
+
+  // Do not upload a sea-level mesh when a parent GPU tile already covers this area -- the
+  // draw list keeps that ancestor until elevation (decoded exact or ancestor grid) is ready.
+  if (want_new_mesh && (have_elev || !ancestor_mesh))
+    submit_cpu_mesh_(gpu, id, elev_src, elev_ptr, elev_uv, mesh_res);
+
+  if (!gpu.vertex_buffer)
   {
-    tiles::Image_rgba image;
-    std::string       err;
-    if (tiles::decode_image_rgba(src.data->bytes.data(), src.data->bytes.size(), image, err) && image.width > 0)
+    const int pres = tiles::c_elevation_mesh_res_min;
+    if (have_elev)
     {
-      WGPUTextureDescriptor td = {};
-      td.usage                 = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
-      td.dimension             = WGPUTextureDimension_2D;
-      td.size                  = {static_cast<std::uint32_t>(image.width), static_cast<std::uint32_t>(image.height), 1};
-      // Source bytes (JPEG/PNG) are sRGB-gamma-encoded. Only decode on sample (sRGB texture
-      // format) when the swapchain itself is sRGB, so the GPU's automatic re-encode on store
-      // round-trips correctly; on a non-sRGB swapchain (e.g. typical browser WebGPU canvases),
-      // decoding here without a matching re-encode washes/banding the image instead of fixing it.
-      td.format                = tile_texture_format_();
-      td.mipLevelCount         = 1;
-      td.sampleCount           = 1;
-      gpu.texture              = wgpuDeviceCreateTexture(m_device, &td);
-
-      WGPUTexelCopyTextureInfo dst = {};
-      dst.texture                  = gpu.texture;
-      dst.aspect                   = WGPUTextureAspect_All;
-      WGPUTexelCopyBufferLayout layout = {};
-      layout.bytesPerRow               = static_cast<std::uint32_t>(image.width * 4);
-      layout.rowsPerImage              = static_cast<std::uint32_t>(image.height);
-      WGPUExtent3D extent              = td.size;
-      wgpuQueueWriteTexture(m_queue, &dst, image.rgba.data(), image.rgba.size(), &layout, &extent);
-      gpu.texture_view      = wgpuTextureCreateView(gpu.texture, nullptr);
-      tex_view              = gpu.texture_view;
-      gpu.has_imagery       = true;
-      gpu.has_exact_imagery = !src.is_fallback;
-      gpu.imagery_source    = src.source_id;
+      tiles::Mesh_terrain placeholder = tiles::build_mesh_terrain(id, elev_ptr, pres, elev_uv);
+      write_tile_mesh_(gpu, placeholder, pres);
+      bind_elevation_cache_(gpu, true, elev_src.source_id, elev_key.id, !elev_src.is_fallback);
+    }
+    else if (!ancestor_mesh)
+    {
+      tiles::Mesh_terrain placeholder = tiles::build_mesh_terrain(id, nullptr, pres, {});
+      write_tile_mesh_(gpu, placeholder, pres);
     }
   }
 
-  WGPUBindGroupEntry bg_entries[3] = {};
-  bg_entries[0].binding            = 0;
-  bg_entries[0].buffer             = gpu.uniform_buffer;
-  bg_entries[0].size               = sizeof(Uniforms);
-  bg_entries[1].binding            = 1;
-  bg_entries[1].sampler            = m_sampler;
-  bg_entries[2].binding            = 2;
-  bg_entries[2].textureView        = tex_view;
+  bool texture_changed = false;
+  if (borrowed_tex)
+  {
+    if (gpu.texture != borrowed_tex)
+    {
+      if (gpu.texture_view)
+      {
+        wgpuTextureViewRelease(gpu.texture_view);
+        gpu.texture_view = nullptr;
+      }
+      if (gpu.texture)
+      {
+        wgpuTextureRelease(gpu.texture);
+        gpu.texture = nullptr;
+      }
+      wgpuTextureAddRef(borrowed_tex);
+      gpu.texture      = borrowed_tex;
+      gpu.texture_view = wgpuTextureCreateView(gpu.texture, nullptr);
+      texture_changed  = true;
+    }
+    gpu.has_imagery       = true;
+    gpu.has_exact_imagery = !src.is_fallback;
+    gpu.imagery_source    = src.source_id;
+  }
+  else if (have_new_image && img_ptr)
+  {
+    const tiles::Image_rgba& image = *img_ptr;
+    if (gpu.texture_view)
+    {
+      wgpuTextureViewRelease(gpu.texture_view);
+      gpu.texture_view = nullptr;
+    }
+    if (gpu.texture)
+    {
+      wgpuTextureRelease(gpu.texture);
+      gpu.texture = nullptr;
+    }
 
-  WGPUBindGroupDescriptor bg_desc = {};
-  bg_desc.layout                  = m_bind_group_layout;
-  bg_desc.entryCount              = 3;
-  bg_desc.entries                 = bg_entries;
-  gpu.bind_group                  = wgpuDeviceCreateBindGroup(m_device, &bg_desc);
+    WGPUTextureDescriptor td = {};
+    td.usage                 = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+    td.dimension             = WGPUTextureDimension_2D;
+    td.size                  = {static_cast<std::uint32_t>(image.width), static_cast<std::uint32_t>(image.height), 1};
+    // Source bytes (JPEG/PNG) are sRGB-gamma-encoded. Only decode on sample (sRGB texture
+    // format) when the swapchain itself is sRGB, so the GPU's automatic re-encode on store
+    // round-trips correctly; on a non-sRGB swapchain (e.g. typical browser WebGPU canvases),
+    // decoding here without a matching re-encode washes/banding the image instead of fixing it.
+    td.format                = tile_texture_format_();
+    td.mipLevelCount         = 1;
+    td.sampleCount           = 1;
+    gpu.texture              = wgpuDeviceCreateTexture(m_device, &td);
 
-  auto it = m_gpu_tiles.find(id);
-  if (it != m_gpu_tiles.end())
-    release_gpu_tile_(it->second);
-  m_gpu_tiles[id] = std::move(gpu);
+    WGPUTexelCopyTextureInfo dst = {};
+    dst.texture                  = gpu.texture;
+    dst.aspect                   = WGPUTextureAspect_All;
+    WGPUTexelCopyBufferLayout layout = {};
+    layout.bytesPerRow               = static_cast<std::uint32_t>(image.width * 4);
+    layout.rowsPerImage              = static_cast<std::uint32_t>(image.height);
+    WGPUExtent3D extent              = td.size;
+    wgpuQueueWriteTexture(m_queue, &dst, image.rgba.data(), image.rgba.size(), &layout, &extent);
+    gpu.texture_view      = wgpuTextureCreateView(gpu.texture, nullptr);
+    gpu.has_imagery       = true;
+    gpu.has_exact_imagery = !src.is_fallback;
+    gpu.imagery_source    = src.source_id;
+    texture_changed       = true;
+  }
+  else if (!keep_old_tex && gpu.texture && !src.data)
+  {
+    if (gpu.texture_view)
+    {
+      wgpuTextureViewRelease(gpu.texture_view);
+      gpu.texture_view = nullptr;
+    }
+    wgpuTextureRelease(gpu.texture);
+    gpu.texture            = nullptr;
+    gpu.has_imagery        = false;
+    gpu.has_exact_imagery  = false;
+    gpu.imagery_source     = {};
+    texture_changed        = true;
+  }
+
+  WGPUTextureView tex_view = gpu.texture_view ? gpu.texture_view : m_placeholder_view;
+  if (!gpu.bind_group || texture_changed)
+  {
+    if (gpu.bind_group)
+    {
+      wgpuBindGroupRelease(gpu.bind_group);
+      gpu.bind_group = nullptr;
+    }
+    WGPUBindGroupEntry bg_entries[3] = {};
+    bg_entries[0].binding            = 0;
+    bg_entries[0].buffer             = gpu.uniform_buffer;
+    bg_entries[0].size               = sizeof(Uniforms);
+    bg_entries[1].binding            = 1;
+    bg_entries[1].sampler            = m_sampler;
+    bg_entries[2].binding            = 2;
+    bg_entries[2].textureView        = tex_view;
+
+    WGPUBindGroupDescriptor bg_desc = {};
+    bg_desc.layout                  = m_bind_group_layout;
+    bg_desc.entryCount              = 3;
+    bg_desc.entries                 = bg_entries;
+    gpu.bind_group                  = wgpuDeviceCreateBindGroup(m_device, &bg_desc);
+  }
+}
+
+bool Globe_renderer::has_elevated_gpu_ancestor_(const geo::Tile_id& id) const
+{
+  geo::Tile_id a = id;
+  while (a.z > 0)
+  {
+    a = geo::parent_tile(a);
+    auto it = m_gpu_tiles.find(a);
+    if (it != m_gpu_tiles.end() && it->second.has_elevation && it->second.bind_group && it->second.index_count > 0)
+      return true;
+  }
+  return false;
+}
+
+bool Globe_renderer::gpu_tile_ready_to_draw_(const Gpu_tile& t, const geo::Tile_id& id) const
+{
+  if (!t.bind_group || t.index_count == 0)
+    return false;
+  // Sea-level mesh under an elevated parent: keep the parent until this tile has heights.
+  if (m_apply_elevation && !t.has_elevation && has_elevated_gpu_ancestor_(id))
+    return false;
+  else
+    return true;
+}
+
+void Globe_renderer::build_draw_list_()
+{
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready;
+  ready.reserve(m_gpu_tiles.size());
+  for (const auto& kv : m_gpu_tiles)
+  {
+    if (!gpu_tile_ready_to_draw_(kv.second, kv.first))
+      continue;
+    else
+      ready.insert(kv.first);
+  }
+  m_draw = gpu_draw_ids(m_visible, ready);
 }
 
 void Globe_renderer::evict_invisible_()
 {
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> keep(m_visible.begin(), m_visible.end());
-  for (auto it = m_gpu_tiles.begin(); it != m_gpu_tiles.end();)
+  static std::uint64_t s_use_stamp = 0;
+  ++s_use_stamp;
+  for (const geo::Tile_id& id : m_visible)
   {
-    if (keep.find(it->first) == keep.end())
+    auto it = m_gpu_tiles.find(id);
+    if (it != m_gpu_tiles.end())
+      it->second.last_used = s_use_stamp;
+  }
+
+  // Selected children may not have a drawable GPU mesh yet (rebuild cap, or sea-level while a
+  // parent still covers). Keep ancestor meshes so draw can fall back and LRU does not drop them.
+  for (const geo::Tile_id& id : m_visible)
+  {
+    auto git = m_gpu_tiles.find(id);
+    if (git != m_gpu_tiles.end() && gpu_tile_ready_to_draw_(git->second, id))
+      continue;
+
+    geo::Tile_id a = id;
+    while (a.z > 0)
     {
-      release_gpu_tile_(it->second);
-      it = m_gpu_tiles.erase(it);
+      a = geo::parent_tile(a);
+      keep.insert(a);
+      auto pit = m_gpu_tiles.find(a);
+      if (pit == m_gpu_tiles.end())
+        continue;
+      else
+      {
+        pit->second.last_used = s_use_stamp;
+        break;
+      }
     }
-    else
-      ++it;
+  }
+
+  // Keep recently used GPU tiles around the view so panning does not rebuild them every frame.
+  const int visible_n = static_cast<int>(m_visible.size());
+  const int cap       = std::min(512, std::max(128, visible_n * 2));
+  if (static_cast<int>(m_gpu_tiles.size()) <= cap)
+    return;
+
+  struct Cand
+  {
+    std::uint64_t used = 0;
+    geo::Tile_id  id{};
+  };
+  std::vector<Cand> drop;
+  drop.reserve(m_gpu_tiles.size());
+  for (const auto& kv : m_gpu_tiles)
+  {
+    if (keep.find(kv.first) == keep.end())
+      drop.push_back(Cand{kv.second.last_used, kv.first});
+  }
+  std::sort(drop.begin(), drop.end(), [](const Cand& a, const Cand& b) { return a.used < b.used; });
+
+  int need = static_cast<int>(m_gpu_tiles.size()) - cap;
+  for (const Cand& c : drop)
+  {
+    if (need <= 0)
+      break;
+    auto it = m_gpu_tiles.find(c.id);
+    if (it == m_gpu_tiles.end())
+      continue;
+    release_gpu_tile_(it->second);
+    m_gpu_tiles.erase(it);
+    --need;
   }
 }
 } // namespace globe

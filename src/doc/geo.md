@@ -2,18 +2,18 @@
 
 Developer reference for sphere Earth math and Web Mercator tile identifiers. Everything higher up (camera, OBBs, meshes, URLs) builds on these types.
 
-| File                                         | Role                                          |
-| -------------------------------------------- | --------------------------------------------- |
-| [`constants.h`](../constants.h)          | Radii, pi helpers, Mercator extent / 256px    |
-| [`ecef.h`](../ecef.h)                    | Geodetic <-> ECEF, ENU basis                  |
-| [`web_mercator.h`](../web_mercator.h)    | `Tile_id`, bounds, parent/UV helpers          |
+| File                                     | Role                                                             |
+| ---------------------------------------- | ---------------------------------------------------------------- |
+| [`constants.h`](../constants.h)          | Radii, pi helpers, Mercator extent / 256px, Terrain3D height range |
+| [`ecef.h`](../ecef.h)                    | Geodetic <-> ECEF, ENU basis                                     |
+| [`web_mercator.h`](../web_mercator.h)    | `Tile_id`, bounds, parent/UV helpers                             |
 
 Maintainers: update this file when coordinate conventions or tile id math change (see [agents/conventions/token-lean.md](../../agents/conventions/token-lean.md#developer-docs-in-srcdoc)). Overview: [architecture.md](architecture.md).
 
 ## Model
 
 - **Sphere**, not WGS84 ellipsoid. Radius = WGS84 mean (`c_earth_radius` ~ 6371008.8 m).
-- Height is meters above that sphere surface.
+- Height is meters above that sphere surface. Tile OBBs fit the current mesh (sea-level until one is published).
 
 ## Geodetic / ECEF (`ecef.h`)
 

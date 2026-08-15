@@ -3,6 +3,15 @@
 #include "web_mercator.h"
 #include "basemap_config.h"
 #include "http_client.h"
+#include "lerc_decoder.h"
+#include "decoder_imagery.h"
+#include "job_cpu.h"
+
+#include <cstdint>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
 
 #include <cstdint>
 #include <string>
@@ -50,6 +59,16 @@ struct Tile_data
   std::uint64_t             last_used = 0; // access stamp (older = smaller); see Tile_cache::touch_
   std::uint64_t             http_id   = 0; // Http_client request id while Loading
   std::vector<std::uint8_t> bytes;
+  // Elevation: decoded height grid (shared so mesh jobs can keep it after eviction).
+  std::shared_ptr<Elevation_tile> decoded_elev;
+  bool                            elev_decode_failed  = false;
+  bool                            elev_decode_pending = false;
+  // Imagery: decoded RGBA, filled on a CPU worker.
+  Image_rgba                      decoded_img;
+  bool                            img_decode_failed  = false;
+  bool                            img_decode_pending = false;
+  std::uint64_t                   decode_gen         = 0;
+  int                             pin_count          = 0; // GPU tiles using this entry; LRU will not evict
 };
 
 // Ready imagery for rendering: exact tile, or a coarser ancestor with UV remapping.
@@ -90,11 +109,22 @@ class Tile_cache
   Tile_data*         try_get(const Tile_key& key); // nullptr if not Ready; may start fetch
   // Request the desired tile; if not Ready, return nearest Ready ancestor (fallback UVs).
   Tile_render_source find_render_source(const Tile_key& key);
+  // Min/max height in `imagery_id`'s footprint from a decoded Elevation ancestor already in
+  // the map. Does not start HTTP. Ready-but-undecoded ancestors get `kick_decode_` for later
+  // frames. Writes `out_source` when true.
+  bool               peek_elevation_height_range(const geo::Tile_id& imagery_id, double& out_min_m, double& out_max_m,
+                                                 geo::Tile_id& out_source);
   void               request(const Tile_key& key);
-  void               poll(); // Advances frame stamp, then drains HTTP completions.
+  // Keep an entry out of LRU eviction while GPU tiles still sample it (elevation grids).
+  void               pin(const Tile_key& key);
+  void               unpin(const Tile_key& key);
+  bool               contains(const Tile_key& key) const;
+  int                pin_count(const Tile_key& key) const;
+  void               poll(); // Frame stamp, HTTP completions, then CPU decode/mesh jobs.
   // After visible tiles are touched: cancel Loading downloads not used this frame.
   void               cancel_unneeded_downloads();
-  void               clear(); // Drop all entries; cancels in-flight / queued HTTP.
+  void               clear(); // Drop all entries; cancels in-flight / queued HTTP and CPU jobs.
+  Job_cpu&           cpu_jobs() { return m_jobs; }
   Tile_cache_stats   stats() const;
   std::size_t        capacity() const { return m_capacity; }
   std::size_t        entry_count() const { return m_map.size(); }
@@ -107,13 +137,36 @@ class Tile_cache
   void       evict_();
   void       cancel_http_(Tile_data& data);
   void       on_http_(Tile_key key, Http_response resp);
+  void       kick_decode_(const Tile_key& key);
   Tile_data* peek_ready_(const Tile_key& key);
+  bool       imagery_decoded_(const Tile_data& d) const;
+  bool       elevation_decoded_(const Tile_data& d) const;
 
   Http_client&                                           m_http;
   std::size_t                                            m_capacity;
   std::uint64_t                                          m_frame         = 1;
   std::vector<Basemap_def>                               m_catalog;
-  int                                                     m_basemap_index = 0;
+  int                                                    m_basemap_index = 0;
   std::unordered_map<Tile_key, Tile_data, Tile_key_hash> m_map;
+  Job_cpu                                                m_jobs{c_default_cpu_workers};
 };
+
+// Esri WorldElevation3D/Terrain3D advertised LODs are 0..16. Requesting finer z 404s;
+// the renderer caps elevation keys at this level and UV-samples descendants in the ancestor.
+constexpr int c_elevation_max_z = 16;
+
+// Elevation tile for an imagery tile. lod_multiplier 1.0 = same z (after the max-z cap);
+// 0.5 = one zoom coarser, 0.25 = two, etc. Values above 1.0 stay at the imagery tile z
+// (a single mesh cannot stitch finer elevation tiles).
+geo::Tile_id elevation_request_id(const geo::Tile_id& imagery_id, float lod_multiplier);
+
+// Quads per tile edge. c_elevation_mesh_res_at_match when elevation z matches the imagery
+// tile; halves for each zoom the elevation tile is coarser, down to c_elevation_mesh_res_min.
+constexpr int c_elevation_mesh_res_at_match = 16;
+constexpr int c_elevation_mesh_res_min      = 4;
+int           elevation_mesh_res(const geo::Tile_id& imagery_id, const geo::Tile_id& elevation_id);
+
+// Min/max finite height in the UV rectangle of an elevation grid (v=0 north). False if empty / all no-data.
+bool elevation_uv_height_range(const Elevation_tile& elev, const geo::Tile_uv_rect& uv, double& out_min_m,
+                               double& out_max_m);
 } // namespace tiles

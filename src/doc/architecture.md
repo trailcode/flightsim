@@ -4,7 +4,7 @@ Developer overview of the ECEF globe viewer: how modules fit together, what runs
 
 Maintainers: update this file when module boundaries or the frame/streaming pipeline change (see [agents/conventions/token-lean.md](../../agents/conventions/token-lean.md#developer-docs-in-srcdoc)). Per-module notes live beside this file under `src/doc/`, named after the matching `src/` stem.
 
-Elevation is off for now (sea-level meshes). Native Windows is the primary target; Emscripten/WASM is supported via the same C++ sources.
+Elevation meshes sample Esri Terrain3D LERC heights (capped at z16, ancestor fallback) when **Apply elevation** is on; otherwise tile meshes are the WGS84 sphere. Native Windows is the primary target; Emscripten/WASM is supported via the same C++ sources.
 
 ## Big picture
 
@@ -64,6 +64,7 @@ Doc filenames match `src/` stems (same idea as EzyCad `src/doc/`). Flat layout: 
 | [`decoder_imagery.*`](../decoder_imagery.h)     | [decoder_imagery.md](decoder_imagery.md) |
 | [`mesh_terrain.*`](../mesh_terrain.h)           | [mesh_terrain.md](mesh_terrain.md)       |
 | [`lerc_decoder.*`](../lerc_decoder.h)           | [lerc_decoder.md](lerc_decoder.md)       |
+| [`job_cpu.*`](../job_cpu.h)                     | [job_cpu.md](job_cpu.md)                 |
 
 Namespaces (not folders): `camera`, `geo`, `globe`, `tiles`.
 
@@ -72,21 +73,21 @@ Namespaces (not folders): `camera`, `geo`, `globe`, `tiles`.
 Owned by [`main.cpp`](../main.cpp) (native `while` / Emscripten main-loop stub):
 
 1. **Poll events** -- GLFW; ImGui NewFrame.
-2. **Camera input** -- LMB arcball, RMB tilt/spin about pick, scroll/MMB zoom about surface under cursor (skipped when ImGui wants the mouse).
-3. **ImGui panel** -- basemap, LoD multiplier, worker threads, debug toggles, stats.
-4. **`Globe_renderer::update(cam)`** -- advance HTTP/cache, select visible tiles, ensure GPU meshes/textures, tighten near/far.
+2. **Camera input** -- LMB pan/arcball, RMB tilt/spin, scroll/MMB zoom; mesh pick at gesture start (skipped when ImGui wants the mouse).
+3. **ImGui panel** -- basemap, LoD / Elevation LoD multipliers, worker threads, debug toggles, stats.
+4. **`Globe_renderer::update(cam)`** -- advance HTTP/cache, select visible tiles, apply CPU-job completions, upload GPU meshes/textures, tighten near/far.
 5. **Begin WebGPU render pass** (clear color + depth) -> **`Globe_renderer::draw`** -> ImGui draw data -> submit (and present on native).
 
-GPU and ImGui work stay on the thread that calls `Http_client::poll()` (the render thread). Download workers only deliver bytes; they never touch WebGPU.
+GPU and ImGui work stay on the thread that calls `Http_client::poll()` (the render thread). Download workers fetch bytes; `Job_cpu` workers decode JPEG/LERC and build meshes. Neither touches WebGPU.
 
 ## Tile streaming pipeline
 
-| Stage         | Docs                                                                              | What happens                                               |
-| ------------- | --------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Select        | [tile_selector.md](tile_selector.md) + [tile_obb.md](tile_obb.md)                 | Horizon -> frustum -> imagery SSE refine                   |
-| Fetch / cache | [tile_cache.md](tile_cache.md) + [http_client.md](http_client.md)                 | Ready tile or ancestor fallback; Esri no-data JPEG -> Failed; cancel unneeded downloads |
-| Decode / mesh | [decoder_imagery.md](decoder_imagery.md) + [mesh_terrain.md](mesh_terrain.md)     | Decode imagery; build sea-level mesh                       |
-| GPU           | [globe_renderer.md](globe_renderer.md)                                            | Upload, sRGB-aware textures, draw, near/far from OBBs      |
+| Stage         | Docs                                                                                                              | What happens                                                          |
+| ------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| Select        | [tile_selector.md](tile_selector.md) + [tile_obb.md](tile_obb.md)                                                 | Horizon -> frustum (height-range OBB) -> imagery SSE on horizontal footprint |
+| Fetch / cache | [tile_cache.md](tile_cache.md) + [http_client.md](http_client.md)                                                 | Ready imagery/elevation or ancestor fallback; Esri no-data JPEG -> Failed |
+| Decode / mesh | [job_cpu.md](job_cpu.md) + [decoder_imagery.md](decoder_imagery.md) + [mesh_terrain.md](mesh_terrain.md) + [lerc_decoder.md](lerc_decoder.md) | JPEG/LERC decode and ECEF mesh on CPU workers; render thread uploads |
+| GPU           | [globe_renderer.md](globe_renderer.md)                                                                            | Upload, sRGB-aware textures, draw, near/far from OBBs                 |
 
 ## Coordinate systems
 
@@ -97,7 +98,7 @@ GPU and ImGui work stay on the thread that calls `Http_client::poll()` (the rend
 | Web Mercator XYZ | Tile ids and imagery URLs (`{z}/{x}/{y}`; TMS/ArcGIS Y from north)      |
 | Clip / NDC       | Frustum tests and SSE via `view * proj`                                 |
 
-See [geo.md](geo.md). Meshes stay at height 0 until elevation is enabled ([lerc_decoder.md](lerc_decoder.md)).
+See [geo.md](geo.md). Meshes sample Terrain3D heights when the elevation tile is Ready ([lerc_decoder.md](lerc_decoder.md)); otherwise they stay at height 0 until it arrives.
 
 ## Platform split
 

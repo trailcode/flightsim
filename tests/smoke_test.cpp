@@ -6,18 +6,26 @@
 #include "web_mercator.h"
 #include "tile_obb.h"
 #include "tile_selector.h"
+#include "globe_renderer.h"
 #include "renderer.h"
 #include "basemap_config.h"
 #include "config_download.h"
 #include "http_client.h"
+#include "tile_cache.h"
 #include "decoder_imagery.h"
+#include "mesh_terrain.h"
+#include "job_cpu.h"
 
+#include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <glm/glm.hpp>
 #include <iterator>
+#include <thread>
+#include <unordered_set>
 #include <vector>
 
 TEST(flightsimSmoke, Truth) { EXPECT_TRUE(true); }
@@ -111,6 +119,52 @@ TEST(Geo, TileUvRectInAncestor)
   EXPECT_NEAR(deep.v_offset, 0.50, 1e-12); // local_y = 2 - 0*4 = 2
 }
 
+TEST(Globe, TileObbClosestPointHitsFace)
+{
+  globe::Tile_obb obb;
+  obb.center  = glm::dvec3(0.0);
+  obb.axis[0] = glm::dvec3(1.0, 0.0, 0.0);
+  obb.axis[1] = glm::dvec3(0.0, 1.0, 0.0);
+  obb.axis[2] = glm::dvec3(0.0, 0.0, 1.0);
+  obb.half    = glm::dvec3(10.0, 20.0, 30.0);
+
+  const glm::dvec3 hit = globe::tile_obb_closest_point(obb, glm::dvec3(100.0, 0.0, 0.0));
+  EXPECT_NEAR(hit.x, 10.0, 1e-9);
+  EXPECT_NEAR(hit.y, 0.0, 1e-9);
+  EXPECT_NEAR(hit.z, 0.0, 1e-9);
+
+  const glm::dvec3 inside = globe::tile_obb_closest_point(obb, glm::dvec3(1.0, 2.0, 3.0));
+  EXPECT_NEAR(inside.x, 1.0, 1e-9);
+  EXPECT_NEAR(inside.y, 2.0, 1e-9);
+  EXPECT_NEAR(inside.z, 3.0, 1e-9);
+}
+
+TEST(Globe, TileObbViewDepthRange)
+{
+  globe::Tile_obb obb;
+  obb.center  = glm::dvec3(0.0, 100.0, 0.0);
+  obb.axis[0] = glm::dvec3(1.0, 0.0, 0.0);
+  obb.axis[1] = glm::dvec3(0.0, 1.0, 0.0);
+  obb.axis[2] = glm::dvec3(0.0, 0.0, 1.0);
+  obb.half    = glm::dvec3(10.0, 20.0, 30.0);
+
+  double min_z = 0.0;
+  double max_z = 0.0;
+  globe::tile_obb_view_depth_range(obb, glm::dvec3(0.0), glm::dvec3(0.0, 1.0, 0.0), min_z, max_z);
+  EXPECT_NEAR(min_z, 80.0, 1e-9);
+  EXPECT_NEAR(max_z, 120.0, 1e-9);
+
+  // Straddle: Euclidean closest point sits on the look plane (z=0) and is skipped by a
+  // z<=0 test; corners in front are the far face. Support min is negative.
+  obb.center = glm::dvec3(100.0, 50.0, 0.0);
+  obb.half   = glm::dvec3(20.0, 80.0, 10.0);
+  globe::tile_obb_view_depth_range(obb, glm::dvec3(0.0), glm::dvec3(0.0, 1.0, 0.0), min_z, max_z);
+  EXPECT_LT(min_z, 0.0);
+  EXPECT_GT(max_z, 0.0);
+  const glm::dvec3 closest = globe::tile_obb_closest_point(obb, glm::dvec3(0.0));
+  EXPECT_NEAR(glm::dot(closest, glm::dvec3(0.0, 1.0, 0.0)), 0.0, 1e-9);
+}
+
 TEST(Globe, TileObbHasExtent)
 {
   const globe::Tile_obb obb = globe::make_tile_obb({2, 1, 1});
@@ -118,6 +172,64 @@ TEST(Globe, TileObbHasExtent)
   EXPECT_GT(obb.half.y, 0.0);
   EXPECT_GT(glm::length(obb.axis[0]), 0.9);
   EXPECT_NEAR(glm::dot(obb.axis[0], obb.axis[1]), 0.0, 1e-6);
+}
+
+TEST(Globe, TileObbSeaLevelIsThin)
+{
+  globe::set_unmeshed_obb_height_pad(false, nullptr);
+  // Fine tiles have little sphere curvature; without a mesh they are not padded to Terrain3D max.
+  const globe::Tile_obb obb = globe::make_tile_obb({14, 100, 100});
+  EXPECT_GT(obb.half.z, 0.0);
+  EXPECT_LT(obb.half.z, 200.0);
+}
+
+TEST(Globe, TileObbUnmeshedPadKeepsHorizontalExtent)
+{
+  const geo::Tile_id id{14, 104, 104};
+  globe::set_unmeshed_obb_height_pad(false, nullptr);
+  const globe::Tile_obb sea = globe::make_tile_obb(id);
+
+  globe::set_unmeshed_obb_height_pad(true, nullptr);
+  const globe::Tile_obb pad = globe::make_tile_obb(id);
+  EXPECT_NEAR(pad.half.x, sea.half.x, 1.0);
+  EXPECT_NEAR(pad.half.y, sea.half.y, 1.0);
+  EXPECT_GT(pad.half.z, 4000.0);
+  EXPECT_LT(pad.half.z, 5000.0);
+  EXPECT_NEAR(pad.height_min_m, geo::c_terrain_height_min_m, 1e-9);
+  EXPECT_NEAR(pad.height_max_m, geo::c_terrain_height_max_m, 1e-9);
+  globe::set_unmeshed_obb_height_pad(false, nullptr);
+}
+
+TEST(Tiles, ElevationUvHeightRange)
+{
+  tiles::Elevation_tile elev;
+  elev.width     = 2;
+  elev.height    = 2;
+  elev.no_data   = -9999.0f;
+  elev.heights_m = {10.f, 40.f, 20.f, -9999.0f};
+
+  double min_m = 0.0;
+  double max_m = 0.0;
+  ASSERT_TRUE(tiles::elevation_uv_height_range(elev, {}, min_m, max_m));
+  EXPECT_NEAR(min_m, 10.0, 1e-6);
+  EXPECT_NEAR(max_m, 40.0, 1e-6);
+}
+
+TEST(Globe, TileObbFitsMeshHeight)
+{
+  const geo::Tile_id id{14, 200, 300};
+  (void)globe::make_tile_obb(id);
+
+  tiles::Elevation_tile elev;
+  elev.width     = 2;
+  elev.height    = 2;
+  elev.heights_m = {0.0f, 0.0f, 2000.0f, 2000.0f};
+  const tiles::Mesh_terrain mesh = tiles::build_mesh_terrain(id, &elev, 4);
+  globe::set_tile_obb_from_mesh(id, mesh);
+
+  const globe::Tile_obb obb = globe::make_tile_obb(id);
+  EXPECT_GT(obb.half.z, 800.0);
+  EXPECT_LT(obb.half.z, 1600.0);
 }
 
 TEST(Globe, HorizonCullNadirVsFarSide)
@@ -191,6 +303,96 @@ TEST(Globe, SelectTilesNeverEmptyWhenZoomedIn)
   globe::select_tiles(make_select_params_(cam, 1280, 720), &stats);
   EXPECT_FALSE(stats.tile_count == 0);
   EXPECT_GE(stats.selected_level_max, 14);
+}
+
+TEST(Globe, SelectTilesCloseUpDoesNotJumpToMaxZ)
+{
+  // Regression: eye inside a tall OBB made geometric SSE use dist = 1 m, so LOD jumped
+  // from ~z18 to basemap max_z (22) and DFS spent the budget on a postage stamp.
+  camera::Globe_camera cam;
+  cam.set_view_lat_lon(40.0 * geo::c_deg_to_rad, -105.0 * geo::c_deg_to_rad);
+  cam.set_distance(geo::c_earth_radius + 500.0);
+
+  globe::Tile_select_params params = make_select_params_(cam, 1280, 720);
+  params.max_z                     = 22;
+  params.max_tiles                 = 1024;
+
+  globe::Tile_selector_stats stats{};
+  const std::vector<geo::Tile_id> tiles = globe::select_tiles(params, &stats);
+  EXPECT_FALSE(tiles.empty());
+  EXPECT_GE(stats.tile_count, 16);
+  EXPECT_GE(stats.selected_level_max, 14);
+  EXPECT_LE(stats.selected_level_max, 20);
+}
+
+TEST(Globe, SelectTilesZoomInDoesNotCoarsenWithHeightPad)
+{
+  // Terrain3D fallback pad used to floor SSE by ellipsoid altitude and drop projected
+  // SSE once a tile filled more than ~8 texels, so zooming in selected coarser parents.
+  globe::set_unmeshed_obb_height_pad(true, nullptr);
+
+  camera::Globe_camera cam;
+  cam.set_view_lat_lon(40.0 * geo::c_deg_to_rad, -105.0 * geo::c_deg_to_rad);
+
+  cam.set_distance(geo::c_earth_radius + 2000.0);
+  globe::Tile_selector_stats far_stats{};
+  globe::select_tiles(make_select_params_(cam, 1280, 720), &far_stats);
+
+  cam.set_distance(geo::c_earth_radius + 500.0);
+  globe::Tile_select_params near_p = make_select_params_(cam, 1280, 720);
+  near_p.max_z                     = 22;
+  globe::Tile_selector_stats near_stats{};
+  globe::select_tiles(near_p, &near_stats);
+
+  EXPECT_FALSE(near_stats.tile_count == 0);
+  EXPECT_GE(near_stats.selected_level_max, far_stats.selected_level_max);
+  EXPECT_GE(near_stats.selected_level_max, 14);
+  EXPECT_LE(near_stats.selected_level_max, 20);
+
+  globe::set_unmeshed_obb_height_pad(false, nullptr);
+}
+
+TEST(Globe, GpuDrawIdsUsesAncestorForHoles)
+{
+  const geo::Tile_id p{1, 0, 0};
+  const geo::Tile_id c0{2, 0, 0};
+  const geo::Tile_id c1{2, 0, 1};
+  const geo::Tile_id c2{2, 1, 0};
+  const geo::Tile_id c3{2, 1, 1};
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{p};
+  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({c0, c1, c2, c3}, ready);
+  ASSERT_EQ(draw.size(), 1u);
+  EXPECT_EQ(draw[0], p);
+}
+
+TEST(Globe, GpuDrawIdsReadyChildrenOmitParent)
+{
+  const geo::Tile_id p{1, 0, 0};
+  const geo::Tile_id c0{2, 0, 0};
+  const geo::Tile_id c1{2, 0, 1};
+  const geo::Tile_id c2{2, 1, 0};
+  const geo::Tile_id c3{2, 1, 1};
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{p, c0, c1, c2, c3};
+  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({c0, c1, c2, c3}, ready);
+  ASSERT_EQ(draw.size(), 4u);
+  for (const geo::Tile_id& id : draw)
+    EXPECT_NE(id, p);
+}
+
+TEST(Globe, GpuDrawIdsPartialChildrenKeepParent)
+{
+  const geo::Tile_id p{1, 0, 0};
+  const geo::Tile_id c0{2, 0, 0};
+  const geo::Tile_id c1{2, 0, 1};
+  const geo::Tile_id c2{2, 1, 0};
+  const geo::Tile_id c3{2, 1, 1};
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{p, c0};
+  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({c0, c1, c2, c3}, ready);
+  ASSERT_EQ(draw.size(), 1u);
+  EXPECT_EQ(draw[0], p);
 }
 
 TEST(Globe, LodMultiplierIncreasesRefinement)
@@ -296,4 +498,270 @@ TEST(Tiles, LoadBasemapConfigMissingFileFails)
   std::string                     error;
   EXPECT_FALSE(tiles::load_basemap_config("does_not_exist.json", catalog, error));
   EXPECT_TRUE(catalog.empty());
+}
+
+TEST(Tiles, CachePinSurvivesEvict)
+{
+  tiles::Http_client http;
+  tiles::Tile_cache  cache(http, 2);
+
+  const tiles::Tile_key a{tiles::Tile_layer::Elevation, {1, 0, 0}};
+  const tiles::Tile_key b{tiles::Tile_layer::Elevation, {1, 0, 1}};
+  const tiles::Tile_key c{tiles::Tile_layer::Elevation, {1, 1, 0}};
+  const tiles::Tile_key d{tiles::Tile_layer::Elevation, {1, 1, 1}};
+
+  cache.request(a);
+  cache.request(b);
+  cache.pin(a);
+  cache.pin(a);
+  EXPECT_EQ(cache.pin_count(a), 2);
+  cache.unpin(a);
+  EXPECT_EQ(cache.pin_count(a), 1);
+
+  cache.poll();
+  cache.request(c);
+  EXPECT_TRUE(cache.contains(a));
+  EXPECT_TRUE(cache.contains(c));
+  EXPECT_FALSE(cache.contains(b));
+  EXPECT_EQ(cache.entry_count(), 2u);
+
+  cache.unpin(a);
+  EXPECT_EQ(cache.pin_count(a), 0);
+  cache.poll();
+  cache.request(d);
+  EXPECT_FALSE(cache.contains(a));
+
+  http.shutdown();
+}
+
+TEST(Tiles, ElevationUrlAndMaxZ)
+{
+  EXPECT_EQ(tiles::c_elevation_max_z, 16);
+  EXPECT_EQ(tiles::Tile_cache::elevation_url({3, 5, 6}),
+            "https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer/tile/3/5/6");
+}
+
+TEST(Tiles, ElevationRequestIdFollowsTileLod)
+{
+  const geo::Tile_id id{14, 100, 200};
+
+  const geo::Tile_id same = tiles::elevation_request_id(id, 1.0f);
+  EXPECT_EQ(same.z, 14);
+  EXPECT_EQ(same.x, 200);
+  EXPECT_EQ(same.y, 100);
+
+  const geo::Tile_id one = tiles::elevation_request_id(id, 0.5f);
+  EXPECT_EQ(one, geo::parent_tile(id));
+
+  const geo::Tile_id two = tiles::elevation_request_id(id, 0.25f);
+  EXPECT_EQ(two, geo::parent_tile(geo::parent_tile(id)));
+
+  // Finer than the imagery tile is clamped to the tile (after the service max-z cap).
+  const geo::Tile_id finer = tiles::elevation_request_id(id, 4.0f);
+  EXPECT_EQ(finer, same);
+
+  const geo::Tile_id high{18, 40, 80};
+  const geo::Tile_id capped = tiles::elevation_request_id(high, 1.0f);
+  EXPECT_EQ(capped.z, tiles::c_elevation_max_z);
+  EXPECT_EQ(capped, geo::parent_tile(geo::parent_tile(high)));
+
+  const geo::Tile_id high_coarse = tiles::elevation_request_id(high, 0.5f);
+  EXPECT_EQ(high_coarse, geo::parent_tile(capped));
+}
+
+TEST(Tiles, ElevationMeshResFollowsZoomGap)
+{
+  const geo::Tile_id img{14, 100, 200};
+  EXPECT_EQ(tiles::elevation_mesh_res(img, img), tiles::c_elevation_mesh_res_at_match);
+  EXPECT_EQ(tiles::elevation_mesh_res(img, geo::parent_tile(img)), tiles::c_elevation_mesh_res_at_match / 2);
+  EXPECT_EQ(tiles::elevation_mesh_res(img, geo::parent_tile(geo::parent_tile(img))),
+            tiles::c_elevation_mesh_res_at_match / 4);
+
+  const geo::Tile_id elev = tiles::elevation_request_id(img, 0.5f);
+  EXPECT_EQ(tiles::elevation_mesh_res(img, elev), tiles::c_elevation_mesh_res_at_match / 2);
+
+  // Many dropped levels still stop at the minimum tessellation.
+  EXPECT_EQ(tiles::elevation_mesh_res({16, 0, 0}, {0, 0, 0}), tiles::c_elevation_mesh_res_min);
+}
+
+TEST(Tiles, MeshTerrainSeaLevelVsConstantHeight)
+{
+  const geo::Tile_id id{2, 1, 1};
+
+  const tiles::Mesh_terrain sea = tiles::build_mesh_terrain(id, nullptr, 4);
+  ASSERT_FALSE(sea.vertices.empty());
+  for (const tiles::Mesh_terrain_vertex& vtx : sea.vertices)
+  {
+    const glm::dvec3 p(sea.origin_x + vtx.px, sea.origin_y + vtx.py, sea.origin_z + vtx.pz);
+    EXPECT_NEAR(glm::length(p), geo::c_earth_radius, 1.0);
+  }
+
+  tiles::Elevation_tile elev;
+  elev.width     = 2;
+  elev.height    = 2;
+  elev.heights_m = {500.0f, 500.0f, 500.0f, 500.0f};
+  const tiles::Mesh_terrain high = tiles::build_mesh_terrain(id, &elev, 4);
+  ASSERT_EQ(high.vertices.size(), sea.vertices.size());
+  for (const tiles::Mesh_terrain_vertex& vtx : high.vertices)
+  {
+    const glm::dvec3 p(high.origin_x + vtx.px, high.origin_y + vtx.py, high.origin_z + vtx.pz);
+    EXPECT_NEAR(glm::length(p), geo::c_earth_radius + 500.0, 1.0);
+  }
+
+  const glm::dvec3 n = glm::normalize(glm::dvec3(high.origin_x, high.origin_y, high.origin_z));
+  const glm::dvec3 o = n * (geo::c_earth_radius + 2.0e5);
+  const glm::dvec3 d = -n;
+  double           t_sea  = 0.0;
+  double           t_high = 0.0;
+  ASSERT_TRUE(tiles::ray_hit_mesh_terrain(sea, o, d, t_sea));
+  ASSERT_TRUE(tiles::ray_hit_mesh_terrain(high, o, d, t_high));
+  EXPECT_LT(t_high, t_sea);
+}
+
+TEST(Tiles, MeshTerrainElevationUvRemap)
+{
+  tiles::Elevation_tile elev;
+  elev.width     = 2;
+  elev.height    = 2;
+  elev.heights_m = {0.0f, 0.0f, 0.0f, 2000.0f}; // SE cell
+
+  const geo::Tile_id      id{1, 0, 0};
+  const geo::Tile_uv_rect nw_only{0.0, 0.0, 0.0};
+  const geo::Tile_uv_rect se_only{1.0, 1.0, 0.0};
+
+  const tiles::Mesh_terrain nw = tiles::build_mesh_terrain(id, &elev, 2, nw_only);
+  const tiles::Mesh_terrain se = tiles::build_mesh_terrain(id, &elev, 2, se_only);
+  ASSERT_FALSE(nw.vertices.empty());
+  ASSERT_EQ(nw.vertices.size(), se.vertices.size());
+
+  for (const tiles::Mesh_terrain_vertex& vtx : nw.vertices)
+  {
+    const glm::dvec3 p(nw.origin_x + vtx.px, nw.origin_y + vtx.py, nw.origin_z + vtx.pz);
+    EXPECT_NEAR(glm::length(p), geo::c_earth_radius, 1.0);
+  }
+  for (const tiles::Mesh_terrain_vertex& vtx : se.vertices)
+  {
+    const glm::dvec3 p(se.origin_x + vtx.px, se.origin_y + vtx.py, se.origin_z + vtx.pz);
+    EXPECT_NEAR(glm::length(p), geo::c_earth_radius + 2000.0, 1.0);
+  }
+}
+
+TEST(Tiles, TileContactEdgeCornerAndParent)
+{
+  const tiles::Tile_contact east = tiles::tile_contact({1, 0, 0}, {1, 0, 1});
+  EXPECT_TRUE(east.valid);
+  EXPECT_FALSE(east.corner);
+  EXPECT_EQ(east.a_side, tiles::Tile_side::East);
+  EXPECT_EQ(east.b_side, tiles::Tile_side::West);
+  EXPECT_NEAR(east.a_t0, 0.0, 1e-12);
+  EXPECT_NEAR(east.a_t1, 1.0, 1e-12);
+
+  const tiles::Tile_contact south = tiles::tile_contact({1, 0, 0}, {1, 1, 0});
+  EXPECT_TRUE(south.valid);
+  EXPECT_FALSE(south.corner);
+  EXPECT_EQ(south.a_side, tiles::Tile_side::South);
+  EXPECT_EQ(south.b_side, tiles::Tile_side::North);
+
+  const tiles::Tile_contact se = tiles::tile_contact({1, 0, 0}, {1, 1, 1});
+  EXPECT_TRUE(se.valid);
+  EXPECT_TRUE(se.corner);
+
+  const tiles::Tile_contact self = tiles::tile_contact({2, 0, 0}, {2, 0, 0});
+  EXPECT_FALSE(self.valid);
+
+  const tiles::Tile_contact parent_child = tiles::tile_contact({2, 0, 0}, {1, 0, 0});
+  EXPECT_FALSE(parent_child.valid);
+
+  // Child (2,0,1) is the west neighbor of parent (1,0,1) covering the east half of (1,0,0)'s sibling.
+  const tiles::Tile_contact child_parent = tiles::tile_contact({2, 0, 1}, {1, 0, 1});
+  EXPECT_TRUE(child_parent.valid);
+  EXPECT_FALSE(child_parent.corner);
+  EXPECT_EQ(child_parent.a_side, tiles::Tile_side::East);
+  EXPECT_EQ(child_parent.b_side, tiles::Tile_side::West);
+  EXPECT_NEAR(child_parent.a_t0, 0.0, 1e-12);
+  EXPECT_NEAR(child_parent.a_t1, 1.0, 1e-12);
+  EXPECT_NEAR(child_parent.b_t0, 0.0, 1e-12);
+  EXPECT_NEAR(child_parent.b_t1, 0.5, 1e-12);
+
+  const tiles::Tile_contact wrap = tiles::tile_contact({1, 0, 1}, {1, 0, 0});
+  EXPECT_TRUE(wrap.valid);
+  EXPECT_EQ(wrap.a_side, tiles::Tile_side::East);
+}
+
+TEST(Tiles, MeshTerrainSmoothNormals)
+{
+  const geo::Tile_id west_id{2, 1, 1};
+  const geo::Tile_id east_id{2, 1, 2};
+  const int          res = 4;
+
+  tiles::Mesh_terrain west = tiles::build_mesh_terrain(west_id, nullptr, res);
+  tiles::Mesh_terrain east = tiles::build_mesh_terrain(east_id, nullptr, res);
+  ASSERT_EQ(west.vertices.size(), static_cast<std::size_t>((res + 1) * (res + 1)));
+
+  const int mid = res / 2;
+  const int wv  = mid * (res + 1) + res;
+  const glm::dvec3 wpos(west.origin_x + west.vertices[wv].px, west.origin_y + west.vertices[wv].py,
+                        west.origin_z + west.vertices[wv].pz);
+  const glm::dvec3 wn(west.vertices[wv].nx, west.vertices[wv].ny, west.vertices[wv].nz);
+  EXPECT_GT(glm::dot(glm::normalize(wn), glm::normalize(wpos)), 0.95);
+
+  const tiles::Mesh_terrain* nbrs[] = {&east};
+  tiles::Mesh_terrain        west_st = west;
+  tiles::apply_smooth_normals(west_st, nbrs, 1);
+  const tiles::Mesh_terrain* wptr[] = {&west_st};
+  tiles::apply_smooth_normals(east, wptr, 1);
+
+  const int ev = mid * (res + 1);
+  const glm::dvec3 wsn(west_st.vertices[wv].nx, west_st.vertices[wv].ny, west_st.vertices[wv].nz);
+  const glm::dvec3 esn(east.vertices[ev].nx, east.vertices[ev].ny, east.vertices[ev].nz);
+  EXPECT_NEAR(glm::dot(glm::normalize(wsn), glm::normalize(esn)), 1.0, 1e-4);
+}
+
+TEST(Tiles, MeshTerrainSmoothNormalsFollowNeighbors)
+{
+  // Ridge along the shared edge: stitching in the neighbor must change the seam normal.
+  tiles::Elevation_tile west_e;
+  west_e.width     = 3;
+  west_e.height    = 3;
+  west_e.heights_m = {0.f, 50.f, 200.f, 0.f, 50.f, 200.f, 0.f, 50.f, 200.f};
+  tiles::Elevation_tile east_e;
+  east_e.width     = 3;
+  east_e.height    = 3;
+  east_e.heights_m = {200.f, 50.f, 0.f, 200.f, 50.f, 0.f, 200.f, 50.f, 0.f};
+
+  const geo::Tile_id west_id{3, 2, 4};
+  const geo::Tile_id east_id{3, 2, 5};
+  tiles::Mesh_terrain west = tiles::build_mesh_terrain(west_id, &west_e, 2);
+  tiles::Mesh_terrain east = tiles::build_mesh_terrain(east_id, &east_e, 2);
+
+  const int wv = 1 * 3 + 2;
+  const glm::dvec3 isolated(west.vertices[wv].nx, west.vertices[wv].ny, west.vertices[wv].nz);
+  const tiles::Mesh_terrain* nbrs[] = {&east};
+  tiles::apply_smooth_normals(west, nbrs, 1);
+  const glm::dvec3 stitched(west.vertices[wv].nx, west.vertices[wv].ny, west.vertices[wv].nz);
+  EXPECT_LT(glm::dot(glm::normalize(isolated), glm::normalize(stitched)), 0.999);
+
+  tiles::Mesh_terrain child  = tiles::build_mesh_terrain({4, 4, 11}, nullptr, 4);
+  tiles::Mesh_terrain parent = tiles::build_mesh_terrain({3, 2, 6}, nullptr, 4);
+  const tiles::Tile_contact c = tiles::tile_contact(child.tile_id, parent.tile_id);
+  ASSERT_TRUE(c.valid);
+  const tiles::Mesh_terrain* pnbrs[] = {&parent};
+  tiles::apply_smooth_normals(child, pnbrs, 1);
+  const glm::dvec3 after(child.vertices.back().nx, child.vertices.back().ny, child.vertices.back().nz);
+  EXPECT_GT(glm::length(after), 0.5);
+}
+
+TEST(Tiles, JobCpuCompletesOnPoll)
+{
+  tiles::Job_cpu     jobs(2);
+  std::atomic<int>   work_n{0};
+  int                done_n = 0;
+  jobs.submit([&]() { work_n.store(7); }, [&]() { done_n = work_n.load(); });
+
+  for (int i = 0; i < 200 && done_n == 0; ++i)
+  {
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    jobs.poll();
+  }
+  EXPECT_EQ(done_n, 7);
 }

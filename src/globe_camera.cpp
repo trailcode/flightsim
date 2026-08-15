@@ -143,9 +143,12 @@ bool Globe_camera::unproject_ray_(double x, double y, double viewport_w, double 
   return true;
 }
 
-bool Globe_camera::pick_globe_(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out)
+bool Globe_camera::pick_sphere_(const glm::dvec3& origin, const glm::dvec3& dir, double radius, glm::dvec3& hit_out)
 {
-  const double R    = geo::c_earth_radius;
+  if (radius < 1.0)
+    return false;
+
+  const double R    = radius;
   const double b    = glm::dot(origin, dir);
   const double c    = glm::dot(origin, origin) - R * R;
   const double disc = b * b - c;
@@ -162,6 +165,11 @@ bool Globe_camera::pick_globe_(const glm::dvec3& origin, const glm::dvec3& dir, 
 
   hit_out = origin + dir * t;
   return true;
+}
+
+bool Globe_camera::pick_globe_(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out)
+{
+  return pick_sphere_(origin, dir, geo::c_earth_radius, hit_out);
 }
 
 // Sphere pick, or tangent plane at the current look point (keeps close-up LMB pan alive when a
@@ -192,16 +200,64 @@ bool Globe_camera::pick_globe_or_horizon_(const glm::dvec3& origin, const glm::d
   return true;
 }
 
+bool Globe_camera::pick_arcball_hit_(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out) const
+{
+  if (!m_arcball_has_pivot)
+    return pick_globe_or_horizon_(origin, dir, hit_out);
+
+  const double R = glm::length(m_arcball_pivot);
+  if (R < 1.0)
+    return pick_globe_or_horizon_(origin, dir, hit_out);
+
+  // Eye inside the grab sphere (below a peak): far-side sphere hit is the wrong hemisphere.
+  if (glm::length(origin) > R + 1.0)
+  {
+    if (pick_sphere_(origin, dir, R, hit_out))
+      return true;
+  }
+
+  const glm::dvec3 normal = m_arcball_pivot / R;
+  const double     denom  = glm::dot(normal, dir);
+  if (std::abs(denom) < 1e-12)
+    return false;
+  const double t = glm::dot(normal, m_arcball_pivot - origin) / denom;
+  if (t < 1e-6)
+    return false;
+
+  hit_out = origin + dir * t;
+  return true;
+}
+
+void Globe_camera::begin_arcball()
+{
+  m_arcball_active    = true;
+  m_arcball_has_pivot = false;
+  m_arcball_pivot     = {};
+}
+
+void Globe_camera::begin_arcball_at(const glm::dvec3& pivot)
+{
+  m_arcball_pivot     = pivot;
+  m_arcball_has_pivot = true;
+  m_arcball_active    = true;
+}
+
+void Globe_camera::end_arcball()
+{
+  m_arcball_active    = false;
+  m_arcball_has_pivot = false;
+}
+
 void Globe_camera::arcball(double prev_x, double prev_y, double curr_x, double curr_y, double viewport_w,
                            double viewport_h)
 {
   // Surface-pick arcball about Earth center:
   // 1. Cast rays through the previous and current cursor positions.
-  // 2. Intersect each ray with the unit sphere; hits p0, p1 are the grab points.
+  // 2. Intersect each ray with the grab sphere (press pick) or sea-level sphere.
   // 3. The shortest rotation that takes p0 -> p1 is the motion of the globe under the cursor.
   // 4. Apply the inverse of that rotation to eye/target/up so the grab tracks the cursor
   //    (moving the camera is equivalent to rotating the world the other way).
-  // If either ray misses the globe, the drag is ignored for this sample.
+  // If either ray misses, the drag is ignored for this sample.
   if (m_tilt_active)
     return;
 
@@ -212,7 +268,7 @@ void Globe_camera::arcball(double prev_x, double prev_y, double curr_x, double c
     return;
 
   glm::dvec3 p0, p1;
-  if (!pick_globe_or_horizon_(o0, d0, p0) || !pick_globe_or_horizon_(o1, d1, p1))
+  if (!pick_arcball_hit_(o0, d0, p0) || !pick_arcball_hit_(o1, d1, p1))
     return;
 
   // Directions from Earth center to each surface hit (unit sphere => normalize of hit).
@@ -235,6 +291,17 @@ void Globe_camera::arcball(double prev_x, double prev_y, double curr_x, double c
   orthonormalize_up_();
 }
 
+bool Globe_camera::world_ray(double x, double y, double viewport_w, double viewport_h, glm::dvec3& origin,
+                             glm::dvec3& dir) const
+{
+  return unproject_ray_(x, y, viewport_w, viewport_h, origin, dir);
+}
+
+bool Globe_camera::pick_sea_level(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out)
+{
+  return pick_globe_(origin, dir, hit_out);
+}
+
 bool Globe_camera::begin_tilt(double x, double y, double viewport_w, double viewport_h)
 {
   glm::dvec3 origin, dir;
@@ -245,8 +312,12 @@ bool Globe_camera::begin_tilt(double x, double y, double viewport_w, double view
   if (!pick_globe_(origin, dir, hit))
     return false;
 
-  // Record the pick only -- do not retarget look-at here (that recentered / jumped the view).
-  m_tilt_pivot  = hit;
+  return begin_tilt_at(hit);
+}
+
+bool Globe_camera::begin_tilt_at(const glm::dvec3& pivot)
+{
+  m_tilt_pivot  = pivot;
   m_tilt_active = true;
   return true;
 }
@@ -287,6 +358,22 @@ void Globe_camera::tilt_drag(double dx_pixels, double dy_pixels, double viewport
 void Globe_camera::end_tilt()
 {
   m_tilt_active = false;
+}
+
+bool Globe_camera::pick_marker_active() const
+{
+  if (m_tilt_active)
+    return true;
+  return m_zoom_active && m_zoom_has_pivot;
+}
+
+glm::dvec3 Globe_camera::pick_marker_pivot() const
+{
+  if (m_tilt_active)
+    return m_tilt_pivot;
+  if (m_zoom_active && m_zoom_has_pivot)
+    return m_zoom_pivot;
+  return m_arcball_pivot;
 }
 
 void Globe_camera::zoom_toward_target_(double factor)
@@ -364,8 +451,19 @@ void Globe_camera::zoom(double scroll_y, double x, double y, double viewport_w, 
     zoom_toward_target_(factor);
 }
 
+void Globe_camera::zoom_about(const glm::dvec3& pivot, double scroll_y)
+{
+  const double factor = std::exp(-scroll_y * 0.15);
+  zoom_about_pivot_(pivot, factor);
+}
+
 bool Globe_camera::begin_zoom(double x, double y, double viewport_w, double viewport_h)
 {
+  glm::dvec3 origin, dir;
+  glm::dvec3 hit;
+  if (unproject_ray_(x, y, viewport_w, viewport_h, origin, dir) && pick_globe_(origin, dir, hit))
+    return begin_zoom_at(x, y, viewport_w, viewport_h, hit);
+
   m_zoom_active     = true;
   m_zoom_has_pivot  = false;
   m_zoom_start_x    = x;
@@ -373,14 +471,21 @@ bool Globe_camera::begin_zoom(double x, double y, double viewport_w, double view
   m_zoom_eye0       = m_eye;
   m_zoom_target0    = m_target;
   m_zoom_up0        = m_up;
+  return true;
+}
 
-  glm::dvec3 origin, dir;
-  glm::dvec3 hit;
-  if (unproject_ray_(x, y, viewport_w, viewport_h, origin, dir) && pick_globe_(origin, dir, hit))
-  {
-    m_zoom_pivot     = hit;
-    m_zoom_has_pivot = true;
-  }
+bool Globe_camera::begin_zoom_at(double x, double y, double viewport_w, double viewport_h, const glm::dvec3& pivot)
+{
+  (void)viewport_w;
+  (void)viewport_h;
+  m_zoom_active     = true;
+  m_zoom_has_pivot  = true;
+  m_zoom_pivot      = pivot;
+  m_zoom_start_x    = x;
+  m_zoom_start_y    = y;
+  m_zoom_eye0       = m_eye;
+  m_zoom_target0    = m_target;
+  m_zoom_up0        = m_up;
   return true;
 }
 

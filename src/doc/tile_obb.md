@@ -6,31 +6,37 @@ Maintainers: update this file when OBB construction or cull/SSE math change (see
 
 ## `Tile_obb`
 
-| Field     | Meaning                                |
-| --------- | -------------------------------------- |
-| `center`  | ECEF center                            |
-| `axis[3]` | Unit ENU axes at tile center (E, N, U) |
-| `half`    | Half-extents along those axes          |
-| `corners` | Eight ECEF corners                     |
+| Field          | Meaning                                                                 |
+| -------------- | ----------------------------------------------------------------------- |
+| `center`       | ECEF center                                                             |
+| `axis[3]`      | Unit ENU axes at tile center (E, N, U)                                  |
+| `half`         | Half-extents along those axes                                           |
+| `corners`      | Eight ECEF corners                                                      |
+| `height_min_m` | Geodetic height for frustum samples (unmeshed range or mesh ENU-z min)  |
+| `height_max_m` | Geodetic height for frustum samples (unmeshed range or mesh ENU-z max)  |
 
-`make_tile_obb(id)` fits the box from surface samples (plus a small up pad) so coarse tiles still cover their curved patches.
+`make_tile_obb(id)` / `set_tile_obb_from_mesh(id, mesh)` -- unmeshed box until a mesh is published, then an ENU box around that mesh's vertices. Unmeshed boxes start from the sea-level 9-sample footprint and extend **ENU Z only** by a height range so `half.x` / `half.y` (imagery SSE) do not grow. Height range is a decoded Elevation ancestor when `set_unmeshed_obb_height_pad(true, cache)` is set, else Terrain3D min/max (`c_terrain_height_min_m` / `c_terrain_height_max_m`) when pad is on and no grid is in cache. Pad off (tests, Apply elevation off) keeps a thin sea-level box. Sea-level / padded entries may be dropped when the cache exceeds 16384; mesh-fitted boxes are kept until that cap is all mesh entries. Unmeshed boxes rebuild when the height range changes (grid arrives after a Terrain3D fallback).
 
 ## Visibility
 
-| Function                  | Role                                                                 |
-| ------------------------- | -------------------------------------------------------------------- |
-| `tile_horizon_visible`    | Lon/lat rectangle intersect visible spherical cap around eye nadir (~0.05 rad pad). Uses the geographic rect, not OBB corners, so coarse tiles are not over-culled. |
-| `tile_frustum_visible`    | Broadphase: OBB vs frustum side planes. Narrowphase: sea-level surface samples must overlap the NDC viewport (rejects fat OBBs that poke the frustum while the surface is off-screen). Close-up shortcut when the eye is near/under the tile. |
-| `project_tile_obb_screen` | Project corners; axis-aligned screen bounds (y down). False if all behind near. |
-| `tile_obb_sse_pixels`     | Max projected OBB AABB extent in pixels (SSE proxy).                 |
+| Function                    | Role                                                                 |
+| --------------------------- | -------------------------------------------------------------------- |
+| `tile_horizon_visible`      | Lon/lat rectangle intersect visible spherical cap around eye nadir (~0.05 rad pad). Uses the geographic rect, not OBB corners, so coarse tiles are not over-culled. |
+| `tile_frustum_visible`      | Broadphase: OBB vs frustum side planes. Narrowphase: surface samples at `height_min_m` / `height_max_m` must overlap the NDC viewport (rejects fat OBBs that poke the frustum while the surface is off-screen). Close-up uses the horizontal footprint so a tall pad does not skip narrowphase for distant tiles. |
+| `project_tile_obb_screen`   | Project corners; axis-aligned screen bounds (y down). False if all behind near. |
+| `tile_obb_closest_point`    | Closest point on the box to a query (the query when inside).         |
+| `tile_obb_view_depth_range` | Min/max signed depth along a unit look direction (near-plane support). |
+| `tile_obb_sse_pixels`       | Max projected OBB AABB extent in pixels (SSE proxy).                 |
 
 ## Invariants
 
-- Horizon test is geographic; frustum/SSE use the OBB.
-- Narrowphase assumes **sea-level** surface samples (matches current meshes).
+- Horizon test is geographic; frustum/near use the OBB (height-padded when unmeshed and pad is on; mesh-fitted when a mesh has been published).
+- Imagery SSE uses the **horizontal** footprint (`half.x` / `half.y` and the east/north rectangle at sea-level or mean terrain, not the raised OBB center). Geometric distance is to that rectangle (min 1 m), not `max(ellipsoid altitude, distance_to_obb)`. Projected extent may raise SSE when all four corners are in front with sane NDC.
+- `tile_obb_sse_pixels` (full eight-corner AABB) is not used by `select_tiles`.
 
 ## Related
 
 - [tile_selector.md](tile_selector.md)
-- [globe_renderer.md](globe_renderer.md) -- near/far from OBB corners; optional OBB debug draw
+- [globe_renderer.md](globe_renderer.md) -- enables pad, prefetches a coarse Elevation atlas, pins grids used for unmeshed heights
+- [tile_cache.md](tile_cache.md) -- `peek_elevation_height_range` / `elevation_uv_height_range`
 - [geo.md](geo.md)
