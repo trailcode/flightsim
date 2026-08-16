@@ -29,9 +29,12 @@ flowchart TB
 
   Sel --> OBB[globe::Tile_obb / cull / SSE]
   Cache --> HTTP[tiles::Http_client]
+  Cache --> Store[tiles::Tile_store]
   Cache --> BM[data/basemaps.json]
   HTTP --> Native[WinHTTP + thread pool]
   HTTP --> Wasm[Web Workers + fetch]
+  Store --> Sqlite[SQLite native]
+  Store --> Caches[Cache Storage WASM]
 ```
 
 | Layer              | Role                                                    | Doc                                    |
@@ -60,6 +63,7 @@ Doc filenames match `src/` stems (same idea as EzyCad `src/doc/`). Flat layout: 
 | [`basemap_config.*`](../basemap_config.h)       | [basemap_config.md](basemap_config.md)   |
 | [`config_download.h`](../config_download.h)     | [config_download.md](config_download.md) |
 | [`http_client.*`](../http_client.h)             | [http_client.md](http_client.md)         |
+| [`tile_store.*`](../tile_store.h)               | [tile_store.md](tile_store.md)           |
 | [`tile_cache.*`](../tile_cache.h)               | [tile_cache.md](tile_cache.md)           |
 | [`decoder_imagery.*`](../decoder_imagery.h)     | [decoder_imagery.md](decoder_imagery.md) |
 | [`mesh_terrain.*`](../mesh_terrain.h)           | [mesh_terrain.md](mesh_terrain.md)       |
@@ -85,7 +89,7 @@ GPU and ImGui work stay on the thread that calls `Http_client::poll()` (the rend
 | Stage         | Docs                                                                                                              | What happens                                                          |
 | ------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | Select        | [tile_selector.md](tile_selector.md) + [tile_obb.md](tile_obb.md)                                                 | Horizon -> frustum (height-range OBB) -> imagery SSE on horizontal footprint |
-| Fetch / cache | [tile_cache.md](tile_cache.md) + [http_client.md](http_client.md)                                                 | Ready imagery/elevation or ancestor fallback; Esri no-data JPEG -> Failed |
+| Fetch / cache | [tile_cache.md](tile_cache.md) + [tile_store.md](tile_store.md) + [http_client.md](http_client.md) | RAM, then disk (SQLite / Cache Storage), then HTTP; Esri no-data JPEG -> Failed |
 | Decode / mesh | [job_cpu.md](job_cpu.md) + [decoder_imagery.md](decoder_imagery.md) + [mesh_terrain.md](mesh_terrain.md) + [lerc_decoder.md](lerc_decoder.md) | JPEG/LERC decode and ECEF mesh on CPU workers; render thread uploads |
 | GPU           | [globe_renderer.md](globe_renderer.md)                                                                            | Upload, sRGB-aware textures, draw, near/far from OBBs                 |
 
@@ -107,6 +111,7 @@ See [geo.md](geo.md). Meshes sample Terrain3D heights when the elevation tile is
 | WebGPU         | wgpu-native or Dawn (CMake)         | emdawnwebgpu                                           |
 | Window / input | GLFW (NuGet on MSVC)                | contrib.glfw3 / Emscripten GLFW                        |
 | Tile HTTP      | WinHTTP + threads                   | Workers + `fetch` (page Referer; no custom User-Agent) |
+| Tile disk      | SQLite `%LOCALAPPDATA%\flightsim`   | Cache Storage (`flightsim-tiles`)                      |
 | Basemaps file  | Copied next to the exe              | `--preload-file`                                       |
 | Tests          | `flightsim_tests` (Google Test)     | Not built                                              |
 | Present        | `wgpuSurfacePresent`                | Browser compositor                                     |

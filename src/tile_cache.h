@@ -3,6 +3,7 @@
 #include "web_mercator.h"
 #include "basemap_config.h"
 #include "http_client.h"
+#include "tile_store.h"
 #include "lerc_decoder.h"
 #include "decoder_imagery.h"
 #include "job_cpu.h"
@@ -57,6 +58,7 @@ struct Tile_data
 {
   Tile_status               status    = Tile_status::Missing;
   std::uint64_t             last_used = 0; // access stamp (older = smaller); see Tile_cache::touch_
+  std::uint64_t             store_id  = 0; // Tile_store get id while Loading from disk
   std::uint64_t             http_id   = 0; // Http_client request id while Loading
   std::vector<std::uint8_t> bytes;
   // Elevation: decoded height grid (shared so mesh jobs can keep it after eviction).
@@ -83,18 +85,21 @@ struct Tile_render_source
 
 struct Tile_cache_stats
 {
-  int         capacity    = 0;
-  int         entries     = 0;
-  int         ready       = 0;
-  int         loading     = 0;
-  int         failed      = 0;
-  std::size_t ready_bytes = 0;
+  int           capacity      = 0;
+  int           entries       = 0;
+  int           ready         = 0;
+  int           loading       = 0;
+  int           failed        = 0;
+  std::size_t   ready_bytes   = 0;
+  std::uint64_t store_bytes   = 0;
+  int           store_entries = 0;
 };
 
 class Tile_cache
 {
  public:
-  explicit Tile_cache(Http_client& http, std::size_t capacity = 256);
+  // store_path empty: platform default. ":memory:" is an in-process SQLite DB (tests).
+  explicit Tile_cache(Http_client& http, std::size_t capacity = 256, std::string store_path = {});
 
   void               set_capacity(std::size_t capacity);
   // Sets the selectable basemap list (see data/basemaps.json). Index 0 becomes current.
@@ -120,10 +125,10 @@ class Tile_cache
   void               unpin(const Tile_key& key);
   bool               contains(const Tile_key& key) const;
   int                pin_count(const Tile_key& key) const;
-  void               poll(); // Frame stamp, HTTP completions, then CPU decode/mesh jobs.
+  void               poll(); // Frame stamp, store, HTTP completions, then CPU decode/mesh jobs.
   // After visible tiles are touched: cancel Loading downloads not used this frame.
   void               cancel_unneeded_downloads();
-  void               clear(); // Drop all entries; cancels in-flight / queued HTTP and CPU jobs.
+  void               clear(); // Drop RAM entries; cancels in-flight store/HTTP/CPU jobs. Disk store is kept.
   Job_cpu&           cpu_jobs() { return m_jobs; }
   Tile_cache_stats   stats() const;
   std::size_t        capacity() const { return m_capacity; }
@@ -135,7 +140,10 @@ class Tile_cache
  private:
   void       touch_(Tile_data& data);
   void       evict_();
-  void       cancel_http_(Tile_data& data);
+  void       cancel_loads_(Tile_data& data);
+  void       start_http_(const Tile_key& key, Tile_data& data);
+  void       apply_ready_bytes_(const Tile_key& key, Tile_data& data, std::vector<std::uint8_t> body, bool persist);
+  void       on_store_(Tile_key key, Tile_store_result result);
   void       on_http_(Tile_key key, Http_response resp);
   void       kick_decode_(const Tile_key& key);
   Tile_data* peek_ready_(const Tile_key& key);
@@ -143,6 +151,7 @@ class Tile_cache
   bool       elevation_decoded_(const Tile_data& d) const;
 
   Http_client&                                           m_http;
+  Tile_store                                             m_store;
   std::size_t                                            m_capacity;
   std::uint64_t                                          m_frame         = 1;
   std::vector<Basemap_def>                               m_catalog;

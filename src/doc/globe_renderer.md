@@ -9,7 +9,7 @@ Maintainers: update this file when update/draw, GPU tile lifetime, or near/far p
 | Concern      | Behavior                                                                                          |
 | ------------ | ------------------------------------------------------------------------------------------------- |
 | Selection    | Calls `select_tiles` each update (unless **Lock tile set**)                                       |
-| Cache / HTTP | `tiles::Tile_cache` over `tiles::Http_client` (capacity 4096; Imagery + Elevation)                |
+| Cache / HTTP | `tiles::Tile_cache` over `tiles::Tile_store` + `tiles::Http_client` (RAM 4096; Imagery + Elevation) |
 | GPU tiles    | Per-id mesh, texture, UBO, bind group; LRU keep-alive around the view (see below)                 |
 | Color        | `tile_texture_format_()` -- sRGB texture iff swapchain is sRGB                                    |
 | Near / far   | OBB depths, near capped by altitude (close-up must not clip)                                      |

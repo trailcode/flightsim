@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdio>
 #include <memory>
+#include <string>
 #include <utility>
 
 namespace tiles
@@ -136,8 +137,9 @@ int elevation_mesh_res(const geo::Tile_id& imagery_id, const geo::Tile_id& eleva
   return res;
 }
 
-Tile_cache::Tile_cache(Http_client& http, std::size_t capacity)
+Tile_cache::Tile_cache(Http_client& http, std::size_t capacity, std::string store_path)
   : m_http(http)
+  , m_store(std::move(store_path))
   , m_capacity(capacity == 0 ? 1 : capacity)
 {
 }
@@ -166,7 +168,7 @@ void Tile_cache::set_basemap(int index)
   {
     if (it->first.layer == Tile_layer::Imagery)
     {
-      cancel_http_(it->second);
+      cancel_loads_(it->second);
       it = m_map.erase(it);
     }
     else
@@ -237,12 +239,19 @@ int Tile_cache::pin_count(const Tile_key& key) const
     return it->second.pin_count;
 }
 
-void Tile_cache::cancel_http_(Tile_data& data)
+void Tile_cache::cancel_loads_(Tile_data& data)
 {
-  if (data.http_id == 0)
-    return;
-  m_http.cancel(data.http_id);
-  data.http_id = 0;
+  if (data.store_id != 0)
+  {
+    m_store.cancel(data.store_id);
+    data.store_id = 0;
+  }
+
+  if (data.http_id != 0)
+  {
+    m_http.cancel(data.http_id);
+    data.http_id = 0;
+  }
 }
 
 #if 0 // Previous strategy: classic LRU list (front = most recent, evict from back).
@@ -274,7 +283,7 @@ void Tile_cache::evict_()
     if (victim == m_map.end())
       break;
 
-    cancel_http_(victim->second);
+    cancel_loads_(victim->second);
     m_map.erase(victim);
   }
 }
@@ -305,8 +314,8 @@ void Tile_cache::request(const Tile_key& key)
   const std::string url =
       (key.layer == Tile_layer::Imagery) ? imagery_url(key.id) : elevation_url(key.id);
 
-  it->second.http_id =
-      m_http.get(url, [this, key](Http_response resp) { on_http_(key, std::move(resp)); });
+  it->second.store_id =
+      m_store.get(url, [this, key](Tile_store_result result) { on_store_(key, std::move(result)); });
 }
 
 Tile_data* Tile_cache::peek_ready_(const Tile_key& key)
@@ -421,6 +430,60 @@ bool Tile_cache::peek_elevation_height_range(const geo::Tile_id& imagery_id, dou
   return false;
 }
 
+void Tile_cache::start_http_(const Tile_key& key, Tile_data& data)
+{
+  const std::string url =
+      (key.layer == Tile_layer::Imagery) ? imagery_url(key.id) : elevation_url(key.id);
+  data.http_id = m_http.get(url, [this, key](Http_response resp) { on_http_(key, std::move(resp)); });
+}
+
+void Tile_cache::apply_ready_bytes_(const Tile_key& key, Tile_data& data, std::vector<std::uint8_t> body, bool persist)
+{
+  data.decoded_elev        = {};
+  data.elev_decode_failed  = false;
+  data.elev_decode_pending = false;
+  data.decoded_img         = {};
+  data.img_decode_failed   = false;
+  data.img_decode_pending  = false;
+
+  if (key.layer == Tile_layer::Imagery && is_no_data_imagery(body.data(), body.size()))
+  {
+    data.status = Tile_status::Failed;
+    data.bytes.clear();
+    return;
+  }
+
+  data.status = Tile_status::Ready;
+  data.bytes  = std::move(body);
+  if (persist)
+    m_store.put((key.layer == Tile_layer::Imagery) ? imagery_url(key.id) : elevation_url(key.id), data.bytes);
+  kick_decode_(key);
+}
+
+void Tile_cache::on_store_(Tile_key key, Tile_store_result result)
+{
+  auto it = m_map.find(key);
+  if (it == m_map.end())
+    return;
+
+  it->second.store_id = 0;
+
+  if (result.error == "cancelled")
+  {
+    m_map.erase(it);
+    return;
+  }
+
+  if (result.hit && !result.body.empty())
+  {
+    apply_ready_bytes_(key, it->second, std::move(result.body), false);
+    touch_(it->second);
+    return;
+  }
+
+  start_http_(key, it->second);
+}
+
 void Tile_cache::on_http_(Tile_key key, Http_response resp)
 {
   auto it = m_map.find(key);
@@ -435,32 +498,19 @@ void Tile_cache::on_http_(Tile_key key, Http_response resp)
     return;
   }
 
-  it->second.decoded_elev        = {};
-  it->second.elev_decode_failed  = false;
-  it->second.elev_decode_pending = false;
-  it->second.decoded_img         = {};
-  it->second.img_decode_failed   = false;
-  it->second.img_decode_pending  = false;
-
-  if (resp.status == 200 && !resp.body.empty() && resp.error.empty())
+  if (resp.status != 200 || resp.body.empty() || !resp.error.empty())
   {
-    if (key.layer == Tile_layer::Imagery && is_no_data_imagery(resp.body.data(), resp.body.size()))
-    {
-      it->second.status = Tile_status::Failed;
-      it->second.bytes.clear();
-    }
-    else
-    {
-      it->second.status = Tile_status::Ready;
-      it->second.bytes  = std::move(resp.body);
-      kick_decode_(key);
-    }
-  }
-  else
-  {
-    it->second.status = Tile_status::Failed;
+    it->second.decoded_elev        = {};
+    it->second.elev_decode_failed  = false;
+    it->second.elev_decode_pending = false;
+    it->second.decoded_img         = {};
+    it->second.img_decode_failed   = false;
+    it->second.img_decode_pending  = false;
+    it->second.status              = Tile_status::Failed;
     it->second.bytes.clear();
   }
+  else
+    apply_ready_bytes_(key, it->second, std::move(resp.body), true);
   touch_(it->second);
 }
 
@@ -469,6 +519,7 @@ void Tile_cache::poll()
   ++m_frame;
   if (m_frame == 0)
     m_frame = 1;
+  m_store.poll();
   m_http.poll();
   m_jobs.poll();
 }
@@ -572,7 +623,7 @@ void Tile_cache::cancel_unneeded_downloads()
   {
     if (it->second.status == Tile_status::Loading && it->second.last_used < m_frame)
     {
-      cancel_http_(it->second);
+      cancel_loads_(it->second);
       it = m_map.erase(it);
     }
     else
@@ -586,7 +637,7 @@ void Tile_cache::clear()
 {
   m_jobs.bump_epoch();
   for (auto& kv : m_map)
-    cancel_http_(kv.second);
+    cancel_loads_(kv.second);
   m_map.clear();
 }
 
@@ -613,6 +664,9 @@ Tile_cache_stats Tile_cache::stats() const
       break;
     }
   }
+  const Tile_store_stats st = m_store.stats();
+  s.store_bytes   = st.bytes;
+  s.store_entries = st.entries;
   return s;
 }
 } // namespace tiles

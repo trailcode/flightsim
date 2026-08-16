@@ -1,0 +1,31 @@
+# `tiles::Tile_store`
+
+Developer reference for the persistent tile-body store (HTTP bytes keyed by URL). RAM working set stays in [`tile_cache.md`](tile_cache.md). API: [`tile_store.h`](../tile_store.h), [`tile_store.cpp`](../tile_store.cpp).
+
+Maintainers: update this file when the native/WASM backend, keying, or quota policy change (see [agents/conventions/token-lean.md](../../agents/conventions/token-lean.md#developer-docs-in-srcdoc)). Overview: [architecture.md](architecture.md).
+
+## Role
+
+`Tile_cache::request` looks here on a RAM miss before HTTP. Successful HTTP 200 bodies (not Esri no-data JPEGs) are written through. Completions run on the thread that calls `poll()`.
+
+| Method       | Role                                              |
+| ------------ | ------------------------------------------------- |
+| `get(url,cb)` | Async lookup; returns opaque id                   |
+| `put(url, body)` | Fire-and-forget insert/replace                 |
+| `cancel(id)` | Drop an in-flight `get` (`error == "cancelled"`)  |
+| `poll()`     | Drain `get` callbacks                             |
+| `stats()`    | Entry count / byte total (native: SQLite; WASM: puts this session) |
+
+## Platforms
+
+| Platform | Backend | Location / quota |
+| -------- | ------- | ---------------- |
+| Native   | SQLite (single IO thread) | `%LOCALAPPDATA%\flightsim\tiles.sqlite` (temp fallback). LRU evict at `c_tile_store_max_bytes` (2 GiB). |
+| WASM     | Cache Storage (`flightsim-tiles`) | Origin quota; survives browser close (best-effort). Path argument ignored. |
+
+Tests pass `":memory:"` so they do not touch the user DB.
+
+## Related
+
+- [tile_cache.md](tile_cache.md)
+- [http_client.md](http_client.md)

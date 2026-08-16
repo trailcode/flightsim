@@ -503,7 +503,7 @@ TEST(Tiles, LoadBasemapConfigMissingFileFails)
 TEST(Tiles, CachePinSurvivesEvict)
 {
   tiles::Http_client http;
-  tiles::Tile_cache  cache(http, 2);
+  tiles::Tile_cache  cache(http, 2, ":memory:");
 
   const tiles::Tile_key a{tiles::Tile_layer::Elevation, {1, 0, 0}};
   const tiles::Tile_key b{tiles::Tile_layer::Elevation, {1, 0, 1}};
@@ -532,6 +532,36 @@ TEST(Tiles, CachePinSurvivesEvict)
   EXPECT_FALSE(cache.contains(a));
 
   http.shutdown();
+}
+
+TEST(Tiles, StorePutGetRoundtrip)
+{
+  tiles::Tile_store store(":memory:");
+  const std::string url = "https://example.invalid/tile/1/2/3";
+  const std::vector<std::uint8_t> body{0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x02};
+
+  store.put(url, body);
+
+  bool                      done = false;
+  bool                      hit  = false;
+  std::vector<std::uint8_t> got;
+  store.get(url, [&](tiles::Tile_store_result r) {
+    done = true;
+    hit  = r.hit;
+    got  = std::move(r.body);
+  });
+
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (!done && std::chrono::steady_clock::now() < deadline)
+  {
+    store.poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+
+  EXPECT_TRUE(done);
+  EXPECT_TRUE(hit);
+  EXPECT_EQ(got, body);
+  store.shutdown();
 }
 
 TEST(Tiles, ElevationUrlAndMaxZ)

@@ -45,6 +45,7 @@ Module notes live under `src/doc/` (IDE folder `src\doc`; see root `CMakeLists.t
 | [src/doc/basemap_config.md](../../src/doc/basemap_config.md)   | `src/basemap_config.*`, `data/basemaps.json`                       |
 | [src/doc/config_download.md](../../src/doc/config_download.md) | `src/config_download.h`                                            |
 | [src/doc/http_client.md](../../src/doc/http_client.md)         | `src/http_client.*`                                                |
+| [src/doc/tile_store.md](../../src/doc/tile_store.md)           | `src/tile_store.*`                                                 |
 | [src/doc/tile_cache.md](../../src/doc/tile_cache.md)           | `src/tile_cache.*`                                                 |
 | [src/doc/decoder_imagery.md](../../src/doc/decoder_imagery.md) | `src/decoder_imagery.*`                                            |
 | [src/doc/mesh_terrain.md](../../src/doc/mesh_terrain.md)       | `src/mesh_terrain.*`                                               |

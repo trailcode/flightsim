@@ -642,6 +642,8 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
   m_stats.cache_loading     = cache.loading;
   m_stats.cache_failed      = cache.failed;
   m_stats.cache_ready_bytes = cache.ready_bytes;
+  m_stats.store_bytes       = cache.store_bytes;
+  m_stats.store_entries     = cache.store_entries;
   m_stats.gpu_tiles         = static_cast<int>(m_gpu_tiles.size());
 }
 
