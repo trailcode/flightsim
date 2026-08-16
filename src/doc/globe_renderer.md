@@ -43,11 +43,13 @@ Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is o
 
 ## Public knobs (from `main`)
 
-`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_apply_elevation`, `set_elevation_lod_multiplier`, `set_sun_offset_deg`, `set_max_concurrent_downloads`, `set_max_gpu_uploads_per_frame`, `set_debug_draw_obbs`, `set_debug_wireframe`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
+`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_apply_elevation`, `set_disk_cache_enabled`, `set_elevation_lod_multiplier`, `set_sun_offset_deg`, `set_max_concurrent_downloads`, `set_max_gpu_uploads_per_frame`, `set_debug_draw_obbs`, `set_debug_wireframe`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
 
 **GPU uploads / frame** (default 16, range 1-64): max `rebuild_tile_` calls per `update` (new meshes/textures). Lower steadies frame time; higher fills holes faster after pan/zoom.
 
 **Apply elevation** (default on): Terrain3D heights on tile meshes. Off builds sphere meshes and does not fetch Elevation tiles.
+
+**Disk cache** (default on): SQLite / Cache Storage `get` before HTTP and `put` of successful bodies. Off uses RAM then HTTP only; existing store files are kept.
 
 **Elevation LoD multiplier** (default 0.5): elevation zoom **and mesh tessellation** relative to the imagery tile. `1.0` requests the same z (still capped at 16) with 16 quads per edge; `0.5` / `0.25` drop one / two zoom levels and halve / quarter the grid (min 4). Disabled in the UI while Apply elevation is off.
 

@@ -102,6 +102,10 @@ class Tile_cache
   explicit Tile_cache(Http_client& http, std::size_t capacity = 256, std::string store_path = {});
 
   void               set_capacity(std::size_t capacity);
+  // When false, RAM misses go straight to HTTP and successful bodies are not written to disk.
+  // Existing store files are left in place. Default true.
+  void               set_disk_cache_enabled(bool enabled) { m_disk_cache_enabled = enabled; }
+  bool               disk_cache_enabled() const { return m_disk_cache_enabled; }
   // Sets the selectable basemap list (see data/basemaps.json). Index 0 becomes current.
   void               set_basemap_catalog(std::vector<Basemap_def> catalog);
   // Switches the imagery source by catalog index; drops cached Imagery entries so stale-provider
@@ -153,7 +157,8 @@ class Tile_cache
   Http_client&                                           m_http;
   Tile_store                                             m_store;
   std::size_t                                            m_capacity;
-  std::uint64_t                                          m_frame         = 1;
+  bool                                                   m_disk_cache_enabled = true;
+  std::uint64_t                                          m_frame              = 1;
   std::vector<Basemap_def>                               m_catalog;
   int                                                    m_basemap_index = 0;
   std::unordered_map<Tile_key, Tile_data, Tile_key_hash> m_map;

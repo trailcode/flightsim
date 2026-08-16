@@ -6,7 +6,7 @@ Maintainers: update this file when the native/WASM backend, keying, or quota pol
 
 ## Role
 
-`Tile_cache::request` looks here on a RAM miss before HTTP. Successful HTTP 200 bodies (not Esri no-data JPEGs) are written through. Completions run on the thread that calls `poll()`.
+`Tile_cache::request` looks here on a RAM miss before HTTP when Disk cache is on. Successful HTTP 200 bodies (not Esri no-data JPEGs) are written through. Completions run on the thread that calls `poll()`. `Tile_cache::set_disk_cache_enabled(false)` skips `get`/`put` (store files are not deleted).
 
 | Method       | Role                                              |
 | ------------ | ------------------------------------------------- |

@@ -68,6 +68,7 @@ class Globe_renderer
   void set_lock_tile_set(bool locked);
   void set_lod_multiplier(float m) { m_lod_multiplier = m; }
   void set_apply_elevation(bool enabled) { m_apply_elevation = enabled; }
+  void set_disk_cache_enabled(bool enabled) { m_imagery.set_disk_cache_enabled(enabled); }
   void set_elevation_lod_multiplier(float m) { m_elevation_lod_multiplier = m; }
   void set_sun_offset_deg(float deg) { m_sun_offset_deg = deg; }
   void set_debug_wireframe(bool enabled) { m_debug_wireframe = enabled; }
@@ -90,6 +91,7 @@ class Globe_renderer
   bool     lock_tile_set() const { return m_lock_tile_set; }
   float    lod_multiplier() const { return m_lod_multiplier; }
   bool     apply_elevation() const { return m_apply_elevation; }
+  bool     disk_cache_enabled() const { return m_imagery.disk_cache_enabled(); }
   float    elevation_lod_multiplier() const { return m_elevation_lod_multiplier; }
   float    sun_offset_deg() const { return m_sun_offset_deg; }
   unsigned max_concurrent_downloads() const { return m_http.max_concurrent_downloads(); }

@@ -399,12 +399,23 @@ int main(int argc, char** argv)
     ImGui::Text("Cache %d/%d  ready %d  loading %d  failed %d  (%.1f MB)", renderer.stats().cache_entries,
                 renderer.stats().cache_capacity, renderer.stats().cache_ready, renderer.stats().cache_loading,
                 renderer.stats().cache_failed, renderer.stats().cache_ready_bytes / (1024.0 * 1024.0));
+    {
+      bool disk = renderer.disk_cache_enabled();
+      if (ImGui::Checkbox("Disk cache", &disk))
+        renderer.set_disk_cache_enabled(disk);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "When off, tiles load from RAM or the network only (no SQLite / Cache Storage reads or writes). "
+            "Existing disk files are kept.");
+      ImGui::SameLine();
 #if defined(__EMSCRIPTEN__)
-    ImGui::Text("Disk cache  Cache Storage  (%d writes this session)", renderer.stats().store_entries);
+      ImGui::Text("Cache Storage  (%d writes this session)", renderer.stats().store_entries);
 #else
-    ImGui::Text("Disk cache  %d tiles  (%.1f MB SQLite)", renderer.stats().store_entries,
-                renderer.stats().store_bytes / (1024.0 * 1024.0));
+      ImGui::Text("%d tiles  (%.1f MB SQLite)", renderer.stats().store_entries,
+                  renderer.stats().store_bytes / (1024.0 * 1024.0));
 #endif
+    }
+
     ImGui::Text("GPU tiles %d  mesh res %d..%d quads/edge", renderer.stats().gpu_tiles,
                 renderer.stats().mesh_res_min, renderer.stats().mesh_res_max);
     ImGui::Text("Near/Far %.2f m / %.1f km", renderer.stats().near_m, renderer.stats().far_m / 1000.0);
@@ -519,7 +530,8 @@ int main(int argc, char** argv)
       if (ImGui::Button("Clear tiles"))
         renderer.clear_tiles();
       if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Evict all GPU tiles and the RAM imagery cache; they reload from disk or the network.");
+        ImGui::SetTooltip(
+            "Evict all GPU tiles and the RAM imagery cache; they reload from disk (if enabled) or the network.");
     }
 
     ImGui::Separator();

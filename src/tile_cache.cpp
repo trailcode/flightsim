@@ -311,11 +311,15 @@ void Tile_cache::request(const Tile_key& key)
   if (it == m_map.end())
     return;
 
-  const std::string url =
-      (key.layer == Tile_layer::Imagery) ? imagery_url(key.id) : elevation_url(key.id);
-
-  it->second.store_id =
-      m_store.get(url, [this, key](Tile_store_result result) { on_store_(key, std::move(result)); });
+  if (!m_disk_cache_enabled)
+    start_http_(key, it->second);
+  else
+  {
+    const std::string url =
+        (key.layer == Tile_layer::Imagery) ? imagery_url(key.id) : elevation_url(key.id);
+    it->second.store_id =
+        m_store.get(url, [this, key](Tile_store_result result) { on_store_(key, std::move(result)); });
+  }
 }
 
 Tile_data* Tile_cache::peek_ready_(const Tile_key& key)
@@ -455,7 +459,7 @@ void Tile_cache::apply_ready_bytes_(const Tile_key& key, Tile_data& data, std::v
 
   data.status = Tile_status::Ready;
   data.bytes  = std::move(body);
-  if (persist)
+  if (persist && m_disk_cache_enabled)
     m_store.put((key.layer == Tile_layer::Imagery) ? imagery_url(key.id) : elevation_url(key.id), data.bytes);
   kick_decode_(key);
 }
