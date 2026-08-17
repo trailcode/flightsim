@@ -83,6 +83,14 @@ struct Tile_render_source
   bool              is_fallback = false;
 };
 
+struct Tile_layer_tally
+{
+  std::uint64_t ram_hits    = 0;
+  std::uint64_t ram_misses  = 0;
+  std::uint64_t disk_hits   = 0;
+  std::uint64_t disk_misses = 0;
+};
+
 struct Tile_cache_stats
 {
   int           capacity      = 0;
@@ -93,6 +101,10 @@ struct Tile_cache_stats
   std::size_t   ready_bytes   = 0;
   std::uint64_t store_bytes   = 0;
   int           store_entries = 0;
+  Tile_layer_tally imagery;
+  Tile_layer_tally elevation;
+  Tile_layer_tally imagery_frame;
+  Tile_layer_tally elevation_frame;
 };
 
 class Tile_cache
@@ -153,6 +165,10 @@ class Tile_cache
   Tile_data* peek_ready_(const Tile_key& key);
   bool       imagery_decoded_(const Tile_data& d) const;
   bool       elevation_decoded_(const Tile_data& d) const;
+  void       add_ram_(Tile_layer layer, bool hit);
+  void       add_disk_(Tile_layer layer, bool hit);
+  Tile_layer_tally& tally_(Tile_layer layer);
+  Tile_layer_tally& tally_frame_(Tile_layer layer);
 
   Http_client&                                           m_http;
   Tile_store                                             m_store;
@@ -163,6 +179,8 @@ class Tile_cache
   int                                                    m_basemap_index = 0;
   std::unordered_map<Tile_key, Tile_data, Tile_key_hash> m_map;
   Job_cpu                                                m_jobs{c_default_cpu_workers};
+  Tile_layer_tally                                       m_tally[2];
+  Tile_layer_tally                                       m_tally_frame[2];
 };
 
 // Esri WorldElevation3D/Terrain3D advertised LODs are 0..16. Requesting finer z 404s;

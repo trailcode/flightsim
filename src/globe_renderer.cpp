@@ -636,15 +636,19 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
   m_imagery.cancel_unneeded_downloads();
 
   const tiles::Tile_cache_stats cache = m_imagery.stats();
-  m_stats.cache_capacity    = cache.capacity;
-  m_stats.cache_entries     = cache.entries;
-  m_stats.cache_ready       = cache.ready;
-  m_stats.cache_loading     = cache.loading;
-  m_stats.cache_failed      = cache.failed;
-  m_stats.cache_ready_bytes = cache.ready_bytes;
-  m_stats.store_bytes       = cache.store_bytes;
-  m_stats.store_entries     = cache.store_entries;
-  m_stats.gpu_tiles         = static_cast<int>(m_gpu_tiles.size());
+  m_stats.cache_capacity        = cache.capacity;
+  m_stats.cache_entries         = cache.entries;
+  m_stats.cache_ready           = cache.ready;
+  m_stats.cache_loading         = cache.loading;
+  m_stats.cache_failed          = cache.failed;
+  m_stats.cache_ready_bytes     = cache.ready_bytes;
+  m_stats.store_bytes           = cache.store_bytes;
+  m_stats.store_entries         = cache.store_entries;
+  m_stats.cache_imagery         = cache.imagery;
+  m_stats.cache_elevation       = cache.elevation;
+  m_stats.cache_imagery_frame   = cache.imagery_frame;
+  m_stats.cache_elevation_frame = cache.elevation_frame;
+  m_stats.gpu_tiles             = static_cast<int>(m_gpu_tiles.size());
 }
 
 void Globe_renderer::prefetch_obb_elevation_atlas_(const camera::Globe_camera& cam)

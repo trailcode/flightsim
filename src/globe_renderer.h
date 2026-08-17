@@ -41,6 +41,10 @@ struct Globe_stats
   int         mesh_res_max      = 0;
   std::size_t cache_ready_bytes = 0;
   std::uint64_t store_bytes     = 0;
+  tiles::Tile_layer_tally cache_imagery;
+  tiles::Tile_layer_tally cache_elevation;
+  tiles::Tile_layer_tally cache_imagery_frame;
+  tiles::Tile_layer_tally cache_elevation_frame;
 };
 
 // Draw set for a selected list: GPU-ready selected tiles, plus ancestor meshes that cover holes.

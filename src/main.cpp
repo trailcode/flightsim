@@ -58,6 +58,7 @@ int                      g_surface_height = 800;
 void glfw_error_callback_(int error, const char* description);
 void resize_surface_(int width, int height);
 bool init_wgpu_(GLFWwindow* window);
+void imgui_prop_row_(const char* name, const char* value, const char* tip);
 std::vector<tiles::Basemap_def> load_basemaps_or_default_();
 bool pick_surface_(camera::Globe_camera& cam, globe::Globe_renderer& renderer, double x, double y, double vw, double vh,
                    glm::dvec3& hit);
@@ -396,26 +397,6 @@ int main(int argc, char** argv)
     ImGui::Text("Tiles drawn %d  ready %d/%d  loading %d  cull H/F %d/%d", renderer.stats().tiles_drawn,
                 renderer.stats().tiles_ready, renderer.stats().tiles_visible, renderer.stats().tiles_loading,
                 renderer.stats().culled_horizon, renderer.stats().culled_frustum);
-    ImGui::Text("Cache %d/%d  ready %d  loading %d  failed %d  (%.1f MB)", renderer.stats().cache_entries,
-                renderer.stats().cache_capacity, renderer.stats().cache_ready, renderer.stats().cache_loading,
-                renderer.stats().cache_failed, renderer.stats().cache_ready_bytes / (1024.0 * 1024.0));
-    {
-      bool disk = renderer.disk_cache_enabled();
-      if (ImGui::Checkbox("Disk cache", &disk))
-        renderer.set_disk_cache_enabled(disk);
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(
-            "When off, tiles load from RAM or the network only (no SQLite / Cache Storage reads or writes). "
-            "Existing disk files are kept.");
-      ImGui::SameLine();
-#if defined(__EMSCRIPTEN__)
-      ImGui::Text("Cache Storage  (%d writes this session)", renderer.stats().store_entries);
-#else
-      ImGui::Text("%d tiles  (%.1f MB SQLite)", renderer.stats().store_entries,
-                  renderer.stats().store_bytes / (1024.0 * 1024.0));
-#endif
-    }
-
     ImGui::Text("GPU tiles %d  mesh res %d..%d quads/edge", renderer.stats().gpu_tiles,
                 renderer.stats().mesh_res_min, renderer.stats().mesh_res_max);
     ImGui::Text("Near/Far %.2f m / %.1f km", renderer.stats().near_m, renderer.stats().far_m / 1000.0);
@@ -481,25 +462,6 @@ int main(int argc, char** argv)
             "vertex normals.");
     }
 
-    {
-      int workers = static_cast<int>(renderer.max_concurrent_downloads());
-      if (ImGui::SliderInt("Worker threads", &workers, static_cast<int>(tiles::c_min_concurrent_tile_downloads),
-                           static_cast<int>(tiles::c_max_concurrent_tile_downloads)))
-        renderer.set_max_concurrent_downloads(static_cast<unsigned>(workers));
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Simultaneous tile downloads (native threads / WASM Web Workers).");
-    }
-
-    {
-      int uploads = renderer.max_gpu_uploads_per_frame();
-      if (ImGui::SliderInt("GPU uploads / frame", &uploads, globe::c_min_gpu_uploads_per_frame,
-                           globe::c_max_gpu_uploads_per_frame))
-        renderer.set_max_gpu_uploads_per_frame(uploads);
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(
-            "Max new or upgraded GPU tiles (mesh/texture) per frame. Lower keeps FPS steadier; higher fills holes faster.");
-    }
-
     ImGui::Separator();
     ImGui::Text("Debug");
     {
@@ -526,12 +488,6 @@ int main(int argc, char** argv)
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip(
             "Freeze the current tile set. Draws a faint Earth sphere and the camera frustum (yellow) at lock time.");
-
-      if (ImGui::Button("Clear tiles"))
-        renderer.clear_tiles();
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(
-            "Evict all GPU tiles and the RAM imagery cache; they reload from disk (if enabled) or the network.");
     }
 
     ImGui::Separator();
@@ -553,6 +509,105 @@ int main(int argc, char** argv)
                             "servers may 403-block this basemap here. Try another basemap in a browser.");
 #endif
     }
+    ImGui::End();
+
+    ImGui::SetNextWindowSize(ImVec2(460, 420), ImGuiCond_FirstUseEver);
+    ImGui::Begin("cache");
+    if (ImGui::BeginTable("cache_stats", 2,
+                          ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
+    {
+      ImGui::TableSetupColumn("Property", ImGuiTableColumnFlags_WidthFixed, 200.0f);
+      ImGui::TableSetupColumn("Value");
+      ImGui::TableHeadersRow();
+
+      const globe::Globe_stats& st = renderer.stats();
+      char                      buf[96];
+
+      std::snprintf(buf, sizeof(buf), "%d / %d", st.cache_entries, st.cache_capacity);
+      imgui_prop_row_("RAM", buf, "Tiles in the RAM working set vs capacity.");
+      std::snprintf(buf, sizeof(buf), "%d", st.cache_ready);
+      imgui_prop_row_("Ready", buf, nullptr);
+      std::snprintf(buf, sizeof(buf), "%d", st.cache_loading);
+      imgui_prop_row_("Loading", buf, nullptr);
+      std::snprintf(buf, sizeof(buf), "%d", st.cache_failed);
+      imgui_prop_row_("Failed", buf, nullptr);
+      std::snprintf(buf, sizeof(buf), "%.1f MB", st.cache_ready_bytes / (1024.0 * 1024.0));
+      imgui_prop_row_("Size", buf, "Decoded Ready tile bytes in RAM.");
+
+      const char* hit_tip =
+          "This frame. RAM hit: Ready in memory. RAM miss: started a disk or HTTP fetch. "
+          "Disk hit/miss: SQLite / Cache Storage lookup (only when Disk cache is on).";
+      std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
+                    static_cast<unsigned long long>(st.cache_imagery_frame.ram_hits),
+                    static_cast<unsigned long long>(st.cache_imagery_frame.ram_misses));
+      imgui_prop_row_("Rasters RAM", buf, hit_tip);
+      std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
+                    static_cast<unsigned long long>(st.cache_imagery_frame.disk_hits),
+                    static_cast<unsigned long long>(st.cache_imagery_frame.disk_misses));
+      imgui_prop_row_("Rasters disk", buf, hit_tip);
+      std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
+                    static_cast<unsigned long long>(st.cache_imagery.disk_hits),
+                    static_cast<unsigned long long>(st.cache_imagery.disk_misses));
+      imgui_prop_row_("Rasters disk (session)", buf, "Disk lookups since startup.");
+
+      std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
+                    static_cast<unsigned long long>(st.cache_elevation_frame.ram_hits),
+                    static_cast<unsigned long long>(st.cache_elevation_frame.ram_misses));
+      imgui_prop_row_("Elevation RAM", buf, hit_tip);
+      std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
+                    static_cast<unsigned long long>(st.cache_elevation_frame.disk_hits),
+                    static_cast<unsigned long long>(st.cache_elevation_frame.disk_misses));
+      imgui_prop_row_("Elevation disk", buf, hit_tip);
+      std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
+                    static_cast<unsigned long long>(st.cache_elevation.disk_hits),
+                    static_cast<unsigned long long>(st.cache_elevation.disk_misses));
+      imgui_prop_row_("Elevation disk (session)", buf, "Disk lookups since startup.");
+
+      ImGui::EndTable();
+    }
+
+    {
+      bool disk = renderer.disk_cache_enabled();
+      if (ImGui::Checkbox("Disk cache", &disk))
+        renderer.set_disk_cache_enabled(disk);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "When off, tiles load from RAM or the network only (no SQLite / Cache Storage reads or writes). "
+            "Existing disk files are kept.");
+      ImGui::SameLine();
+#if defined(__EMSCRIPTEN__)
+      ImGui::Text("Cache Storage  (%d writes this session)", renderer.stats().store_entries);
+#else
+      ImGui::Text("%d tiles  (%.1f MB SQLite)", renderer.stats().store_entries,
+                  renderer.stats().store_bytes / (1024.0 * 1024.0));
+#endif
+    }
+
+    {
+      int workers = static_cast<int>(renderer.max_concurrent_downloads());
+      if (ImGui::SliderInt("Worker threads", &workers, static_cast<int>(tiles::c_min_concurrent_tile_downloads),
+                           static_cast<int>(tiles::c_max_concurrent_tile_downloads)))
+        renderer.set_max_concurrent_downloads(static_cast<unsigned>(workers));
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Simultaneous tile downloads (native threads / WASM Web Workers).");
+    }
+
+    {
+      int uploads = renderer.max_gpu_uploads_per_frame();
+      if (ImGui::SliderInt("GPU uploads / frame", &uploads, globe::c_min_gpu_uploads_per_frame,
+                           globe::c_max_gpu_uploads_per_frame))
+        renderer.set_max_gpu_uploads_per_frame(uploads);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "Max new or upgraded GPU tiles (mesh/texture) per frame. Lower keeps FPS steadier; higher fills holes faster.");
+    }
+
+    if (ImGui::Button("Clear tiles"))
+      renderer.clear_tiles();
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip(
+          "Evict all GPU tiles and the RAM imagery cache; they reload from disk (if enabled) or the network.");
+
     ImGui::End();
 
     if (show_demo)
@@ -674,6 +729,18 @@ namespace
 void glfw_error_callback_(int error, const char* description)
 {
   std::fprintf(stderr, "GLFW Error %d: %s\n", error, description);
+}
+
+void imgui_prop_row_(const char* name, const char* value, const char* tip)
+{
+  ImGui::TableNextRow();
+  ImGui::TableNextColumn();
+  ImGui::TextUnformatted(name);
+  if (tip != nullptr && ImGui::IsItemHovered())
+    ImGui::SetTooltip("%s", tip);
+
+  ImGui::TableNextColumn();
+  ImGui::TextUnformatted(value);
 }
 
 bool pick_surface_(camera::Globe_camera& cam, globe::Globe_renderer& renderer, double x, double y, double vw, double vh,

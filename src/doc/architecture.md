@@ -78,7 +78,7 @@ Owned by [`main.cpp`](../main.cpp) (native `while` / Emscripten main-loop stub):
 
 1. **Poll events** -- GLFW; ImGui NewFrame.
 2. **Camera input** -- LMB pan/arcball, RMB tilt/spin, scroll/MMB zoom; mesh pick at gesture start (skipped when ImGui wants the mouse).
-3. **ImGui panel** -- basemap, LoD / Elevation LoD multipliers, worker threads, debug toggles, stats.
+3. **ImGui** -- **flightsim** (basemap, LoD / Elevation LoD, debug, camera stats) and **cache** (property table, disk cache, workers, GPU uploads).
 4. **`Globe_renderer::update(cam)`** -- advance HTTP/cache, select visible tiles, apply CPU-job completions, upload GPU meshes/textures, tighten near/far.
 5. **Begin WebGPU render pass** (clear color + depth) -> **`Globe_renderer::draw`** -> ImGui draw data -> submit (and present on native).
 

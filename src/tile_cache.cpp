@@ -297,10 +297,14 @@ void Tile_cache::request(const Tile_key& key)
         it->second.status == Tile_status::Loading && it->second.store_id == 0 && it->second.http_id == 0;
     if (!stalled && it->second.status != Tile_status::Missing)
     {
+      if (it->second.status == Tile_status::Ready && it->second.last_used != m_frame)
+        add_ram_(key.layer, true);
       touch_(it->second);
       return;
     }
   }
+
+  add_ram_(key.layer, false);
 
   if (it == m_map.end())
   {
@@ -488,11 +492,13 @@ void Tile_cache::on_store_(Tile_key key, Tile_store_result result)
 
   if (result.hit && !result.body.empty())
   {
+    add_disk_(key.layer, true);
     apply_ready_bytes_(key, it->second, std::move(result.body), false);
     touch_(it->second);
     return;
   }
 
+  add_disk_(key.layer, false);
   start_http_(key, it->second);
 }
 
@@ -534,6 +540,8 @@ void Tile_cache::poll()
   ++m_frame;
   if (m_frame == 0)
     m_frame = 1;
+  m_tally_frame[0] = {};
+  m_tally_frame[1] = {};
   m_store.poll();
   m_http.poll();
   m_jobs.poll();
@@ -680,8 +688,60 @@ Tile_cache_stats Tile_cache::stats() const
     }
   }
   const Tile_store_stats st = m_store.stats();
-  s.store_bytes   = st.bytes;
-  s.store_entries = st.entries;
+  s.store_bytes      = st.bytes;
+  s.store_entries    = st.entries;
+  s.imagery          = m_tally[0];
+  s.elevation        = m_tally[1];
+  s.imagery_frame    = m_tally_frame[0];
+  s.elevation_frame  = m_tally_frame[1];
   return s;
+}
+
+Tile_layer_tally& Tile_cache::tally_(Tile_layer layer)
+{
+  if (layer == Tile_layer::Elevation)
+    return m_tally[1];
+  else
+    return m_tally[0];
+}
+
+Tile_layer_tally& Tile_cache::tally_frame_(Tile_layer layer)
+{
+  if (layer == Tile_layer::Elevation)
+    return m_tally_frame[1];
+  else
+    return m_tally_frame[0];
+}
+
+void Tile_cache::add_ram_(Tile_layer layer, bool hit)
+{
+  Tile_layer_tally& all   = tally_(layer);
+  Tile_layer_tally& frame = tally_frame_(layer);
+  if (!hit)
+  {
+    ++all.ram_misses;
+    ++frame.ram_misses;
+  }
+  else
+  {
+    ++all.ram_hits;
+    ++frame.ram_hits;
+  }
+}
+
+void Tile_cache::add_disk_(Tile_layer layer, bool hit)
+{
+  Tile_layer_tally& all   = tally_(layer);
+  Tile_layer_tally& frame = tally_frame_(layer);
+  if (!hit)
+  {
+    ++all.disk_misses;
+    ++frame.disk_misses;
+  }
+  else
+  {
+    ++all.disk_hits;
+    ++frame.disk_hits;
+  }
 }
 } // namespace tiles
