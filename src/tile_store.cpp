@@ -137,9 +137,7 @@ std::uint64_t Tile_store::get(const std::string& url, Tile_store_callback callba
 #else
   {
     std::lock_guard<std::mutex> lock(m_work_mutex);
-    Work_item                   w;
-    w.get = Get_item{id, url, std::move(callback)};
-    m_work.push_back(std::move(w));
+    m_gets.push_back(Get_item{id, url, std::move(callback)});
   }
   m_cv.notify_one();
 #endif
@@ -161,10 +159,9 @@ void Tile_store::put(const std::string& url, const std::vector<std::uint8_t>& bo
 #else
   {
     std::lock_guard<std::mutex> lock(m_work_mutex);
-    Work_item                   w;
-    w.is_put = true;
-    w.put    = Put_item{url, body};
-    m_work.push_back(std::move(w));
+    if (m_puts.size() >= c_tile_store_max_queued_puts)
+      m_puts.pop_front();
+    m_puts.push_back(Put_item{url, body});
   }
   m_cv.notify_one();
 #endif
@@ -174,6 +171,31 @@ void Tile_store::cancel(std::uint64_t request_id)
 {
   if (request_id == 0 || m_shutdown)
     return;
+
+#if !defined(__EMSCRIPTEN__)
+  Get_item dropped;
+  bool     found = false;
+  {
+    std::lock_guard<std::mutex> lock(m_work_mutex);
+    for (auto it = m_gets.begin(); it != m_gets.end(); ++it)
+    {
+      if (it->id == request_id)
+      {
+        dropped = std::move(*it);
+        m_gets.erase(it);
+        found = true;
+        break;
+      }
+    }
+  }
+
+  if (found)
+  {
+    complete_cancelled_(request_id, std::move(dropped.callback));
+    return;
+  }
+#endif
+
   std::lock_guard<std::mutex> lock(m_mutex);
   m_cancelled.insert(request_id);
 }
@@ -294,18 +316,6 @@ std::string default_store_path_()
   return std::string(u8.begin(), u8.end());
 }
 
-std::int64_t sqlite_sum_bytes_(sqlite3* db)
-{
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db, "SELECT COALESCE(SUM(nbytes),0), COUNT(*) FROM tiles;", -1, &stmt, nullptr) != SQLITE_OK)
-    return 0;
-  std::int64_t n = 0;
-  if (sqlite3_step(stmt) == SQLITE_ROW)
-    n = sqlite3_column_int64(stmt, 0);
-  sqlite3_finalize(stmt);
-  return n;
-}
-
 void sqlite_refresh_stats_(sqlite3* db, std::uint64_t& bytes, int& entries)
 {
   sqlite3_stmt* stmt = nullptr;
@@ -321,100 +331,141 @@ void sqlite_refresh_stats_(sqlite3* db, std::uint64_t& bytes, int& entries)
   sqlite3_finalize(stmt);
 }
 
-bool sqlite_get_(sqlite3* db, const std::string& url, std::vector<std::uint8_t>& body)
+struct Sqlite_conn
 {
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db, "SELECT body FROM tiles WHERE url=?1;", -1, &stmt, nullptr) != SQLITE_OK)
-    return false;
-  sqlite3_bind_text(stmt, 1, url.c_str(), static_cast<int>(url.size()), SQLITE_TRANSIENT);
-  bool hit = false;
-  if (sqlite3_step(stmt) == SQLITE_ROW)
-  {
-    const void* p = sqlite3_column_blob(stmt, 0);
-    const int   n = sqlite3_column_bytes(stmt, 0);
-    if (p && n > 0)
-    {
-      const auto* b = static_cast<const std::uint8_t*>(p);
-      body.assign(b, b + n);
-      hit = true;
-    }
-  }
-  sqlite3_finalize(stmt);
+  sqlite3*      db     = nullptr;
+  sqlite3_stmt* get    = nullptr;
+  sqlite3_stmt* del    = nullptr;
+  sqlite3_stmt* evict  = nullptr;
+  sqlite3_stmt* insert = nullptr;
+};
 
-  if (!hit)
+void sqlite_conn_close_(Sqlite_conn& c)
+{
+  sqlite3_finalize(c.get);
+  sqlite3_finalize(c.del);
+  sqlite3_finalize(c.evict);
+  sqlite3_finalize(c.insert);
+  c.get    = nullptr;
+  c.del    = nullptr;
+  c.evict  = nullptr;
+  c.insert = nullptr;
+  if (c.db)
+  {
+    sqlite3_close(c.db);
+    c.db = nullptr;
+  }
+}
+
+void sqlite_apply_delete_row_(sqlite3_stmt* stmt, std::uint64_t& bytes, int& entries)
+{
+  const sqlite3_int64 n = sqlite3_column_int64(stmt, 0);
+  if (n > 0 && bytes >= static_cast<std::uint64_t>(n))
+    bytes -= static_cast<std::uint64_t>(n);
+  else
+    bytes = 0;
+  if (entries > 0)
+    --entries;
+}
+
+bool sqlite_step_delete_(sqlite3_stmt* stmt, std::uint64_t& bytes, int& entries)
+{
+  if (sqlite3_step(stmt) != SQLITE_ROW)
     return false;
 
-  sqlite3_stmt* touch = nullptr;
-  if (sqlite3_prepare_v2(db, "UPDATE tiles SET last_used=?1 WHERE url=?2;", -1, &touch, nullptr) == SQLITE_OK)
-  {
-    sqlite3_bind_int64(touch, 1, static_cast<sqlite3_int64>(GetTickCount64()));
-    sqlite3_bind_text(touch, 2, url.c_str(), static_cast<int>(url.size()), SQLITE_TRANSIENT);
-    sqlite3_step(touch);
-    sqlite3_finalize(touch);
-  }
+  sqlite_apply_delete_row_(stmt, bytes, entries);
   return true;
 }
 
-void sqlite_evict_(sqlite3* db, std::int64_t incoming)
+bool sqlite_get_(Sqlite_conn& c, const std::string& url, std::vector<std::uint8_t>& body)
 {
-  std::int64_t total = sqlite_sum_bytes_(db) + incoming;
-  sqlite3_stmt* del  = nullptr;
-  if (sqlite3_prepare_v2(db, "DELETE FROM tiles WHERE url=(SELECT url FROM tiles ORDER BY last_used ASC LIMIT 1);", -1,
-                         &del, nullptr) != SQLITE_OK)
+  if (!c.get)
+    return false;
+
+  sqlite3_reset(c.get);
+  sqlite3_bind_text(c.get, 1, url.c_str(), static_cast<int>(url.size()), SQLITE_TRANSIENT);
+  if (sqlite3_step(c.get) != SQLITE_ROW)
+    return false;
+
+  const void* p = sqlite3_column_blob(c.get, 0);
+  const int   n = sqlite3_column_bytes(c.get, 0);
+  if (!p || n <= 0)
+    return false;
+
+  const auto* b = static_cast<const std::uint8_t*>(p);
+  body.assign(b, b + n);
+  return true;
+}
+
+void sqlite_put_(Sqlite_conn& c, const std::string& url, const std::vector<std::uint8_t>& body, std::uint64_t& bytes,
+                 int& entries)
+{
+  if (!c.db || !c.del || !c.evict || !c.insert || body.empty())
     return;
 
-  while (total > static_cast<std::int64_t>(c_tile_store_max_bytes))
+  sqlite3_reset(c.del);
+  sqlite3_bind_text(c.del, 1, url.c_str(), static_cast<int>(url.size()), SQLITE_TRANSIENT);
+  sqlite_step_delete_(c.del, bytes, entries);
+
+  const std::uint64_t incoming = body.size();
+  while (bytes + incoming > c_tile_store_max_bytes)
   {
-    if (sqlite3_step(del) != SQLITE_DONE)
+    sqlite3_reset(c.evict);
+    if (!sqlite_step_delete_(c.evict, bytes, entries))
       break;
-    sqlite3_reset(del);
-    const std::int64_t now = sqlite_sum_bytes_(db);
-    if (now >= total)
-      break;
-    total = now + incoming;
   }
-  sqlite3_finalize(del);
-}
 
-void sqlite_put_(sqlite3* db, const std::string& url, const std::vector<std::uint8_t>& body)
-{
-  sqlite_evict_(db, static_cast<std::int64_t>(body.size()));
-
-  sqlite3_stmt* stmt = nullptr;
-  if (sqlite3_prepare_v2(db,
-                         "INSERT OR REPLACE INTO tiles(url, body, last_used, nbytes) VALUES(?1,?2,?3,?4);", -1, &stmt,
-                         nullptr) != SQLITE_OK)
+  sqlite3_reset(c.insert);
+  sqlite3_bind_text(c.insert, 1, url.c_str(), static_cast<int>(url.size()), SQLITE_TRANSIENT);
+  sqlite3_bind_blob(c.insert, 2, body.data(), static_cast<int>(body.size()), SQLITE_TRANSIENT);
+  sqlite3_bind_int64(c.insert, 3, static_cast<sqlite3_int64>(GetTickCount64()));
+  sqlite3_bind_int64(c.insert, 4, static_cast<sqlite3_int64>(body.size()));
+  if (sqlite3_step(c.insert) != SQLITE_DONE)
     return;
-  sqlite3_bind_text(stmt, 1, url.c_str(), static_cast<int>(url.size()), SQLITE_TRANSIENT);
-  sqlite3_bind_blob(stmt, 2, body.data(), static_cast<int>(body.size()), SQLITE_TRANSIENT);
-  sqlite3_bind_int64(stmt, 3, static_cast<sqlite3_int64>(GetTickCount64()));
-  sqlite3_bind_int64(stmt, 4, static_cast<sqlite3_int64>(body.size()));
-  sqlite3_step(stmt);
-  sqlite3_finalize(stmt);
+
+  bytes += incoming;
+  ++entries;
 }
 
-sqlite3* sqlite_open_(const std::string& path)
+bool sqlite_conn_open_(const std::string& path, Sqlite_conn& c)
 {
-  sqlite3* db = nullptr;
-  if (sqlite3_open_v2(path.c_str(), &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, nullptr) !=
+  if (sqlite3_open_v2(path.c_str(), &c.db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, nullptr) !=
       SQLITE_OK)
   {
-    if (db)
-      sqlite3_close(db);
-    return nullptr;
+    sqlite_conn_close_(c);
+    return false;
   }
-  sqlite3_busy_timeout(db, 250);
-  sqlite3_exec(db, "PRAGMA journal_mode=WAL;", nullptr, nullptr, nullptr);
-  sqlite3_exec(db, "PRAGMA synchronous=NORMAL;", nullptr, nullptr, nullptr);
-  sqlite3_exec(db,
+
+  sqlite3_busy_timeout(c.db, 250);
+  sqlite3_exec(c.db, "PRAGMA journal_mode=WAL;", nullptr, nullptr, nullptr);
+  sqlite3_exec(c.db, "PRAGMA synchronous=NORMAL;", nullptr, nullptr, nullptr);
+  sqlite3_exec(c.db, "PRAGMA temp_store=MEMORY;", nullptr, nullptr, nullptr);
+  sqlite3_exec(c.db, "PRAGMA cache_size=-65536;", nullptr, nullptr, nullptr);
+  sqlite3_exec(c.db, "PRAGMA mmap_size=268435456;", nullptr, nullptr, nullptr);
+  sqlite3_exec(c.db,
                "CREATE TABLE IF NOT EXISTS tiles ("
                "url TEXT PRIMARY KEY NOT NULL,"
                "body BLOB NOT NULL,"
                "last_used INTEGER NOT NULL,"
                "nbytes INTEGER NOT NULL);",
                nullptr, nullptr, nullptr);
-  sqlite3_exec(db, "CREATE INDEX IF NOT EXISTS tiles_lru ON tiles(last_used);", nullptr, nullptr, nullptr);
-  return db;
+  sqlite3_exec(c.db, "CREATE INDEX IF NOT EXISTS tiles_lru ON tiles(last_used);", nullptr, nullptr, nullptr);
+
+  const int rc_get = sqlite3_prepare_v2(c.db, "SELECT body FROM tiles WHERE url=?1;", -1, &c.get, nullptr);
+  const int rc_del =
+      sqlite3_prepare_v2(c.db, "DELETE FROM tiles WHERE url=?1 RETURNING nbytes;", -1, &c.del, nullptr);
+  const int rc_evict = sqlite3_prepare_v2(
+      c.db, "DELETE FROM tiles WHERE url=(SELECT url FROM tiles ORDER BY last_used ASC LIMIT 1) RETURNING nbytes;", -1,
+      &c.evict, nullptr);
+  const int rc_ins = sqlite3_prepare_v2(
+      c.db, "INSERT INTO tiles(url, body, last_used, nbytes) VALUES(?1,?2,?3,?4);", -1, &c.insert, nullptr);
+  if (rc_get != SQLITE_OK || rc_del != SQLITE_OK || rc_evict != SQLITE_OK || rc_ins != SQLITE_OK)
+  {
+    sqlite_conn_close_(c);
+    return false;
+  }
+  else
+    return true;
 }
 } // namespace
 
@@ -424,46 +475,80 @@ void Tile_store::worker_main_()
   if (path.empty())
     path = default_store_path_();
 
-  sqlite3* db = sqlite_open_(path);
+  Sqlite_conn conn;
+  sqlite_conn_open_(path, conn);
   {
     std::uint64_t bytes   = 0;
     int           entries = 0;
-    if (db)
-      sqlite_refresh_stats_(db, bytes, entries);
+    if (conn.db)
+      sqlite_refresh_stats_(conn.db, bytes, entries);
     std::lock_guard<std::mutex> lock(m_mutex);
     m_bytes   = bytes;
     m_entries = entries;
   }
 
+  auto write_put = [this, &conn](const Put_item& item)
+  {
+    std::uint64_t bytes   = 0;
+    int           entries = 0;
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      bytes   = m_bytes;
+      entries = m_entries;
+    }
+    sqlite_put_(conn, item.url, item.body, bytes, entries);
+    {
+      std::lock_guard<std::mutex> lock(m_mutex);
+      m_bytes   = bytes;
+      m_entries = entries;
+    }
+  };
+
   for (;;)
   {
     Get_item get;
     Put_item put;
-    bool     do_get = false;
-    bool     do_put = false;
+    Put_item coalesced;
+    bool     do_get         = false;
+    bool     do_put         = false;
+    bool     have_coalesced = false;
     {
       std::unique_lock<std::mutex> lock(m_work_mutex);
-      m_cv.wait(lock, [this]() { return m_worker_stop || !m_work.empty(); });
-      if (m_worker_stop && m_work.empty())
+      m_cv.wait(lock, [this]() { return m_worker_stop || !m_gets.empty() || !m_puts.empty(); });
+      if (m_worker_stop && m_gets.empty() && m_puts.empty())
         break;
-      if (m_work.empty())
-        continue;
-      Work_item item = std::move(m_work.front());
-      m_work.pop_front();
-      if (item.is_put)
+      if (!m_gets.empty())
       {
-        put    = std::move(item.put);
+        get    = std::move(m_gets.front());
+        m_gets.pop_front();
+        do_get = true;
+        for (auto it = m_puts.begin(); it != m_puts.end();)
+        {
+          if (it->url == get.url)
+          {
+            coalesced      = std::move(*it);
+            have_coalesced = true;
+            it             = m_puts.erase(it);
+          }
+          else
+            ++it;
+        }
+      }
+      else if (!m_puts.empty())
+      {
+        put    = std::move(m_puts.front());
+        m_puts.pop_front();
         do_put = true;
       }
       else
-      {
-        get    = std::move(item.get);
-        do_get = true;
-      }
+        continue;
     }
 
     if (do_get)
     {
+      if (have_coalesced)
+        write_put(coalesced);
+
       if (take_cancelled_(get.id))
       {
         complete_cancelled_(get.id, std::move(get.callback));
@@ -472,8 +557,7 @@ void Tile_store::worker_main_()
 
       Tile_store_result r;
       r.request_id = get.id;
-      if (db)
-        r.hit = sqlite_get_(db, get.url, r.body);
+      r.hit        = sqlite_get_(conn, get.url, r.body);
 
       if (take_cancelled_(get.id))
       {
@@ -484,22 +568,10 @@ void Tile_store::worker_main_()
       enqueue_completion_(get.id, std::move(r), std::move(get.callback));
     }
     else if (do_put)
-    {
-      if (db)
-      {
-        sqlite_put_(db, put.url, put.body);
-        std::uint64_t bytes   = 0;
-        int           entries = 0;
-        sqlite_refresh_stats_(db, bytes, entries);
-        std::lock_guard<std::mutex> lock(m_mutex);
-        m_bytes   = bytes;
-        m_entries = entries;
-      }
-    }
+      write_put(put);
   }
 
-  if (db)
-    sqlite3_close(db);
+  sqlite_conn_close_(conn);
 }
 #endif
 } // namespace tiles

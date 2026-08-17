@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -18,6 +19,9 @@ namespace tiles
 {
 // Native SQLite cap. WASM uses the browser origin quota (Cache Storage).
 constexpr std::uint64_t c_tile_store_max_bytes = 2ull * 1024ull * 1024ull * 1024ull;
+// Max pending native puts. Oldest writes are dropped so the IO thread is not buried
+// behind writeback while visible tiles wait on gets.
+constexpr std::size_t c_tile_store_max_queued_puts = 64;
 
 struct Tile_store_result
 {
@@ -95,19 +99,13 @@ class Tile_store
     std::vector<std::uint8_t> body;
   };
 
-  struct Work_item
-  {
-    bool      is_put = false;
-    Get_item  get;
-    Put_item  put;
-  };
-
   void worker_main_();
 
   std::string              m_path;
   std::mutex               m_work_mutex;
   std::condition_variable  m_cv;
-  std::deque<Work_item>    m_work;
+  std::deque<Get_item>     m_gets;
+  std::deque<Put_item>     m_puts;
   std::thread              m_thread;
   bool                     m_worker_stop = false;
 #endif

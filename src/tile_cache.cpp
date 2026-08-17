@@ -293,23 +293,28 @@ void Tile_cache::request(const Tile_key& key)
   auto it = m_map.find(key);
   if (it != m_map.end())
   {
-    if (it->second.status != Tile_status::Missing)
+    const bool stalled =
+        it->second.status == Tile_status::Loading && it->second.store_id == 0 && it->second.http_id == 0;
+    if (!stalled && it->second.status != Tile_status::Missing)
     {
       touch_(it->second);
       return;
     }
   }
 
-  Tile_data data;
-  data.status = Tile_status::Loading;
-  touch_(data);
-  m_map[key] = std::move(data);
-  evict_();
-
-  // Re-find: eviction may have run (should not remove the key we just inserted if capacity > 0).
-  it = m_map.find(key);
   if (it == m_map.end())
-    return;
+  {
+    Tile_data data;
+    data.status = Tile_status::Loading;
+    touch_(data);
+    m_map[key] = std::move(data);
+    evict_();
+    it = m_map.find(key);
+    if (it == m_map.end())
+      return;
+  }
+  else
+    touch_(it->second);
 
   if (!m_disk_cache_enabled)
     start_http_(key, it->second);
@@ -470,6 +475,9 @@ void Tile_cache::on_store_(Tile_key key, Tile_store_result result)
   if (it == m_map.end())
     return;
 
+  if (it->second.store_id != result.request_id)
+    return;
+
   it->second.store_id = 0;
 
   if (result.error == "cancelled")
@@ -492,6 +500,9 @@ void Tile_cache::on_http_(Tile_key key, Http_response resp)
 {
   auto it = m_map.find(key);
   if (it == m_map.end())
+    return;
+
+  if (it->second.http_id != resp.request_id)
     return;
 
   it->second.http_id = 0;
