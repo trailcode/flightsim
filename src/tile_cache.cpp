@@ -150,6 +150,16 @@ void Tile_cache::set_capacity(std::size_t capacity)
   evict_();
 }
 
+void Tile_cache::set_tally_totals_enabled(bool enabled)
+{
+  if (enabled == m_tally_totals)
+    return;
+
+  m_tally_totals = enabled;
+  m_tally[0]     = {};
+  m_tally[1]     = {};
+}
+
 void Tile_cache::set_basemap_catalog(std::vector<Basemap_def> catalog)
 {
   m_catalog       = std::move(catalog);
@@ -715,33 +725,37 @@ Tile_layer_tally& Tile_cache::tally_frame_(Tile_layer layer)
 
 void Tile_cache::add_ram_(Tile_layer layer, bool hit)
 {
-  Tile_layer_tally& all   = tally_(layer);
   Tile_layer_tally& frame = tally_frame_(layer);
   if (!hit)
-  {
-    ++all.ram_misses;
     ++frame.ram_misses;
-  }
   else
-  {
-    ++all.ram_hits;
     ++frame.ram_hits;
+
+  if (m_tally_totals)
+  {
+    Tile_layer_tally& all = tally_(layer);
+    if (!hit)
+      ++all.ram_misses;
+    else
+      ++all.ram_hits;
   }
 }
 
 void Tile_cache::add_disk_(Tile_layer layer, bool hit)
 {
-  Tile_layer_tally& all   = tally_(layer);
   Tile_layer_tally& frame = tally_frame_(layer);
   if (!hit)
-  {
-    ++all.disk_misses;
     ++frame.disk_misses;
-  }
   else
-  {
-    ++all.disk_hits;
     ++frame.disk_hits;
+
+  if (m_tally_totals)
+  {
+    Tile_layer_tally& all = tally_(layer);
+    if (!hit)
+      ++all.disk_misses;
+    else
+      ++all.disk_hits;
   }
 }
 } // namespace tiles

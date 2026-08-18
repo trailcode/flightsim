@@ -118,6 +118,9 @@ class Tile_cache
   // Existing store files are left in place. Default true.
   void               set_disk_cache_enabled(bool enabled) { m_disk_cache_enabled = enabled; }
   bool               disk_cache_enabled() const { return m_disk_cache_enabled; }
+  // When true, accumulate session RAM/disk hit-miss. Toggling resets the totals. Default false.
+  void               set_tally_totals_enabled(bool enabled);
+  bool               tally_totals_enabled() const { return m_tally_totals; }
   // Sets the selectable basemap list (see data/basemaps.json). Index 0 becomes current.
   void               set_basemap_catalog(std::vector<Basemap_def> catalog);
   // Switches the imagery source by catalog index; drops cached Imagery entries so stale-provider
@@ -174,6 +177,7 @@ class Tile_cache
   Tile_store                                             m_store;
   std::size_t                                            m_capacity;
   bool                                                   m_disk_cache_enabled = true;
+  bool                                                   m_tally_totals       = false;
   std::uint64_t                                          m_frame              = 1;
   std::vector<Basemap_def>                               m_catalog;
   int                                                    m_basemap_index = 0;

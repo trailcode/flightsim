@@ -215,6 +215,7 @@ int main(int argc, char** argv)
   camera::Globe_camera camera;
 
   bool   show_demo        = false;
+  bool   hide_ram         = false;
   bool   arcball_dragging = false;
   bool   tilt_dragging    = false;
   bool   zoom_dragging    = false;
@@ -523,47 +524,95 @@ int main(int argc, char** argv)
       const globe::Globe_stats& st = renderer.stats();
       char                      buf[96];
 
-      std::snprintf(buf, sizeof(buf), "%d / %d", st.cache_entries, st.cache_capacity);
-      imgui_prop_row_("RAM", buf, "Tiles in the RAM working set vs capacity.");
-      std::snprintf(buf, sizeof(buf), "%d", st.cache_ready);
-      imgui_prop_row_("Ready", buf, nullptr);
-      std::snprintf(buf, sizeof(buf), "%d", st.cache_loading);
-      imgui_prop_row_("Loading", buf, nullptr);
-      std::snprintf(buf, sizeof(buf), "%d", st.cache_failed);
-      imgui_prop_row_("Failed", buf, nullptr);
-      std::snprintf(buf, sizeof(buf), "%.1f MB", st.cache_ready_bytes / (1024.0 * 1024.0));
-      imgui_prop_row_("Size", buf, "Decoded Ready tile bytes in RAM.");
+      if (!hide_ram)
+      {
+        std::snprintf(buf, sizeof(buf), "%d / %d", st.cache_entries, st.cache_capacity);
+        imgui_prop_row_("RAM", buf, "Tiles in the RAM working set vs capacity.");
+        std::snprintf(buf, sizeof(buf), "%d", st.cache_ready);
+        imgui_prop_row_("Ready", buf, nullptr);
+        std::snprintf(buf, sizeof(buf), "%d", st.cache_loading);
+        imgui_prop_row_("Loading", buf, nullptr);
+        std::snprintf(buf, sizeof(buf), "%d", st.cache_failed);
+        imgui_prop_row_("Failed", buf, nullptr);
+        std::snprintf(buf, sizeof(buf), "%.1f MB", st.cache_ready_bytes / (1024.0 * 1024.0));
+        imgui_prop_row_("Size", buf, "Decoded Ready tile bytes in RAM.");
+      }
 
       const char* hit_tip =
           "This frame. RAM hit: Ready in memory. RAM miss: started a disk or HTTP fetch. "
           "Disk hit/miss: SQLite / Cache Storage lookup (only when Disk cache is on).";
-      std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
-                    static_cast<unsigned long long>(st.cache_imagery_frame.ram_hits),
-                    static_cast<unsigned long long>(st.cache_imagery_frame.ram_misses));
-      imgui_prop_row_("Rasters RAM", buf, hit_tip);
+      if (!hide_ram)
+      {
+        std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
+                      static_cast<unsigned long long>(st.cache_imagery_frame.ram_hits),
+                      static_cast<unsigned long long>(st.cache_imagery_frame.ram_misses));
+        imgui_prop_row_("Rasters RAM", buf, hit_tip);
+      }
+
       std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
                     static_cast<unsigned long long>(st.cache_imagery_frame.disk_hits),
                     static_cast<unsigned long long>(st.cache_imagery_frame.disk_misses));
       imgui_prop_row_("Rasters disk", buf, hit_tip);
-      std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
-                    static_cast<unsigned long long>(st.cache_imagery.disk_hits),
-                    static_cast<unsigned long long>(st.cache_imagery.disk_misses));
-      imgui_prop_row_("Rasters disk (session)", buf, "Disk lookups since startup.");
 
-      std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
-                    static_cast<unsigned long long>(st.cache_elevation_frame.ram_hits),
-                    static_cast<unsigned long long>(st.cache_elevation_frame.ram_misses));
-      imgui_prop_row_("Elevation RAM", buf, hit_tip);
+      if (!hide_ram)
+      {
+        std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
+                      static_cast<unsigned long long>(st.cache_elevation_frame.ram_hits),
+                      static_cast<unsigned long long>(st.cache_elevation_frame.ram_misses));
+        imgui_prop_row_("Elevation RAM", buf, hit_tip);
+      }
+
       std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
                     static_cast<unsigned long long>(st.cache_elevation_frame.disk_hits),
                     static_cast<unsigned long long>(st.cache_elevation_frame.disk_misses));
       imgui_prop_row_("Elevation disk", buf, hit_tip);
-      std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
-                    static_cast<unsigned long long>(st.cache_elevation.disk_hits),
-                    static_cast<unsigned long long>(st.cache_elevation.disk_misses));
-      imgui_prop_row_("Elevation disk (session)", buf, "Disk lookups since startup.");
+
+      if (renderer.tally_totals_enabled())
+      {
+        const char* tot_tip = "Totals since Total was checked. RAM counts once per Ready tile per frame.";
+        if (!hide_ram)
+        {
+          std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
+                        static_cast<unsigned long long>(st.cache_imagery.ram_hits),
+                        static_cast<unsigned long long>(st.cache_imagery.ram_misses));
+          imgui_prop_row_("Rasters RAM (total)", buf, tot_tip);
+        }
+
+        std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
+                      static_cast<unsigned long long>(st.cache_imagery.disk_hits),
+                      static_cast<unsigned long long>(st.cache_imagery.disk_misses));
+        imgui_prop_row_("Rasters disk (total)", buf, tot_tip);
+
+        if (!hide_ram)
+        {
+          std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
+                        static_cast<unsigned long long>(st.cache_elevation.ram_hits),
+                        static_cast<unsigned long long>(st.cache_elevation.ram_misses));
+          imgui_prop_row_("Elevation RAM (total)", buf, tot_tip);
+        }
+
+        std::snprintf(buf, sizeof(buf), "%llu hit / %llu miss",
+                      static_cast<unsigned long long>(st.cache_elevation.disk_hits),
+                      static_cast<unsigned long long>(st.cache_elevation.disk_misses));
+        imgui_prop_row_("Elevation disk (total)", buf, tot_tip);
+      }
 
       ImGui::EndTable();
+    }
+
+    {
+      bool totals = renderer.tally_totals_enabled();
+      if (ImGui::Checkbox("Total", &totals))
+        renderer.set_tally_totals_enabled(totals);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "When on, accumulate RAM and disk hit/miss from the moment the box is checked. "
+            "Unchecking stops tracking and clears the totals.");
+
+      ImGui::SameLine();
+      ImGui::Checkbox("Hide RAM", &hide_ram);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Hide RAM working-set and RAM hit/miss rows. Disk stats stay visible.");
     }
 
     {

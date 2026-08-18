@@ -18,7 +18,7 @@ Maintainers: update this file when update/draw, GPU tile lifetime, or near/far p
 
 `evict_invisible_` keeps GPU tiles that just left the frustum: cap is `max(128, visible*2)` up to 512, plus ancestor meshes that cover selected tiles not yet drawable. Draw uses `m_draw` from `gpu_draw_ids` (ready selected tiles, or an ancestor mesh for holes; a fallback parent suppresses its selected children so they do not overlap). When **Apply elevation** is on, a GPU tile still at sea level is treated as a hole when an ancestor mesh exists, so zoom-in keeps the parent terrain until elevation (exact or cache-fallback) is applied. When it is off, meshes are sea-level sphere grids (`build_mesh_terrain` with a null height tile) and Elevation HTTP is not requested. `rebuild_tile_` is limited to `max_gpu_uploads_per_frame` (default 16, ImGui **GPU uploads / frame**) calls per `update`: missing tiles first, then imagery/elevation upgrades; the rest wait until the next frame.
 
-Stats (`Globe_stats`) feed the ImGui **flightsim** and **cache** panes: LOD range, cull counts, RAM/disk cache, Rasters/Elevation frame hit-miss and session disk, GPU tile count, mesh res range, near/far.
+Stats (`Globe_stats`) feed the ImGui **flightsim** and **cache** panes: LOD range, cull counts, RAM/disk cache, Rasters/Elevation frame hit-miss (and totals when **Total** is on), GPU tile count, mesh res range, near/far.
 
 ## `update(cam)`
 
@@ -43,13 +43,17 @@ Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is o
 
 ## Public knobs (from `main`)
 
-`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_apply_elevation`, `set_disk_cache_enabled`, `set_elevation_lod_multiplier`, `set_sun_offset_deg`, `set_max_concurrent_downloads`, `set_max_gpu_uploads_per_frame`, `set_debug_draw_obbs`, `set_debug_wireframe`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
+`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_apply_elevation`, `set_disk_cache_enabled`, `set_tally_totals_enabled`, `set_elevation_lod_multiplier`, `set_sun_offset_deg`, `set_max_concurrent_downloads`, `set_max_gpu_uploads_per_frame`, `set_debug_draw_obbs`, `set_debug_wireframe`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
 
 **GPU uploads / frame** (default 16, range 1-64, **cache** pane): max `rebuild_tile_` calls per `update` (new meshes/textures). Lower steadies frame time; higher fills holes faster after pan/zoom.
 
 **Apply elevation** (default on): Terrain3D heights on tile meshes. Off builds sphere meshes and does not fetch Elevation tiles.
 
 **Disk cache** (default on, **cache** pane): SQLite / Cache Storage `get` before HTTP and `put` of successful bodies. Off uses RAM then HTTP only; existing store files are kept.
+
+**Total** (default off, **cache** pane): accumulate Rasters/Elevation RAM and disk hit-miss until unchecked. Toggling resets the totals.
+
+**Hide RAM** (default off, **cache** pane): hide RAM working-set and RAM hit/miss rows. Disk rows stay.
 
 **Elevation LoD multiplier** (default 0.5): elevation zoom **and mesh tessellation** relative to the imagery tile. `1.0` requests the same z (still capped at 16) with 16 quads per edge; `0.5` / `0.25` drop one / two zoom levels and halve / quarter the grid (min 4). Disabled in the UI while Apply elevation is off.
 
