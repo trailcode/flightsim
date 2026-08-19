@@ -463,6 +463,52 @@ int main(int argc, char** argv)
             "vertex normals.");
     }
 
+    {
+      bool sky = renderer.sky_enabled();
+      if (ImGui::Checkbox("Skybox", &sky))
+        renderer.set_sky_enabled(sky);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "Atmosphere near the ground (Theme A/B). Fades to a starfield as altitude increases (~20-160 km).");
+
+      if (!sky)
+        ImGui::BeginDisabled();
+      const int theme_a = renderer.sky_theme_a();
+      if (ImGui::BeginCombo("Theme A", globe::Globe_renderer::sky_theme_name(theme_a)))
+      {
+        for (int i = 0; i < globe::c_sky_theme_count; ++i)
+        {
+          const bool selected = (i == theme_a);
+          if (ImGui::Selectable(globe::Globe_renderer::sky_theme_name(i), selected))
+            renderer.set_sky_theme_a(i);
+          if (selected)
+            ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+      }
+      const int theme_b = renderer.sky_theme_b();
+      if (ImGui::BeginCombo("Theme B", globe::Globe_renderer::sky_theme_name(theme_b)))
+      {
+        for (int i = 0; i < globe::c_sky_theme_count; ++i)
+        {
+          const bool selected = (i == theme_b);
+          if (ImGui::Selectable(globe::Globe_renderer::sky_theme_name(i), selected))
+            renderer.set_sky_theme_b(i);
+          if (selected)
+            ImGui::SetItemDefaultFocus();
+        }
+        ImGui::EndCombo();
+      }
+      float blend = renderer.sky_blend();
+      if (ImGui::SliderFloat("Blend", &blend, 0.0f, 1.0f, "%.2f"))
+        renderer.set_sky_blend(blend);
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Atmosphere mix: 0 = Theme A, 1 = Theme B. Stars come from altitude, not this slider.");
+      ImGui::Text("Space mix %.0f%%", 100.0f * globe::Globe_renderer::sky_space_factor(camera.range()));
+      if (!sky)
+        ImGui::EndDisabled();
+    }
+
     ImGui::Separator();
     ImGui::Text("Debug");
     {

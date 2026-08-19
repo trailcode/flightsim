@@ -7,6 +7,7 @@
 #include "mesh_terrain.h"
 
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/matrix_inverse.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -44,6 +45,26 @@ struct Pick_uniforms
   float sun_dir[4];
   float color[4];
   float center_rte[4]; // xyz = pick-eye, w = world radius
+};
+
+struct Sky_uniforms
+{
+  float inv_vp[16];
+  float sun_dir[4];  // xyz ECEF, w = sun disk cosine
+  float radial[4];   // xyz = normalize(eye), w unused
+  float zenith[4];   // rgb, w = star amount
+  float horizon[4];  // rgb, w = sun bloom
+  float ground[4];   // rgb, w unused
+};
+
+struct Sky_theme_params
+{
+  glm::vec3 zenith;
+  glm::vec3 horizon;
+  glm::vec3 ground;
+  float     star_amount;
+  float     sun_bloom;
+  float     sun_cos;
 };
 
 struct Obb_vertex
@@ -178,6 +199,83 @@ fn fs_main(in : VertexOutput) -> @location(0) vec4f {
 }
 )";
 
+const char* c_sky_shader_wgsl = R"(
+struct Uniforms {
+  inv_vp : mat4x4f,
+  sun_dir : vec4f,
+  radial : vec4f,
+  zenith : vec4f,
+  horizon : vec4f,
+  ground : vec4f,
+};
+
+@group(0) @binding(0) var<uniform> uniforms : Uniforms;
+
+struct VertexOutput {
+  @builtin(position) position : vec4f,
+  @location(0) ndc : vec2f,
+};
+
+@vertex
+fn vs_main(@builtin(vertex_index) i : u32) -> VertexOutput {
+  var pos = vec2f(-1.0, -1.0);
+  if (i == 1u) {
+    pos = vec2f(3.0, -1.0);
+  } else if (i == 2u) {
+    pos = vec2f(-1.0, 3.0);
+  }
+  var out : VertexOutput;
+  out.position = vec4f(pos, 1.0, 1.0);
+  out.ndc = pos;
+  return out;
+}
+
+fn hash13(p : vec3f) -> f32 {
+  return fract(sin(dot(p, vec3f(127.1, 311.7, 74.7))) * 43758.5453123);
+}
+
+fn star_field(rd : vec3f) -> f32 {
+  var s = 0.0;
+  s += smoothstep(0.993, 1.0, hash13(rd * 160.0)) * 0.45;
+  s += smoothstep(0.9965, 1.0, hash13(rd * 430.0 + vec3f(3.1, 7.4, 1.2))) * 0.9;
+  s += smoothstep(0.9982, 1.0, hash13(rd * 980.0 + vec3f(11.0, 2.0, 5.0))) * 1.5;
+  return s;
+}
+
+@fragment
+fn fs_main(in : VertexOutput) -> @location(0) vec4f {
+  let clip = vec4f(in.ndc, 1.0, 1.0);
+  let wpos = uniforms.inv_vp * clip;
+  var rd = wpos.xyz;
+  if (abs(wpos.w) > 1e-8) {
+    rd = wpos.xyz / wpos.w;
+  }
+  rd = normalize(rd);
+  var up = uniforms.radial.xyz;
+  let ulen = length(up);
+  if (ulen < 1e-8) {
+    up = vec3f(0.0, 0.0, 1.0);
+  } else {
+    up = up / ulen;
+  }
+  let h = dot(rd, up);
+  let t = clamp(h * 0.5 + 0.5, 0.0, 1.0);
+  var col = mix(uniforms.ground.xyz, uniforms.horizon.xyz, smoothstep(0.0, 0.48, t));
+  col = mix(col, uniforms.zenith.xyz, smoothstep(0.48, 1.0, t));
+  let limb = exp(-max(h, 0.0) * max(h, 0.0) * 90.0) * uniforms.ground.w;
+  col = col + vec3f(0.32, 0.52, 0.95) * limb;
+  let sd = normalize(uniforms.sun_dir.xyz);
+  let mu = max(dot(rd, sd), 0.0);
+  let disk = smoothstep(uniforms.sun_dir.w, 1.0, mu);
+  let bloom = pow(mu, 24.0) * uniforms.horizon.w;
+  col = col + vec3f(1.0, 0.94, 0.82) * (disk * 1.8 + bloom);
+  let lum = dot(col, vec3f(0.299, 0.587, 0.114));
+  let star = star_field(rd) * uniforms.zenith.w * saturate(1.0 - lum * 3.5);
+  col = col + vec3f(star);
+  return vec4f(col, 1.0);
+}
+)";
+
 // OBB corner edge pairs (line list).
 constexpr int c_obb_edge_pairs[24] = {0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7};
 
@@ -266,6 +364,59 @@ glm::dvec3 sun_dir_ecef_(float offset_deg, const glm::dvec3& eye)
   const double a = cam_az + static_cast<double>(offset_deg) * geo::c_deg_to_rad;
   // Rotate about Earth's axis; slight +Z so polar regions keep some light.
   return glm::normalize(glm::dvec3(std::cos(a), std::sin(a), 0.35));
+}
+
+Sky_theme_params sky_theme_at_(int i)
+{
+  static const Sky_theme_params c_themes[c_sky_theme_count] = {
+      {{0.004f, 0.006f, 0.018f}, {0.012f, 0.016f, 0.040f}, {0.002f, 0.002f, 0.006f}, 1.00f, 0.35f, 0.9996f},
+      {{0.018f, 0.028f, 0.080f}, {0.050f, 0.055f, 0.110f}, {0.010f, 0.014f, 0.028f}, 0.55f, 0.22f, 0.9994f},
+      {{0.120f, 0.055f, 0.220f}, {0.820f, 0.320f, 0.110f}, {0.090f, 0.040f, 0.035f}, 0.08f, 1.10f, 0.9990f},
+      {{0.220f, 0.430f, 0.860f}, {0.620f, 0.760f, 0.920f}, {0.320f, 0.400f, 0.480f}, 0.00f, 0.55f, 0.9992f},
+  };
+  if (i < 0 || i >= c_sky_theme_count)
+    return c_themes[static_cast<int>(Sky_theme::Day)];
+  else
+    return c_themes[i];
+}
+
+Sky_theme_params mix_sky_theme_(const Sky_theme_params& a, const Sky_theme_params& b, float t)
+{
+  Sky_theme_params o{};
+  o.zenith      = glm::mix(a.zenith, b.zenith, t);
+  o.horizon     = glm::mix(a.horizon, b.horizon, t);
+  o.ground      = glm::mix(a.ground, b.ground, t);
+  o.star_amount = glm::mix(a.star_amount, b.star_amount, t);
+  o.sun_bloom   = glm::mix(a.sun_bloom, b.sun_bloom, t);
+  o.sun_cos     = glm::mix(a.sun_cos, b.sun_cos, t);
+  return o;
+}
+
+int clamp_sky_theme_(int theme)
+{
+  if (theme < 0)
+    return 0;
+  else if (theme >= c_sky_theme_count)
+    return c_sky_theme_count - 1;
+  else
+    return theme;
+}
+
+// Full atmosphere below ~20 km; starfield by ~160 km (log altitude).
+constexpr double c_sky_atm_alt_m   = 20000.0;
+constexpr double c_sky_space_alt_m = 160000.0;
+
+const Sky_theme_params c_sky_space_params{
+    {0.002f, 0.003f, 0.010f}, {0.006f, 0.008f, 0.020f}, {0.001f, 0.001f, 0.004f}, 1.00f, 0.16f, 0.9997f};
+
+float sky_space_factor_(double alt_m)
+{
+  const double a  = std::max(alt_m, 1.0);
+  const double t0 = std::log(c_sky_atm_alt_m);
+  const double t1 = std::log(c_sky_space_alt_m);
+  const float  u  = static_cast<float>((std::log(a) - t0) / (t1 - t0));
+  const float  c  = glm::clamp(u, 0.0f, 1.0f);
+  return c * c * (3.0f - 2.0f * c);
 }
 
 // Buffer/texture creates and uploads stay on the render thread. Cap rebuild_tile_ so a
@@ -398,7 +549,8 @@ bool Globe_renderer::init(WGPUDevice device, WGPUTextureFormat surface_format, s
   m_queue          = wgpuDeviceGetQueue(m_device);
   m_surface_format = surface_format;
 
-  if (!create_pipeline_(error) || !create_obb_debug_pipelines_(error) || !create_earth_sphere_pipeline_(error))
+  if (!create_pipeline_(error) || !create_obb_debug_pipelines_(error) || !create_earth_sphere_pipeline_(error) ||
+      !create_sky_pipeline_(error))
   {
     shutdown();
     return false;
@@ -430,6 +582,40 @@ void Globe_renderer::set_max_gpu_uploads_per_frame(int n)
   else if (n > c_max_gpu_uploads_per_frame)
     n = c_max_gpu_uploads_per_frame;
   m_max_gpu_uploads_per_frame = n;
+}
+
+void Globe_renderer::set_sky_theme_a(int theme)
+{
+  m_sky_theme_a = clamp_sky_theme_(theme);
+}
+
+void Globe_renderer::set_sky_theme_b(int theme)
+{
+  m_sky_theme_b = clamp_sky_theme_(theme);
+}
+
+void Globe_renderer::set_sky_blend(float t)
+{
+  if (t < 0.0f)
+    m_sky_blend = 0.0f;
+  else if (t > 1.0f)
+    m_sky_blend = 1.0f;
+  else
+    m_sky_blend = t;
+}
+
+const char* Globe_renderer::sky_theme_name(int theme)
+{
+  static const char* c_names[c_sky_theme_count] = {"Space", "Night", "Dusk", "Day"};
+  if (theme < 0 || theme >= c_sky_theme_count)
+    return "";
+  else
+    return c_names[theme];
+}
+
+float Globe_renderer::sky_space_factor(double alt_m)
+{
+  return sky_space_factor_(alt_m);
 }
 
 void Globe_renderer::set_basemap(int index)
@@ -810,6 +996,8 @@ void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera
   const glm::dmat4 view   = glm::lookAt(glm::dvec3(0.0), target - eye, up);
   const glm::dmat4 proj   = active_projection_(cam, aspect);
 
+  draw_sky_(pass, view, proj, eye);
+
   // Ghost Earth behind frozen tiles so empty sky still shows globe orientation.
   if (m_lock_tile_set)
     draw_lock_earth_sphere_(pass, cam, aspect);
@@ -890,6 +1078,26 @@ void Globe_renderer::shutdown()
 
   m_http.shutdown();
 
+  if (m_sky_bind_group)
+  {
+    wgpuBindGroupRelease(m_sky_bind_group);
+    m_sky_bind_group = nullptr;
+  }
+  if (m_sky_uniform_buffer)
+  {
+    wgpuBufferRelease(m_sky_uniform_buffer);
+    m_sky_uniform_buffer = nullptr;
+  }
+  if (m_sky_bind_group_layout)
+  {
+    wgpuBindGroupLayoutRelease(m_sky_bind_group_layout);
+    m_sky_bind_group_layout = nullptr;
+  }
+  if (m_sky_pipeline)
+  {
+    wgpuRenderPipelineRelease(m_sky_pipeline);
+    m_sky_pipeline = nullptr;
+  }
   if (m_obb_bind_group)
   {
     wgpuBindGroupRelease(m_obb_bind_group);
@@ -1421,6 +1629,137 @@ bool Globe_renderer::create_earth_sphere_pipeline_(std::string& error)
     return false;
   }
   return true;
+}
+
+bool Globe_renderer::create_sky_pipeline_(std::string& error)
+{
+  WGPUShaderModule shader = create_shader_module_(m_device, c_sky_shader_wgsl);
+  if (!shader)
+  {
+    error = "Failed to create sky shader";
+    return false;
+  }
+
+  WGPUBufferDescriptor ubo_desc = {};
+  ubo_desc.usage                = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+  ubo_desc.size                 = sizeof(Sky_uniforms);
+  m_sky_uniform_buffer          = wgpuDeviceCreateBuffer(m_device, &ubo_desc);
+
+  WGPUBindGroupLayoutEntry entry = {};
+  entry.binding                  = 0;
+  entry.visibility               = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+  entry.buffer.type              = WGPUBufferBindingType_Uniform;
+  entry.buffer.minBindingSize    = sizeof(Sky_uniforms);
+
+  WGPUBindGroupLayoutDescriptor bgl_desc = {};
+  bgl_desc.entryCount                    = 1;
+  bgl_desc.entries                       = &entry;
+  m_sky_bind_group_layout                = wgpuDeviceCreateBindGroupLayout(m_device, &bgl_desc);
+
+  WGPUBindGroupEntry bg_entry = {};
+  bg_entry.binding            = 0;
+  bg_entry.buffer             = m_sky_uniform_buffer;
+  bg_entry.size               = sizeof(Sky_uniforms);
+
+  WGPUBindGroupDescriptor bg_desc = {};
+  bg_desc.layout                  = m_sky_bind_group_layout;
+  bg_desc.entryCount              = 1;
+  bg_desc.entries                 = &bg_entry;
+  m_sky_bind_group                = wgpuDeviceCreateBindGroup(m_device, &bg_desc);
+
+  WGPUPipelineLayoutDescriptor pll_desc = {};
+  pll_desc.bindGroupLayoutCount         = 1;
+  pll_desc.bindGroupLayouts             = &m_sky_bind_group_layout;
+  WGPUPipelineLayout pipeline_layout    = wgpuDeviceCreatePipelineLayout(m_device, &pll_desc);
+
+  WGPUColorTargetState color_target = {};
+  color_target.format               = m_surface_format;
+  color_target.writeMask            = WGPUColorWriteMask_All;
+
+  WGPUFragmentState fragment = {};
+  fragment.module            = shader;
+  fragment.entryPoint        = {"fs_main", WGPU_STRLEN};
+  fragment.targetCount       = 1;
+  fragment.targets           = &color_target;
+
+  WGPUDepthStencilState depth = {};
+  depth.format                = WGPUTextureFormat_Depth24Plus;
+  depth.depthWriteEnabled     = WGPUOptionalBool_False;
+  depth.depthCompare          = WGPUCompareFunction_Always;
+
+  WGPURenderPipelineDescriptor pipeline_desc = {};
+  pipeline_desc.layout                       = pipeline_layout;
+  pipeline_desc.vertex.module                = shader;
+  pipeline_desc.vertex.entryPoint            = {"vs_main", WGPU_STRLEN};
+  pipeline_desc.vertex.bufferCount           = 0;
+  pipeline_desc.fragment                     = &fragment;
+  pipeline_desc.primitive.topology           = WGPUPrimitiveTopology_TriangleList;
+  pipeline_desc.primitive.frontFace          = WGPUFrontFace_CCW;
+  pipeline_desc.primitive.cullMode           = WGPUCullMode_None;
+  pipeline_desc.depthStencil                 = &depth;
+  pipeline_desc.multisample.count            = 1;
+  pipeline_desc.multisample.mask             = ~0u;
+
+  m_sky_pipeline = wgpuDeviceCreateRenderPipeline(m_device, &pipeline_desc);
+
+  wgpuPipelineLayoutRelease(pipeline_layout);
+  wgpuShaderModuleRelease(shader);
+
+  if (!m_sky_pipeline || !m_sky_uniform_buffer || !m_sky_bind_group || !m_sky_bind_group_layout)
+  {
+    error = "Failed to create sky pipeline";
+    return false;
+  }
+  return true;
+}
+
+void Globe_renderer::draw_sky_(WGPURenderPassEncoder pass, const glm::dmat4& view, const glm::dmat4& proj,
+                               const glm::dvec3& eye)
+{
+  if (!m_sky_enabled || !m_sky_pipeline || !m_sky_bind_group || !m_sky_uniform_buffer)
+    return;
+
+  const glm::dmat4 inv_vp = glm::inverse(proj * view);
+  const glm::dvec3 sun    = sun_dir_ecef_(m_sun_offset_deg, eye);
+  glm::dvec3       radial(0.0, 0.0, 1.0);
+  const double     elen = glm::length(eye);
+  if (elen < 1e-8)
+    radial = glm::dvec3(0.0, 0.0, 1.0);
+  else
+    radial = eye / elen;
+  const double alt_m = std::max(1.0, elen - geo::c_earth_radius);
+  const float  space_t = sky_space_factor_(alt_m);
+  const Sky_theme_params atm =
+      mix_sky_theme_(sky_theme_at_(m_sky_theme_a), sky_theme_at_(m_sky_theme_b), m_sky_blend);
+  const Sky_theme_params theme = mix_sky_theme_(atm, c_sky_space_params, space_t);
+
+  Sky_uniforms u{};
+  fill_mvp_(u.inv_vp, inv_vp);
+  u.sun_dir[0]  = static_cast<float>(sun.x);
+  u.sun_dir[1]  = static_cast<float>(sun.y);
+  u.sun_dir[2]  = static_cast<float>(sun.z);
+  u.sun_dir[3]  = theme.sun_cos;
+  u.radial[0]   = static_cast<float>(radial.x);
+  u.radial[1]   = static_cast<float>(radial.y);
+  u.radial[2]   = static_cast<float>(radial.z);
+  u.radial[3]   = 0.0f;
+  u.zenith[0]   = theme.zenith.r;
+  u.zenith[1]   = theme.zenith.g;
+  u.zenith[2]   = theme.zenith.b;
+  u.zenith[3]   = theme.star_amount;
+  u.horizon[0]  = theme.horizon.r;
+  u.horizon[1]  = theme.horizon.g;
+  u.horizon[2]  = theme.horizon.b;
+  u.horizon[3]  = theme.sun_bloom;
+  u.ground[0]   = theme.ground.r;
+  u.ground[1]   = theme.ground.g;
+  u.ground[2]   = theme.ground.b;
+  u.ground[3]   = space_t * 0.38f;
+  wgpuQueueWriteBuffer(m_queue, m_sky_uniform_buffer, 0, &u, sizeof(u));
+
+  wgpuRenderPassEncoderSetPipeline(pass, m_sky_pipeline);
+  wgpuRenderPassEncoderSetBindGroup(pass, 0, m_sky_bind_group, 0, nullptr);
+  wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
 }
 
 void Globe_renderer::draw_lock_earth_sphere_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect)

@@ -57,6 +57,16 @@ constexpr int c_min_gpu_uploads_per_frame     = 1;
 constexpr int c_max_gpu_uploads_per_frame     = 64;
 constexpr int c_default_gpu_uploads_per_frame = 16;
 
+enum class Sky_theme
+{
+  Space = 0,
+  Night,
+  Dusk,
+  Day,
+};
+
+constexpr int c_sky_theme_count = 4;
+
 class Globe_renderer
 {
  public:
@@ -76,6 +86,13 @@ class Globe_renderer
   void set_tally_totals_enabled(bool enabled) { m_imagery.set_tally_totals_enabled(enabled); }
   void set_elevation_lod_multiplier(float m) { m_elevation_lod_multiplier = m; }
   void set_sun_offset_deg(float deg) { m_sun_offset_deg = deg; }
+  void set_sky_enabled(bool enabled) { m_sky_enabled = enabled; }
+  void set_sky_theme_a(int theme);
+  void set_sky_theme_b(int theme);
+  void set_sky_blend(float t);
+  static const char* sky_theme_name(int theme);
+  // 0 = full atmosphere (low altitude), 1 = starfield (space).
+  static float       sky_space_factor(double alt_m);
   void set_debug_wireframe(bool enabled) { m_debug_wireframe = enabled; }
   void set_max_concurrent_downloads(unsigned n) { m_http.set_max_concurrent_downloads(n); }
   void set_max_gpu_uploads_per_frame(int n);
@@ -100,6 +117,10 @@ class Globe_renderer
   bool     tally_totals_enabled() const { return m_imagery.tally_totals_enabled(); }
   float    elevation_lod_multiplier() const { return m_elevation_lod_multiplier; }
   float    sun_offset_deg() const { return m_sun_offset_deg; }
+  bool     sky_enabled() const { return m_sky_enabled; }
+  int      sky_theme_a() const { return m_sky_theme_a; }
+  int      sky_theme_b() const { return m_sky_theme_b; }
+  float    sky_blend() const { return m_sky_blend; }
   unsigned max_concurrent_downloads() const { return m_http.max_concurrent_downloads(); }
 
   void update(const camera::Globe_camera& cam);
@@ -168,6 +189,7 @@ class Globe_renderer
   bool        create_pipeline_(std::string& error);
   bool        create_obb_debug_pipelines_(std::string& error);
   bool        create_earth_sphere_pipeline_(std::string& error);
+  bool        create_sky_pipeline_(std::string& error);
   WGPUTexture create_placeholder_texture_();
   void        evict_invisible_();
   void        build_draw_list_();
@@ -184,6 +206,7 @@ class Globe_renderer
   // Ghost sphere (very transparent) while Lock tile set is on -- orientation context for frozen tiles.
   void        draw_lock_earth_sphere_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
   void        draw_pick_marker_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
+  void        draw_sky_(WGPURenderPassEncoder pass, const glm::dmat4& view, const glm::dmat4& proj, const glm::dvec3& eye);
   // Tighten near/far to the currently selected tile set (cheap: reuses OBBs already made for
   // culling, dot product per corner). Falls back to the altitude heuristic when nothing is visible.
   void        compute_near_far_(const camera::Globe_camera& cam);
@@ -214,6 +237,10 @@ class Globe_renderer
   // Unit-sphere mesh + alpha pipeline for Lock tile set ghost Earth (reuses OBB UBO/bind group).
   WGPURenderPipeline m_earth_pipeline{nullptr};
   WGPURenderPipeline m_pick_marker_pipeline{nullptr};
+  WGPURenderPipeline  m_sky_pipeline{nullptr};
+  WGPUBindGroupLayout m_sky_bind_group_layout{nullptr};
+  WGPUBuffer          m_sky_uniform_buffer{nullptr};
+  WGPUBindGroup       m_sky_bind_group{nullptr};
   WGPUBindGroupLayout m_pick_bind_group_layout{nullptr};
   WGPUBuffer          m_pick_uniform_buffer{nullptr};
   WGPUBindGroup       m_pick_bind_group{nullptr};
@@ -245,6 +272,10 @@ class Globe_renderer
   bool        m_apply_elevation           = true;
   float       m_elevation_lod_multiplier  = 0.5f;
   float       m_sun_offset_deg            = 0.0f;
+  bool        m_sky_enabled               = true;
+  int         m_sky_theme_a               = static_cast<int>(Sky_theme::Day);
+  int         m_sky_theme_b               = static_cast<int>(Sky_theme::Dusk);
+  float       m_sky_blend                 = 0.0f;
   int         m_max_gpu_uploads_per_frame = c_default_gpu_uploads_per_frame;
 
   bool m_debug_draw_obbs          = false;
