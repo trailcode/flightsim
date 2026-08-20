@@ -63,6 +63,8 @@ void imgui_prop_row_(const char* name, const char* value, const char* tip);
 std::vector<tiles::Basemap_def> load_basemaps_or_default_();
 bool pick_surface_(camera::Globe_camera& cam, globe::Globe_renderer& renderer, double x, double y, double vw, double vh,
                    glm::dvec3& hit);
+float  key_nav_dt_(const ImGuiIO& io);
+double key_nav_alt_scale_(double range_m);
 #ifndef __EMSCRIPTEN__
 WGPUSurface create_wgpu_surface_(const WGPUInstance& instance, GLFWwindow* window);
 #endif
@@ -218,6 +220,7 @@ int main(int argc, char** argv)
   bool   show_demo         = false;
   bool   hide_ram          = false;
   bool   arrow_keys_pan    = true;
+  float  keyboard_speed    = 1.0f;
   bool   arcball_dragging  = false;
   bool   tilt_dragging     = false;
   bool   zoom_dragging     = false;
@@ -429,9 +432,10 @@ int main(int argc, char** argv)
             camera.begin_arcball();
           key_arcball_active = true;
         }
-        const float mag  = std::sqrt(kx * kx + ky * ky);
-        const float dt   = io.DeltaTime > 0.0f ? io.DeltaTime : (1.0f / 60.0f);
-        const float step = 0.4f * vh * dt / mag;
+        const float mag       = std::sqrt(kx * kx + ky * ky);
+        const float dt        = key_nav_dt_(io);
+        const float alt_scale = static_cast<float>(key_nav_alt_scale_(camera.range()));
+        const float step      = 0.4f * vh * keyboard_speed * alt_scale * dt / mag;
         camera.arcball(cx, cy, cx + kx * step, cy + ky * step, vw, vh);
       }
       else if (key_arcball_active)
@@ -451,8 +455,10 @@ int main(int argc, char** argv)
         roll -= 1.0f;
       if (roll != 0.0f)
       {
-        const float dt = io.DeltaTime > 0.0f ? io.DeltaTime : (1.0f / 60.0f);
-        camera.roll_about_radial(static_cast<double>(roll) * geo::c_pi * 0.5 * static_cast<double>(dt));
+        const float  dt        = key_nav_dt_(io);
+        const double alt_scale = key_nav_alt_scale_(camera.range());
+        camera.roll_about_radial(static_cast<double>(roll) * geo::c_pi * 0.5 * static_cast<double>(keyboard_speed) *
+                                 alt_scale * static_cast<double>(dt));
       }
     }
 
@@ -591,6 +597,10 @@ int main(int argc, char** argv)
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip(
           "When on, Up/Down/Left/Right pan like dragging the left mouse button the opposite way (viewport center).");
+    ImGui::SliderFloat("Keyboard speed", &keyboard_speed, 0.25f, 4.0f, "%.2f");
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip(
+          "Pan and Z/X roll multiplier. Motion is FPS-independent and scales with camera altitude.");
     ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom  Arrows pan  Z/X roll");
     if (const tiles::Basemap_def* basemap = renderer.current_basemap())
     {
@@ -901,6 +911,34 @@ bool pick_surface_(camera::Globe_camera& cam, globe::Globe_renderer& renderer, d
   if (renderer.pick_terrain(origin, dir, hit))
     return true;
   return camera::Globe_camera::pick_sea_level(origin, dir, hit);
+}
+
+// Smoothed 1/FPS so keyboard motion is constant across frame-rate changes.
+float key_nav_dt_(const ImGuiIO& io)
+{
+  if (io.Framerate <= 1.0f)
+  {
+    if (io.DeltaTime <= 0.0f)
+      return 1.0f / 60.0f;
+    else
+      return io.DeltaTime;
+  }
+  else
+    return 1.0f / io.Framerate;
+}
+
+// Linear in altitude; 1.0 at 1000 km. Floor/ceil keep close-up and deep-space usable.
+double key_nav_alt_scale_(double range_m)
+{
+  constexpr double c_ref_alt_m = 1.0e6;
+  const double     s           = range_m / c_ref_alt_m;
+  if (s < 0.04)
+    return 0.04;
+
+  if (s > 8.0)
+    return 8.0;
+
+  return s;
 }
 
 void resize_surface_(int width, int height)

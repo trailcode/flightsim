@@ -26,8 +26,8 @@ Constants: `c_default_fovy_rad`, `c_min_camera_altitude_m` (3 m above sea level)
 | Input             | API                                            | Behavior                                                                   |
 | ----------------- | ---------------------------------------------- | -------------------------------------------------------------------------- |
 | LMB drag          | `begin_arcball_at` / `arcball` / `end_arcball` | Pick once; rotate about Earth center so the grab tracks the cursor         |
-| Arrow keys (host) | same arcball APIs                              | Optional **Arrow keys pan**: opposite LMB drag from viewport center        |
-| Z / X (host)      | `roll_about_radial`                            | Rotate target/up about Earth-center -> eye (eye fixed)                     |
+| Arrow keys (host) | same arcball APIs                              | Optional **Arrow keys pan**; rate = 1/FPS * altitude * **Keyboard speed**  |
+| Z / X (host)      | `roll_about_radial`                            | Earth-center -> eye; same FPS/altitude/speed scaling as arrow pan          |
 | RMB drag          | `begin_tilt_at` / `tilt_drag` / `end_tilt`     | Pick once; vertical = tilt about screen R->L; horizontal = spin about pick |
 | Scroll            | `zoom_about`                                   | Scale about mesh/sphere point under cursor (fallback: along eye->target)   |
 | MMB drag          | `begin_zoom_at` / `zoom_drag` / `end_zoom`     | Same pivot; amount from distance to press point                            |
