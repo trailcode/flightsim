@@ -73,3 +73,4 @@ Tile OBBs start as sea-level footprints with ENU-Z padded by a height range (dec
 - [tile_selector.md](tile_selector.md), [tile_obb.md](tile_obb.md)
 - [tile_cache.md](tile_cache.md), [decoder_imagery.md](decoder_imagery.md), [mesh_terrain.md](mesh_terrain.md), [lerc_decoder.md](lerc_decoder.md)
 - [main.md](main.md)
+- Future atmosphere work: [plans/atmosphere.md](plans/atmosphere.md)

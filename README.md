@@ -141,6 +141,7 @@ docs/             C++ and Markdown style guides
 scripts/          format-src.*; check-nonascii-src.*
 src/              Flat C++ sources (globe, tiles, camera, geo) + src/doc/ module notes
 src/doc/          Developer module notes (named after src stems; overview `architecture.md` / `arch`)
+src/doc/plans/    Open technical plans (next-pass design; see that folder's README)
 tests/            Google Test (geo + smoke)
 third_party/      imgui, glm, stb
 web/shell.html    Emscripten HTML shell template (used via --shell-file)

@@ -10,6 +10,7 @@ Root markers: [AGENTS.md](../AGENTS.md) / [agents.md](../agents.md).
 | ------------------------ | -------------------------------------------------------------------------------------------------------------- |
 | Architecture overview    | [src/doc/architecture.md](../src/doc/architecture.md) — `arch`; per-module pages named after `src/` stems       |
 | Module developer docs    | [src/doc/](../src/doc/) — read/update when editing matching `src/` files (see token-lean)                      |
+| Technical plans          | [src/doc/plans/](../src/doc/plans/) — open design / next-pass notes (not `src/doc/<stem>.md`, not drafts)       |
 | ASCII / `src/` edits     | [conventions/ascii-source.md](conventions/ascii-source.md) — `scripts/check-nonascii-src.ps1`                   |
 | File naming              | [conventions/file-naming.md](conventions/file-naming.md) — broad scope then detail (`decoder_imagery`)          |
 | Tile HTTP concurrency    | [conventions/tile-download.md](conventions/tile-download.md) — `config_download.h`, Workers not pthreads        |
