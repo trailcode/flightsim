@@ -14,7 +14,7 @@ Maintainers: update this file when update/draw, GPU tile lifetime, or near/far p
 | Color        | `tile_texture_format_()` -- sRGB texture iff swapchain is sRGB                                    |
 | Near / far   | OBB depths, near capped by altitude (close-up must not clip)                                      |
 | Lighting     | **Sun offset** about Earth's axis relative to camera longitude; Lambert from smooth vertex normals (stitched across tile edges) |
-| Sky          | NASA cubemap above the Karman fade (20-100 km); no atmosphere gradient                            |
+| Sky          | NASA cubemap above the Karman fade (80-100 km); scattering sky / limb inside the 100 km shell     |
 | Debug        | Draw tile OBBs; wireframe tile meshes; lock frustum; faint Earth sphere while locked              |
 
 `evict_invisible_` keeps GPU tiles that just left the frustum: cap is `max(128, visible*2)` up to 512, plus ancestor meshes that cover selected tiles not yet drawable. Draw uses `m_draw` from `gpu_draw_ids` (ready selected tiles, or an ancestor mesh for holes; a fallback parent suppresses its selected children so they do not overlap). When **Apply elevation** is on, a GPU tile still at sea level is treated as a hole when an ancestor mesh exists, so zoom-in keeps the parent terrain until elevation (exact or cache-fallback) is applied. When it is off, meshes are sea-level sphere grids (`build_mesh_terrain` with a null height tile) and Elevation HTTP is not requested. `rebuild_tile_` is limited to `max_gpu_uploads_per_frame` (default 16, ImGui **GPU uploads / frame**) calls per `update`: missing tiles first, then imagery/elevation upgrades; the rest wait until the next frame.
@@ -40,11 +40,11 @@ Stats (`Globe_stats`) feed the ImGui **flightsim** and **cache** panes: LOD rang
 
 ## `draw(pass, cam, aspect)`
 
-Relative-to-eye look-at; optional procedural sky (fullscreen triangle, depth write off) then optional ghost Earth sphere when **Lock tile set** is on (very transparent); `m_draw` (not raw `m_visible`) so ancestor GPU tiles fill holes until children exist; per-tile MVP and imagery UV rect (`tile_uv_rect_in_ancestor` vs `imagery_source`) in the UBO so ancestor textures line up the frame the texture is bound; **Wireframe tiles** swaps the triangle pipeline for a line-list grid; optional OBB / lock-frustum line overlays after the globe; while RMB tilt or MMB zoom has a grab pivot, a yellow Phong-shaded pick marker (7px screen-space radius, depth-tested) at that point.
+Relative-to-eye look-at; optional NASA sky cubemap (fullscreen triangle, depth write off) then optional ghost Earth sphere when **Lock tile set** is on (very transparent); `m_draw` (not raw `m_visible`) so ancestor GPU tiles fill holes until children exist; per-tile MVP and imagery UV rect (`tile_uv_rect_in_ancestor` vs `imagery_source`) in the UBO so ancestor textures line up the frame the texture is bound; **Wireframe tiles** swaps the triangle pipeline for a line-list grid; optional Karman-shell atmosphere (fullscreen raymarch, blended, depth test vs tiles); optional OBB / lock-frustum line overlays after the globe; while RMB tilt or MMB zoom has a grab pivot, a yellow Phong-shaded pick marker (7px screen-space radius, depth-tested) at that point.
 
 ## Public knobs (from `main`)
 
-`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_apply_elevation`, `set_disk_cache_enabled`, `set_tally_totals_enabled`, `set_elevation_lod_multiplier`, `set_sun_offset_deg`, `set_sky_enabled`, `sky_space_factor`, `set_max_concurrent_downloads`, `set_max_gpu_uploads_per_frame`, `set_debug_draw_obbs`, `set_debug_wireframe`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
+`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_apply_elevation`, `set_disk_cache_enabled`, `set_tally_totals_enabled`, `set_elevation_lod_multiplier`, `set_sun_offset_deg`, `set_sky_enabled`, `set_atm_enabled`, `sky_space_factor`, `set_max_concurrent_downloads`, `set_max_gpu_uploads_per_frame`, `set_debug_draw_obbs`, `set_debug_wireframe`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
 
 **GPU uploads / frame** (default 16, range 1-64, **cache** pane): max `rebuild_tile_` calls per `update` (new meshes/textures). Lower steadies frame time; higher fills holes faster after pan/zoom.
 
@@ -60,7 +60,9 @@ Relative-to-eye look-at; optional procedural sky (fullscreen triangle, depth wri
 
 **Sun offset** (default 0 deg): directional light rotating about Earth's +Z, azimuth = camera ECEF longitude + offset. 0 deg keeps the sun behind the camera (same longitude). Terrain normals are area-weighted averages of connected triangles, including neighbor tiles and coarser parent fallbacks; they update when that set changes. The same direction drives the sky sun disk.
 
-**Skybox** (default on): NASA cubemap under [`data/starmap/`](../../data/starmap/) fades in from 20 km to the FAI Karman line at 100 km. Below that the sky is black (no atmosphere gradient). Missing faces leave black. Off leaves the pass clear color (black).
+**Skybox** (default on): NASA cubemap under [`data/starmap/`](../../data/starmap/) fades in from 80 km to the FAI Karman line at 100 km. Missing faces leave black. Off leaves the pass clear color (black).
+
+**Atmosphere** (default on): raymarched Karman shell (WGS84 mean radius + 100 km). Same idea as O'Neil (GPU Gems 2): camera inside the shell gets a scattering sky; camera outside gets the blue limb on rays that miss the planet. Density is `exp(-h / 8.5 km)`. The sun-offset light also shadows the night side. A mesh halo is not used -- from orbit the 100 km shell is thinner than a coarse sphere's facets.
 
 Credit: NASA/GSFC SVS; Gaia DR2 ESA/Gaia/DPAC. Source: https://svs.gsfc.nasa.gov/4851/
 

@@ -60,6 +60,14 @@ struct Sky_uniforms
   float ground[4];   // rgb, w unused
 };
 
+struct Atm_uniforms
+{
+  float inv_vp[16];
+  float planet_rte[4]; // xyz = planet center in RTE, w = planet radius
+  float sun_dir[4];    // xyz ECEF/RTE, w = atmosphere radius (Karman shell)
+  float params[4];     // x = scale height, y = sun intensity, z = inside shell, w unused
+};
+
 struct Sky_theme_params
 {
   glm::vec3 zenith;
@@ -250,6 +258,136 @@ fn fs_main(in : VertexOutput) -> @location(0) vec4f {
 }
 )";
 
+// Karman shell as a raymarched sphere (O'Neil SkyFromAtmosphere / SkyFromSpace).
+// A tessellated mesh of radius R+100 km is too coarse for the thin limb from orbit.
+const char* c_atm_shader_wgsl = R"(
+struct Uniforms {
+  inv_vp : mat4x4f,
+  planet_rte : vec4f,
+  sun_dir : vec4f,
+  params : vec4f,
+};
+
+@group(0) @binding(0) var<uniform> uniforms : Uniforms;
+
+struct VertexOutput {
+  @builtin(position) position : vec4f,
+  @location(0) ndc : vec2f,
+};
+
+fn ray_sphere(orig : vec3f, dir : vec3f, center : vec3f, radius : f32) -> vec2f {
+  let oc = orig - center;
+  let b = dot(oc, dir);
+  let c = dot(oc, oc) - radius * radius;
+  let disc = b * b - c;
+  if (disc < 0.0) {
+    return vec2f(-1.0e9, -1.0e9);
+  }
+  let s = sqrt(disc);
+  return vec2f(-b - s, -b + s);
+}
+
+fn density(p : vec3f, planet : vec3f, rp : f32, h0 : f32) -> f32 {
+  let h = length(p - planet) - rp;
+  return exp(-max(h, 0.0) / h0);
+}
+
+fn optical_depth(orig : vec3f, dir : vec3f, t_end : f32, planet : vec3f, rp : f32, h0 : f32) -> f32 {
+  let ds = t_end / 4.0;
+  var od = 0.0;
+  for (var i = 0; i < 4; i++) {
+    let p = orig + dir * (ds * (f32(i) + 0.5));
+    od += density(p, planet, rp, h0);
+  }
+  return od * ds;
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) i : u32) -> VertexOutput {
+  var pos = vec2f(-1.0, -1.0);
+  if (i == 1u) {
+    pos = vec2f(3.0, -1.0);
+  } else if (i == 2u) {
+    pos = vec2f(-1.0, 3.0);
+  }
+  var out : VertexOutput;
+  out.position = vec4f(pos, 1.0, 1.0);
+  out.ndc = pos;
+  return out;
+}
+
+@fragment
+fn fs_main(in : VertexOutput) -> @location(0) vec4f {
+  let clip = vec4f(in.ndc, 1.0, 1.0);
+  let wpos = uniforms.inv_vp * clip;
+  var rd = wpos.xyz;
+  if (abs(wpos.w) > 1e-8) {
+    rd = wpos.xyz / wpos.w;
+  }
+  rd = normalize(rd);
+
+  let planet = uniforms.planet_rte.xyz;
+  let rp = uniforms.planet_rte.w;
+  let ra = uniforms.sun_dir.w;
+  let sun = normalize(uniforms.sun_dir.xyz);
+  let h0 = uniforms.params.x;
+  let sun_i = uniforms.params.y;
+  let inside = uniforms.params.z;
+
+  let atm = ray_sphere(vec3f(0.0), rd, planet, ra);
+  if (atm.y < 0.0) {
+    return vec4f(0.0);
+  }
+
+  let t0 = max(atm.x, 0.0);
+  var t1 = atm.y;
+  if (t1 <= t0 + 1.0) {
+    return vec4f(0.0);
+  }
+
+  let pl = ray_sphere(vec3f(0.0), rd, planet, rp);
+  if (pl.y >= 0.0 && pl.x > 0.0 && pl.x < t1) {
+    return vec4f(0.0);
+  }
+
+  let ds = (t1 - t0) / 8.0;
+  var od_cam = 0.0;
+  var insc = vec3f(0.0);
+  var lit = 0.0;
+  let beta = vec3f(5.8e-6, 13.5e-6, 33.1e-6) * 2.0;
+  let mu = dot(rd, sun);
+  let phase = 0.75 * (1.0 + mu * mu);
+
+  for (var i = 0; i < 8; i++) {
+    let t = t0 + ds * (f32(i) + 0.5);
+    let p = rd * t;
+    let dens = density(p, planet, rp, h0);
+    od_cam += dens * ds;
+
+    let sun_atm = ray_sphere(p, sun, planet, ra);
+    if (sun_atm.y < 0.0) {
+      continue;
+    }
+    let sun_pl = ray_sphere(p, sun, planet, rp);
+    if (sun_pl.y >= 0.0 && sun_pl.x > 0.0 && sun_pl.x < sun_atm.y) {
+      continue;
+    }
+    let od_sun = optical_depth(p, sun, max(sun_atm.y, 0.0), planet, rp, h0);
+    let tr = exp(-beta * (od_cam + od_sun));
+    insc += dens * tr * ds;
+    lit += 1.0;
+  }
+
+  let k = mix(3.5, 1.0, inside);
+  let glow = saturate(1.0 - exp(-od_cam / (h0 * k)));
+  let day = mix(0.08, 1.0, lit / 8.0);
+  var rgb = vec3f(0.23, 0.52, 0.96) * (0.40 + 0.60 * phase);
+  rgb += min(sun_i * beta * phase * insc, vec3f(0.55));
+  rgb = min(rgb * day, vec3f(1.0));
+  return vec4f(rgb, glow);
+}
+)";
+
 // OBB corner edge pairs (line list).
 constexpr int c_obb_edge_pairs[24] = {0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7};
 
@@ -376,8 +514,8 @@ int clamp_sky_theme_(int theme)
     return theme;
 }
 
-// Blue sky while the remaining column still scatters (below ~20 km). Stars by the Karman line (100 km).
-constexpr double c_sky_atm_alt_m   = c_atm_scatter_alt_m;
+// Stars once the camera leaves the Karman shell (fade 80-100 km).
+constexpr double c_sky_atm_alt_m   = c_sky_star_fade_start_m;
 constexpr double c_sky_space_alt_m = c_karman_line_m;
 
 const Sky_theme_params c_sky_space_params{
@@ -637,7 +775,7 @@ bool Globe_renderer::init(WGPUDevice device, WGPUTextureFormat surface_format, s
   m_surface_format = surface_format;
 
   if (!create_pipeline_(error) || !create_obb_debug_pipelines_(error) || !create_earth_sphere_pipeline_(error) ||
-      !create_sky_pipeline_(error))
+      !create_sky_pipeline_(error) || !create_atm_pipeline_(error))
   {
     shutdown();
     return false;
@@ -708,6 +846,11 @@ float Globe_renderer::sky_space_factor(double alt_m)
 float Globe_renderer::sky_starmap_factor(double alt_m)
 {
   return sky_space_factor_(alt_m);
+}
+
+bool Globe_renderer::camera_inside_atmosphere(double alt_m)
+{
+  return alt_m < c_karman_line_m;
 }
 
 void Globe_renderer::set_basemap(int index)
@@ -1150,6 +1293,8 @@ void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera
   }
   m_stats.tiles_drawn = drawn;
 
+  draw_atmosphere_(pass, view, proj, eye, sun);
+
   if (m_debug_draw_obbs)
     draw_obb_debug_(pass, cam, aspect);
   if (m_draw_lock_frustum)
@@ -1205,6 +1350,26 @@ void Globe_renderer::shutdown()
   {
     wgpuSamplerRelease(m_sky_sampler);
     m_sky_sampler = nullptr;
+  }
+  if (m_atm_bind_group)
+  {
+    wgpuBindGroupRelease(m_atm_bind_group);
+    m_atm_bind_group = nullptr;
+  }
+  if (m_atm_uniform_buffer)
+  {
+    wgpuBufferRelease(m_atm_uniform_buffer);
+    m_atm_uniform_buffer = nullptr;
+  }
+  if (m_atm_bind_group_layout)
+  {
+    wgpuBindGroupLayoutRelease(m_atm_bind_group_layout);
+    m_atm_bind_group_layout = nullptr;
+  }
+  if (m_atm_pipeline)
+  {
+    wgpuRenderPipelineRelease(m_atm_pipeline);
+    m_atm_pipeline = nullptr;
   }
   if (m_obb_bind_group)
   {
@@ -1879,6 +2044,138 @@ void Globe_renderer::draw_sky_(WGPURenderPassEncoder pass, const glm::dmat4& vie
 
   wgpuRenderPassEncoderSetPipeline(pass, m_sky_pipeline);
   wgpuRenderPassEncoderSetBindGroup(pass, 0, m_sky_bind_group, 0, nullptr);
+  wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+}
+
+bool Globe_renderer::create_atm_pipeline_(std::string& error)
+{
+  WGPUShaderModule shader = create_shader_module_(m_device, c_atm_shader_wgsl);
+  if (!shader)
+  {
+    error = "Failed to create atmosphere shader";
+    return false;
+  }
+
+  WGPUBufferDescriptor ubo_desc = {};
+  ubo_desc.usage                = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+  ubo_desc.size                 = sizeof(Atm_uniforms);
+  m_atm_uniform_buffer          = wgpuDeviceCreateBuffer(m_device, &ubo_desc);
+
+  WGPUBindGroupLayoutEntry entry = {};
+  entry.binding                  = 0;
+  entry.visibility               = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+  entry.buffer.type              = WGPUBufferBindingType_Uniform;
+  entry.buffer.minBindingSize    = sizeof(Atm_uniforms);
+
+  WGPUBindGroupLayoutDescriptor bgl_desc = {};
+  bgl_desc.entryCount                    = 1;
+  bgl_desc.entries                       = &entry;
+  m_atm_bind_group_layout                = wgpuDeviceCreateBindGroupLayout(m_device, &bgl_desc);
+
+  WGPUBindGroupEntry bg_entry = {};
+  bg_entry.binding            = 0;
+  bg_entry.buffer             = m_atm_uniform_buffer;
+  bg_entry.size               = sizeof(Atm_uniforms);
+
+  WGPUBindGroupDescriptor bg_desc = {};
+  bg_desc.layout                  = m_atm_bind_group_layout;
+  bg_desc.entryCount              = 1;
+  bg_desc.entries                 = &bg_entry;
+  m_atm_bind_group                = wgpuDeviceCreateBindGroup(m_device, &bg_desc);
+
+  WGPUPipelineLayoutDescriptor pll_desc = {};
+  pll_desc.bindGroupLayoutCount         = 1;
+  pll_desc.bindGroupLayouts             = &m_atm_bind_group_layout;
+  WGPUPipelineLayout pipeline_layout    = wgpuDeviceCreatePipelineLayout(m_device, &pll_desc);
+
+  WGPUBlendComponent blend_color = {};
+  blend_color.operation          = WGPUBlendOperation_Add;
+  blend_color.srcFactor          = WGPUBlendFactor_SrcAlpha;
+  blend_color.dstFactor          = WGPUBlendFactor_OneMinusSrcAlpha;
+
+  WGPUBlendComponent blend_alpha = {};
+  blend_alpha.operation          = WGPUBlendOperation_Add;
+  blend_alpha.srcFactor          = WGPUBlendFactor_One;
+  blend_alpha.dstFactor          = WGPUBlendFactor_OneMinusSrcAlpha;
+
+  WGPUBlendState blend = {};
+  blend.color          = blend_color;
+  blend.alpha          = blend_alpha;
+
+  WGPUColorTargetState color_target = {};
+  color_target.format               = m_surface_format;
+  color_target.blend                = &blend;
+  color_target.writeMask            = WGPUColorWriteMask_All;
+
+  WGPUFragmentState fragment = {};
+  fragment.module            = shader;
+  fragment.entryPoint        = {"fs_main", WGPU_STRLEN};
+  fragment.targetCount       = 1;
+  fragment.targets           = &color_target;
+
+  WGPUDepthStencilState depth = {};
+  depth.format                = WGPUTextureFormat_Depth24Plus;
+  depth.depthWriteEnabled     = WGPUOptionalBool_False;
+  depth.depthCompare          = WGPUCompareFunction_LessEqual;
+
+  WGPURenderPipelineDescriptor pipeline_desc = {};
+  pipeline_desc.layout                       = pipeline_layout;
+  pipeline_desc.vertex.module                = shader;
+  pipeline_desc.vertex.entryPoint            = {"vs_main", WGPU_STRLEN};
+  pipeline_desc.vertex.bufferCount           = 0;
+  pipeline_desc.fragment                     = &fragment;
+  pipeline_desc.primitive.topology           = WGPUPrimitiveTopology_TriangleList;
+  pipeline_desc.primitive.frontFace          = WGPUFrontFace_CCW;
+  pipeline_desc.primitive.cullMode           = WGPUCullMode_None;
+  pipeline_desc.depthStencil                 = &depth;
+  pipeline_desc.multisample.count            = 1;
+  pipeline_desc.multisample.mask             = ~0u;
+
+  m_atm_pipeline = wgpuDeviceCreateRenderPipeline(m_device, &pipeline_desc);
+
+  wgpuPipelineLayoutRelease(pipeline_layout);
+  wgpuShaderModuleRelease(shader);
+
+  if (!m_atm_pipeline || !m_atm_uniform_buffer || !m_atm_bind_group || !m_atm_bind_group_layout)
+  {
+    error = "Failed to create atmosphere pipeline";
+    return false;
+  }
+  return true;
+}
+
+void Globe_renderer::draw_atmosphere_(WGPURenderPassEncoder pass, const glm::dmat4& view, const glm::dmat4& proj,
+                                      const glm::dvec3& eye, const glm::dvec3& sun)
+{
+  if (!m_atm_enabled || !m_atm_pipeline || !m_atm_bind_group || !m_atm_uniform_buffer)
+    return;
+
+  const glm::dmat4 inv_vp  = glm::inverse(proj * view);
+  const double     elen    = glm::length(eye);
+  const double     alt_m   = std::max(1.0, elen - geo::c_earth_radius);
+  const double     rp      = geo::c_earth_radius;
+  const double     ra      = rp + c_karman_line_m;
+  const glm::dvec3 planet  = -eye;
+  const float      inside  = (alt_m < c_karman_line_m) ? 1.0f : 0.0f;
+
+  Atm_uniforms u{};
+  fill_mvp_(u.inv_vp, inv_vp);
+  u.planet_rte[0] = static_cast<float>(planet.x);
+  u.planet_rte[1] = static_cast<float>(planet.y);
+  u.planet_rte[2] = static_cast<float>(planet.z);
+  u.planet_rte[3] = static_cast<float>(rp);
+  u.sun_dir[0]    = static_cast<float>(sun.x);
+  u.sun_dir[1]    = static_cast<float>(sun.y);
+  u.sun_dir[2]    = static_cast<float>(sun.z);
+  u.sun_dir[3]    = static_cast<float>(ra);
+  u.params[0]     = static_cast<float>(c_atm_scale_height_m);
+  u.params[1]     = 2.0f;
+  u.params[2]     = inside;
+  u.params[3]     = 0.0f;
+  wgpuQueueWriteBuffer(m_queue, m_atm_uniform_buffer, 0, &u, sizeof(u));
+
+  wgpuRenderPassEncoderSetPipeline(pass, m_atm_pipeline);
+  wgpuRenderPassEncoderSetBindGroup(pass, 0, m_atm_bind_group, 0, nullptr);
   wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
 }
 

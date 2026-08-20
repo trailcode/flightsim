@@ -468,14 +468,24 @@ int main(int argc, char** argv)
       if (ImGui::Checkbox("Skybox", &sky))
         renderer.set_sky_enabled(sky);
       if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("NASA star cubemap. Fades in from 20 km to the Karman line (100 km).");
+        ImGui::SetTooltip("NASA star cubemap. Fades in from 80 km to the Karman line (100 km).");
+
+      bool atm = renderer.atm_enabled();
+      if (ImGui::Checkbox("Atmosphere", &atm))
+        renderer.set_atm_enabled(atm);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "Raymarched Karman shell (Earth radius + 100 km). Inside: scattering sky. Outside: blue limb halo.");
 
       if (!sky)
         ImGui::BeginDisabled();
-      ImGui::Text("Stars %.0f%%  (20-100 km Karman)",
+      ImGui::Text("Stars %.0f%%  (80-100 km Karman)",
                   100.0f * globe::Globe_renderer::sky_space_factor(camera.range()));
       if (!sky)
         ImGui::EndDisabled();
+
+      ImGui::Text("%s Karman shell",
+                  globe::Globe_renderer::camera_inside_atmosphere(camera.range()) ? "Inside" : "Outside");
     }
 
     ImGui::Separator();
