@@ -8,6 +8,7 @@ Use this guide when editing **user-facing Markdown** in `docs/`, the root `READM
 | -------------------- | -------------------------------------------------------------------------------------- |
 | `README.md` (root)   | Project overview, build/run, scaffold                                                  |
 | `src/doc/`           | Developer module notes (stems match `src/`; overview `architecture.md` / **arch**)     |
+| `src/doc/plans/`     | Open technical plans (intent / gaps / next pass); not module reference                 |
 | `docs/code_style.md` | C++ style (in `src/` / `tests/`)                                                       |
 | `docs/doc_style.md`  | This file — Markdown / user docs style                                                 |
 | `agents/README.md`   | Agent / contributor index                                                              |

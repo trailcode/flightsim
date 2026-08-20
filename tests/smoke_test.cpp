@@ -24,6 +24,7 @@
 #include <fstream>
 #include <glm/glm.hpp>
 #include <iterator>
+#include <string>
 #include <thread>
 #include <unordered_set>
 #include <vector>
@@ -503,7 +504,7 @@ TEST(Tiles, LoadBasemapConfigMissingFileFails)
 TEST(Tiles, CachePinSurvivesEvict)
 {
   tiles::Http_client http;
-  tiles::Tile_cache  cache(http, 2);
+  tiles::Tile_cache  cache(http, 2, ":memory:");
 
   const tiles::Tile_key a{tiles::Tile_layer::Elevation, {1, 0, 0}};
   const tiles::Tile_key b{tiles::Tile_layer::Elevation, {1, 0, 1}};
@@ -532,6 +533,127 @@ TEST(Tiles, CachePinSurvivesEvict)
   EXPECT_FALSE(cache.contains(a));
 
   http.shutdown();
+}
+
+TEST(Tiles, StorePutGetRoundtrip)
+{
+  tiles::Tile_store store(":memory:");
+  const std::string url = "https://example.invalid/tile/1/2/3";
+  const std::vector<std::uint8_t> body{0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x02};
+
+  store.put(url, body);
+
+  bool                      done = false;
+  bool                      hit  = false;
+  std::vector<std::uint8_t> got;
+  store.get(url, [&](tiles::Tile_store_result r) {
+    done = true;
+    hit  = r.hit;
+    got  = std::move(r.body);
+  });
+
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (!done && std::chrono::steady_clock::now() < deadline)
+  {
+    store.poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+
+  EXPECT_TRUE(done);
+  EXPECT_TRUE(hit);
+  EXPECT_EQ(got, body);
+  store.shutdown();
+}
+
+TEST(Tiles, StoreCancelThenGet)
+{
+  tiles::Tile_store store(":memory:");
+  const std::string url = "https://example.invalid/tile/cancel/1";
+  const std::vector<std::uint8_t> body{0x01, 0x02, 0x03};
+
+  bool        first_done = false;
+  std::string first_err;
+  const std::uint64_t id = store.get(url, [&](tiles::Tile_store_result r) {
+    first_done = true;
+    first_err  = r.error;
+  });
+  store.cancel(id);
+
+  const auto cancel_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (!first_done && std::chrono::steady_clock::now() < cancel_deadline)
+  {
+    store.poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+
+  EXPECT_TRUE(first_done);
+  EXPECT_EQ(first_err, "cancelled");
+
+  store.put(url, body);
+
+  bool                      done = false;
+  bool                      hit  = false;
+  std::vector<std::uint8_t> got;
+  store.get(url, [&](tiles::Tile_store_result r) {
+    done = true;
+    hit  = r.hit;
+    got  = std::move(r.body);
+  });
+
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (!done && std::chrono::steady_clock::now() < deadline)
+  {
+    store.poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+
+  EXPECT_TRUE(done);
+  EXPECT_TRUE(hit);
+  EXPECT_EQ(got, body);
+  store.shutdown();
+}
+
+TEST(Tiles, StoreGetNotStarvedByPuts)
+{
+  tiles::Tile_store store(":memory:");
+  const std::string url = "https://example.invalid/tile/keep/1";
+  const std::vector<std::uint8_t> body{0x11, 0x22, 0x33};
+
+  store.put(url, body);
+
+  const auto put_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (store.stats().entries < 1 && std::chrono::steady_clock::now() < put_deadline)
+  {
+    store.poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+
+  ASSERT_GE(store.stats().entries, 1);
+
+  const std::vector<std::uint8_t> filler(4096, 0x7e);
+  for (int i = 0; i < 80; ++i)
+    store.put("https://example.invalid/tile/fill/" + std::to_string(i), filler);
+
+  bool                      done = false;
+  bool                      hit  = false;
+  std::vector<std::uint8_t> got;
+  store.get(url, [&](tiles::Tile_store_result r) {
+    done = true;
+    hit  = r.hit;
+    got  = std::move(r.body);
+  });
+
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (!done && std::chrono::steady_clock::now() < deadline)
+  {
+    store.poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+
+  EXPECT_TRUE(done);
+  EXPECT_TRUE(hit);
+  EXPECT_EQ(got, body);
+  store.shutdown();
 }
 
 TEST(Tiles, ElevationUrlAndMaxZ)

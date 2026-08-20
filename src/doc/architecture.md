@@ -29,9 +29,12 @@ flowchart TB
 
   Sel --> OBB[globe::Tile_obb / cull / SSE]
   Cache --> HTTP[tiles::Http_client]
+  Cache --> Store[tiles::Tile_store]
   Cache --> BM[data/basemaps.json]
   HTTP --> Native[WinHTTP + thread pool]
   HTTP --> Wasm[Web Workers + fetch]
+  Store --> Sqlite[SQLite native]
+  Store --> Caches[Cache Storage WASM]
 ```
 
 | Layer              | Role                                                    | Doc                                    |
@@ -41,7 +44,7 @@ flowchart TB
 | `geo` headers      | Sphere constants, geodetic<->ECEF, Web Mercator tiles   | [geo.md](geo.md)                       |
 | `globe_renderer.*` | LOD selection, OBBs, streaming draw                     | [globe_renderer.md](globe_renderer.md) |
 | tile / HTTP stack  | HTTP, cache, basemap, decode, mesh                      | see Module map below                   |
-| `data/`            | Runtime basemap catalog (`basemaps.json`)               | [basemap_config.md](basemap_config.md) |
+| `data/`            | Runtime basemap catalog (`basemaps.json`) + NASA star cubemap (`starmap/`) | [basemap_config.md](basemap_config.md), [globe_renderer.md](globe_renderer.md) |
 
 The older triangle `Renderer` in [`renderer.h`](../renderer.h) is unused by the globe path; the live renderer is `globe::Globe_renderer`.
 
@@ -60,6 +63,7 @@ Doc filenames match `src/` stems (same idea as EzyCad `src/doc/`). Flat layout: 
 | [`basemap_config.*`](../basemap_config.h)       | [basemap_config.md](basemap_config.md)   |
 | [`config_download.h`](../config_download.h)     | [config_download.md](config_download.md) |
 | [`http_client.*`](../http_client.h)             | [http_client.md](http_client.md)         |
+| [`tile_store.*`](../tile_store.h)               | [tile_store.md](tile_store.md)           |
 | [`tile_cache.*`](../tile_cache.h)               | [tile_cache.md](tile_cache.md)           |
 | [`decoder_imagery.*`](../decoder_imagery.h)     | [decoder_imagery.md](decoder_imagery.md) |
 | [`mesh_terrain.*`](../mesh_terrain.h)           | [mesh_terrain.md](mesh_terrain.md)       |
@@ -74,7 +78,7 @@ Owned by [`main.cpp`](../main.cpp) (native `while` / Emscripten main-loop stub):
 
 1. **Poll events** -- GLFW; ImGui NewFrame.
 2. **Camera input** -- LMB pan/arcball, RMB tilt/spin, scroll/MMB zoom; mesh pick at gesture start (skipped when ImGui wants the mouse).
-3. **ImGui panel** -- basemap, LoD / Elevation LoD multipliers, worker threads, debug toggles, stats.
+3. **ImGui** -- **flightsim** (basemap, LoD / Elevation LoD, sun, skybox, atmosphere, debug, camera stats) and **cache** (property table, disk cache, workers, GPU uploads).
 4. **`Globe_renderer::update(cam)`** -- advance HTTP/cache, select visible tiles, apply CPU-job completions, upload GPU meshes/textures, tighten near/far.
 5. **Begin WebGPU render pass** (clear color + depth) -> **`Globe_renderer::draw`** -> ImGui draw data -> submit (and present on native).
 
@@ -85,7 +89,7 @@ GPU and ImGui work stay on the thread that calls `Http_client::poll()` (the rend
 | Stage         | Docs                                                                                                              | What happens                                                          |
 | ------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | Select        | [tile_selector.md](tile_selector.md) + [tile_obb.md](tile_obb.md)                                                 | Horizon -> frustum (height-range OBB) -> imagery SSE on horizontal footprint |
-| Fetch / cache | [tile_cache.md](tile_cache.md) + [http_client.md](http_client.md)                                                 | Ready imagery/elevation or ancestor fallback; Esri no-data JPEG -> Failed |
+| Fetch / cache | [tile_cache.md](tile_cache.md) + [tile_store.md](tile_store.md) + [http_client.md](http_client.md) | RAM, then disk (SQLite / Cache Storage; skipped when **Disk cache** is off), then HTTP; Esri no-data JPEG -> Failed |
 | Decode / mesh | [job_cpu.md](job_cpu.md) + [decoder_imagery.md](decoder_imagery.md) + [mesh_terrain.md](mesh_terrain.md) + [lerc_decoder.md](lerc_decoder.md) | JPEG/LERC decode and ECEF mesh on CPU workers; render thread uploads |
 | GPU           | [globe_renderer.md](globe_renderer.md)                                                                            | Upload, sRGB-aware textures, draw, near/far from OBBs                 |
 
@@ -107,6 +111,7 @@ See [geo.md](geo.md). Meshes sample Terrain3D heights when the elevation tile is
 | WebGPU         | wgpu-native or Dawn (CMake)         | emdawnwebgpu                                           |
 | Window / input | GLFW (NuGet on MSVC)                | contrib.glfw3 / Emscripten GLFW                        |
 | Tile HTTP      | WinHTTP + threads                   | Workers + `fetch` (page Referer; no custom User-Agent) |
+| Tile disk      | SQLite `%LOCALAPPDATA%\flightsim`   | Cache Storage (`flightsim-tiles`)                      |
 | Basemaps file  | Copied next to the exe              | `--preload-file`                                       |
 | Tests          | `flightsim_tests` (Google Test)     | Not built                                              |
 | Present        | `wgpuSurfacePresent`                | Browser compositor                                     |
@@ -120,3 +125,4 @@ Native smoke tests live in [`tests/smoke_test.cpp`](../../tests/smoke_test.cpp) 
 - User build/run and controls: [README.md](../../README.md)
 - C++ style: [docs/code_style.md](../../docs/code_style.md)
 - Tile download concurrency: [agents/conventions/tile-download.md](../../agents/conventions/tile-download.md)
+- Technical plans: [plans/](plans/)

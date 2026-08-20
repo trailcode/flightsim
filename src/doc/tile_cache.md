@@ -1,6 +1,6 @@
 # `tiles::Tile_cache`
 
-Developer reference for the CPU-side tile store: request imagery and elevation, keep Ready bytes, fall back to coarser ancestors, evict by frame stamp, cancel stale downloads. API: [`tile_cache.h`](../tile_cache.h), [`tile_cache.cpp`](../tile_cache.cpp).
+Developer reference for the CPU-side tile store: request imagery and elevation, keep Ready bytes, fall back to coarser ancestors, evict by frame stamp, cancel stale downloads. Persistent bodies live in [`tile_store.md`](tile_store.md). API: [`tile_cache.h`](../tile_cache.h), [`tile_cache.cpp`](../tile_cache.cpp).
 
 Maintainers: update this file when cache keys, fallback, eviction, or basemap switch behavior change (see [agents/conventions/token-lean.md](../../agents/conventions/token-lean.md#developer-docs-in-srcdoc)). Overview: [architecture.md](architecture.md).
 
@@ -8,7 +8,7 @@ Maintainers: update this file when cache keys, fallback, eviction, or basemap sw
 
 - `Tile_key` -- `Tile_layer` (`Imagery` | `Elevation`) + `geo::Tile_id`
 - `Tile_status` -- `Missing` -> `Loading` -> `Ready` | `Failed`
-- `Tile_data` -- status, `last_used`, `http_id`, `bytes`, `pin_count`; Elevation `decoded_elev` (shared_ptr) / pending / failed; Imagery `decoded_img` / pending / failed. Decode runs on `Job_cpu`.
+- `Tile_data` -- status, `last_used`, `store_id`, `http_id`, `bytes`, `pin_count`; Elevation `decoded_elev` (shared_ptr) / pending / failed; Imagery `decoded_img` / pending / failed. Decode runs on `Job_cpu`.
 
 ## Render lookup
 
@@ -26,12 +26,14 @@ Esri World Imagery often returns HTTP 200 with a gray JPEG ("Map data not yet av
 
 ## Frame stamp / eviction / cancel
 
-- `poll()` increments `m_frame`, drains `Http_client` completions, then `Job_cpu::poll()`.
+- `poll()` increments `m_frame`, drains `Tile_store` then `Http_client` completions, then `Job_cpu::poll()`.
+- `request` on a RAM miss starts a store `get` (status `Loading`) when **Disk cache** is on. A hit becomes Ready (and decode); a miss starts HTTP. HTTP 200 (not no-data) `put`s the body. When Disk cache is off, RAM misses go straight to HTTP and bodies are not written; existing store files stay. `on_store_` / `on_http_` ignore completions whose id does not match the current in-flight id (stale after cancel + re-request). A Loading entry with no store or HTTP id is treated as stalled and restarted.
 - Successful use calls `touch_` -> `last_used = m_frame`.
 - `pin` / `unpin` -- refcount on an entry so LRU will not drop it (`pin` is a no-op if the key is not in the map).
 - Over capacity -> evict oldest `last_used` first (Ready/Failed; Loading cancelled as needed). Entries with `pin_count > 0` are skipped, so a GPU-pinned Elevation grid stays while newer unpinned tiles are dropped instead. If every other entry is pinned or decode-pending, the newly inserted key is the victim and the map stays at capacity.
 - After the visible set is touched: `cancel_unneeded_downloads()` cancels Loading entries not used this frame.
 - `Failed` stays failed until eviction, clear, or basemap switch (no per-frame refetch).
+- Hit/miss tallies (Rasters = Imagery, Elevation): **RAM hit** when `request` finds a Ready tile not yet touched this frame; **RAM miss** when a new disk or HTTP fetch starts. **Disk hit/miss** from `on_store_` (skipped when Disk cache is off). Frame counters reset in `poll`. Session totals accumulate only while ImGui **Total** is on (`set_tally_totals_enabled`); toggling resets them.
 
 ## Basemaps
 
@@ -41,7 +43,7 @@ Esri World Imagery often returns HTTP 200 with a gray JPEG ("Map data not yet av
 
 ## Related
 
-- [http_client.md](http_client.md), [basemap_config.md](basemap_config.md)
+- [http_client.md](http_client.md), [tile_store.md](tile_store.md), [basemap_config.md](basemap_config.md)
 - [globe_renderer.md](globe_renderer.md) -- owner; capacity 4096
 - [geo.md](geo.md) -- ancestor UV helpers
 - [job_cpu.md](job_cpu.md) -- decode off the render thread

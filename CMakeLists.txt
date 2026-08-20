@@ -61,6 +61,39 @@ if(TARGET Lerc)
   target_compile_definitions(Lerc PUBLIC LERC_STATIC)
 endif()
 
+# SQLite amalgamation (native persistent tile cache). WASM uses Cache Storage instead.
+if(NOT EMSCRIPTEN_BUILD)
+  FetchContent_Declare(
+    sqlite_amalgamation
+    URL https://www.sqlite.org/2026/sqlite-amalgamation-3530400.zip
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE
+  )
+  # 3.28+ MakeAvailable populates URL zips with no CMakeLists.txt.
+  if(CMAKE_VERSION VERSION_GREATER_EQUAL "3.28")
+    FetchContent_MakeAvailable(sqlite_amalgamation)
+  else()
+    FetchContent_GetProperties(sqlite_amalgamation)
+    if(NOT sqlite_amalgamation_POPULATED)
+      FetchContent_Populate(sqlite_amalgamation)
+    endif()
+  endif()
+  add_library(sqlite3 STATIC "${sqlite_amalgamation_SOURCE_DIR}/sqlite3.c")
+  target_include_directories(sqlite3 PUBLIC "${sqlite_amalgamation_SOURCE_DIR}")
+  target_compile_definitions(sqlite3 PRIVATE
+    SQLITE_THREADSAFE=1
+    SQLITE_OMIT_LOAD_EXTENSION
+    SQLITE_DQS=0
+    SQLITE_DEFAULT_MEMSTATUS=0)
+  if(MSVC)
+    target_compile_options(sqlite3 PRIVATE /W0)
+  else()
+    target_compile_options(sqlite3 PRIVATE -w)
+  endif()
+  set_target_properties(sqlite3 PROPERTIES
+    C_STANDARD 99
+    POSITION_INDEPENDENT_CODE ON)
+endif()
+
 set(IMGUI_SRCS
   third_party/imgui/imgui.cpp
   third_party/imgui/imgui_draw.cpp
@@ -163,6 +196,7 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Emscripten")
     # list entries down to a single flag (leaving both paths glued to it, which broke em++'s parser).
     "--preload-file=${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf@/DroidSans.ttf"
     "--preload-file=${CMAKE_SOURCE_DIR}/data/basemaps.json@/basemaps.json"
+    "--preload-file=${CMAKE_SOURCE_DIR}/data/starmap@/starmap"
     "--shell-file" "${CMAKE_SOURCE_DIR}/web/shell.html"
   )
 
@@ -204,7 +238,7 @@ else()
   target_compile_definitions(${PROJECT_NAME}_lib PUBLIC ${APP_COMPILE_DEFS})
   target_sources(${PROJECT_NAME}_lib PRIVATE ${FLIGHTSIM_SRC_H})
   set_source_files_properties(${FLIGHTSIM_SRC_H} PROPERTIES HEADER_FILE_ONLY TRUE)
-  target_link_libraries(${PROJECT_NAME}_lib PUBLIC webgpu Lerc)
+  target_link_libraries(${PROJECT_NAME}_lib PUBLIC webgpu Lerc sqlite3)
 
   add_executable(${PROJECT_NAME} ${FLIGHTSIM_SRC_MAIN})
   target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_lib)
@@ -242,13 +276,17 @@ else()
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       ${CMAKE_SOURCE_DIR}/data/basemaps.json
       $<TARGET_FILE_DIR:${PROJECT_NAME}>/basemaps.json
-    COMMENT "Copying DroidSans.ttf and basemaps.json for native run")
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      ${CMAKE_SOURCE_DIR}/data/starmap
+      $<TARGET_FILE_DIR:${PROJECT_NAME}>/starmap
+    COMMENT "Copying DroidSans.ttf, basemaps.json, and starmap cube faces for native run")
 
   if(MSVC_VERSION AND NOT CMAKE_TOOLCHAIN_FILE)
     set(_runtime_dlls
       ${BINARY_DIR}/thirdParty/glfw.${GLFW_VERSION}/build/native/bin/dynamic/v142/x64/glfw3.dll)
     set(_font_file ${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf)
     set(_basemaps_file ${CMAKE_SOURCE_DIR}/data/basemaps.json)
+    set(_starmap_dir ${CMAKE_SOURCE_DIR}/data/starmap)
     foreach(_dll ${_runtime_dlls})
       foreach(_cfg Release RelWithDebInfo MinSizeRel Debug)
         if(EXISTS "${_dll}")
@@ -262,6 +300,9 @@ else()
       endif()
       if(EXISTS "${_basemaps_file}")
         file(COPY "${_basemaps_file}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/${_cfg}")
+      endif()
+      if(EXISTS "${_starmap_dir}")
+        file(COPY "${_starmap_dir}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/${_cfg}")
       endif()
     endforeach()
   endif()

@@ -3,6 +3,7 @@
 #include "web_mercator.h"
 #include "basemap_config.h"
 #include "http_client.h"
+#include "tile_store.h"
 #include "lerc_decoder.h"
 #include "decoder_imagery.h"
 #include "job_cpu.h"
@@ -57,6 +58,7 @@ struct Tile_data
 {
   Tile_status               status    = Tile_status::Missing;
   std::uint64_t             last_used = 0; // access stamp (older = smaller); see Tile_cache::touch_
+  std::uint64_t             store_id  = 0; // Tile_store get id while Loading from disk
   std::uint64_t             http_id   = 0; // Http_client request id while Loading
   std::vector<std::uint8_t> bytes;
   // Elevation: decoded height grid (shared so mesh jobs can keep it after eviction).
@@ -81,22 +83,44 @@ struct Tile_render_source
   bool              is_fallback = false;
 };
 
+struct Tile_layer_tally
+{
+  std::uint64_t ram_hits    = 0;
+  std::uint64_t ram_misses  = 0;
+  std::uint64_t disk_hits   = 0;
+  std::uint64_t disk_misses = 0;
+};
+
 struct Tile_cache_stats
 {
-  int         capacity    = 0;
-  int         entries     = 0;
-  int         ready       = 0;
-  int         loading     = 0;
-  int         failed      = 0;
-  std::size_t ready_bytes = 0;
+  int           capacity      = 0;
+  int           entries       = 0;
+  int           ready         = 0;
+  int           loading       = 0;
+  int           failed        = 0;
+  std::size_t   ready_bytes   = 0;
+  std::uint64_t store_bytes   = 0;
+  int           store_entries = 0;
+  Tile_layer_tally imagery;
+  Tile_layer_tally elevation;
+  Tile_layer_tally imagery_frame;
+  Tile_layer_tally elevation_frame;
 };
 
 class Tile_cache
 {
  public:
-  explicit Tile_cache(Http_client& http, std::size_t capacity = 256);
+  // store_path empty: platform default. ":memory:" is an in-process SQLite DB (tests).
+  explicit Tile_cache(Http_client& http, std::size_t capacity = 256, std::string store_path = {});
 
   void               set_capacity(std::size_t capacity);
+  // When false, RAM misses go straight to HTTP and successful bodies are not written to disk.
+  // Existing store files are left in place. Default true.
+  void               set_disk_cache_enabled(bool enabled) { m_disk_cache_enabled = enabled; }
+  bool               disk_cache_enabled() const { return m_disk_cache_enabled; }
+  // When true, accumulate session RAM/disk hit-miss. Toggling resets the totals. Default false.
+  void               set_tally_totals_enabled(bool enabled);
+  bool               tally_totals_enabled() const { return m_tally_totals; }
   // Sets the selectable basemap list (see data/basemaps.json). Index 0 becomes current.
   void               set_basemap_catalog(std::vector<Basemap_def> catalog);
   // Switches the imagery source by catalog index; drops cached Imagery entries so stale-provider
@@ -120,10 +144,10 @@ class Tile_cache
   void               unpin(const Tile_key& key);
   bool               contains(const Tile_key& key) const;
   int                pin_count(const Tile_key& key) const;
-  void               poll(); // Frame stamp, HTTP completions, then CPU decode/mesh jobs.
+  void               poll(); // Frame stamp, store, HTTP completions, then CPU decode/mesh jobs.
   // After visible tiles are touched: cancel Loading downloads not used this frame.
   void               cancel_unneeded_downloads();
-  void               clear(); // Drop all entries; cancels in-flight / queued HTTP and CPU jobs.
+  void               clear(); // Drop RAM entries; cancels in-flight store/HTTP/CPU jobs. Disk store is kept.
   Job_cpu&           cpu_jobs() { return m_jobs; }
   Tile_cache_stats   stats() const;
   std::size_t        capacity() const { return m_capacity; }
@@ -135,20 +159,32 @@ class Tile_cache
  private:
   void       touch_(Tile_data& data);
   void       evict_();
-  void       cancel_http_(Tile_data& data);
+  void       cancel_loads_(Tile_data& data);
+  void       start_http_(const Tile_key& key, Tile_data& data);
+  void       apply_ready_bytes_(const Tile_key& key, Tile_data& data, std::vector<std::uint8_t> body, bool persist);
+  void       on_store_(Tile_key key, Tile_store_result result);
   void       on_http_(Tile_key key, Http_response resp);
   void       kick_decode_(const Tile_key& key);
   Tile_data* peek_ready_(const Tile_key& key);
   bool       imagery_decoded_(const Tile_data& d) const;
   bool       elevation_decoded_(const Tile_data& d) const;
+  void       add_ram_(Tile_layer layer, bool hit);
+  void       add_disk_(Tile_layer layer, bool hit);
+  Tile_layer_tally& tally_(Tile_layer layer);
+  Tile_layer_tally& tally_frame_(Tile_layer layer);
 
   Http_client&                                           m_http;
+  Tile_store                                             m_store;
   std::size_t                                            m_capacity;
-  std::uint64_t                                          m_frame         = 1;
+  bool                                                   m_disk_cache_enabled = true;
+  bool                                                   m_tally_totals       = false;
+  std::uint64_t                                          m_frame              = 1;
   std::vector<Basemap_def>                               m_catalog;
   int                                                    m_basemap_index = 0;
   std::unordered_map<Tile_key, Tile_data, Tile_key_hash> m_map;
   Job_cpu                                                m_jobs{c_default_cpu_workers};
+  Tile_layer_tally                                       m_tally[2];
+  Tile_layer_tally                                       m_tally_frame[2];
 };
 
 // Esri WorldElevation3D/Terrain3D advertised LODs are 0..16. Requesting finer z 404s;

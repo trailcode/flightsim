@@ -9,16 +9,17 @@ Maintainers: update this file when update/draw, GPU tile lifetime, or near/far p
 | Concern      | Behavior                                                                                          |
 | ------------ | ------------------------------------------------------------------------------------------------- |
 | Selection    | Calls `select_tiles` each update (unless **Lock tile set**)                                       |
-| Cache / HTTP | `tiles::Tile_cache` over `tiles::Http_client` (capacity 4096; Imagery + Elevation)                |
+| Cache / HTTP | `tiles::Tile_cache` over `tiles::Tile_store` + `tiles::Http_client` (RAM 4096; Imagery + Elevation) |
 | GPU tiles    | Per-id mesh, texture, UBO, bind group; LRU keep-alive around the view (see below)                 |
 | Color        | `tile_texture_format_()` -- sRGB texture iff swapchain is sRGB                                    |
 | Near / far   | OBB depths, near capped by altitude (close-up must not clip)                                      |
-| Lighting     | **Sun angle** about Earth's axis; Lambert from smooth vertex normals (stitched across tile edges) |
+| Lighting     | **Sun offset** about Earth's axis relative to camera longitude; Lambert from smooth vertex normals (stitched across tile edges) |
+| Sky          | NASA cubemap above the Karman fade (80-100 km); scattering sky / limb inside the 100 km shell     |
 | Debug        | Draw tile OBBs; wireframe tile meshes; lock frustum; faint Earth sphere while locked              |
 
 `evict_invisible_` keeps GPU tiles that just left the frustum: cap is `max(128, visible*2)` up to 512, plus ancestor meshes that cover selected tiles not yet drawable. Draw uses `m_draw` from `gpu_draw_ids` (ready selected tiles, or an ancestor mesh for holes; a fallback parent suppresses its selected children so they do not overlap). When **Apply elevation** is on, a GPU tile still at sea level is treated as a hole when an ancestor mesh exists, so zoom-in keeps the parent terrain until elevation (exact or cache-fallback) is applied. When it is off, meshes are sea-level sphere grids (`build_mesh_terrain` with a null height tile) and Elevation HTTP is not requested. `rebuild_tile_` is limited to `max_gpu_uploads_per_frame` (default 16, ImGui **GPU uploads / frame**) calls per `update`: missing tiles first, then imagery/elevation upgrades; the rest wait until the next frame.
 
-Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU tile count, mesh res range, near/far.
+Stats (`Globe_stats`) feed the ImGui **flightsim** and **cache** panes: LOD range, cull counts, RAM/disk cache, Rasters/Elevation frame hit-miss (and totals when **Total** is on), GPU tile count, mesh res range, near/far.
 
 ## `update(cam)`
 
@@ -39,19 +40,31 @@ Stats (`Globe_stats`) feed the ImGui panel: LOD range, cull counts, cache, GPU t
 
 ## `draw(pass, cam, aspect)`
 
-Relative-to-eye look-at; optional ghost Earth sphere when **Lock tile set** is on (drawn first, very transparent); `m_draw` (not raw `m_visible`) so ancestor GPU tiles fill holes until children exist; per-tile MVP and imagery UV rect (`tile_uv_rect_in_ancestor` vs `imagery_source`) in the UBO so ancestor textures line up the frame the texture is bound; **Wireframe tiles** swaps the triangle pipeline for a line-list grid; optional OBB / lock-frustum line overlays after the globe; while RMB tilt or MMB zoom has a grab pivot, a yellow Phong-shaded pick marker (7px screen-space radius, depth-tested) at that point.
+Relative-to-eye look-at; optional NASA sky cubemap (fullscreen triangle, depth write off) then optional ghost Earth sphere when **Lock tile set** is on (very transparent); `m_draw` (not raw `m_visible`) so ancestor GPU tiles fill holes until children exist; per-tile MVP and imagery UV rect (`tile_uv_rect_in_ancestor` vs `imagery_source`) in the UBO so ancestor textures line up the frame the texture is bound; **Wireframe tiles** swaps the triangle pipeline for a line-list grid; optional Karman-shell atmosphere (fullscreen raymarch, blended, depth test vs tiles); optional OBB / lock-frustum line overlays after the globe; while RMB tilt or MMB zoom has a grab pivot, a yellow Phong-shaded pick marker (7px screen-space radius, depth-tested) at that point.
 
 ## Public knobs (from `main`)
 
-`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_apply_elevation`, `set_elevation_lod_multiplier`, `set_sun_angle_deg`, `set_max_concurrent_downloads`, `set_max_gpu_uploads_per_frame`, `set_debug_draw_obbs`, `set_debug_wireframe`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
+`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_apply_elevation`, `set_disk_cache_enabled`, `set_tally_totals_enabled`, `set_elevation_lod_multiplier`, `set_sun_offset_deg`, `set_sky_enabled`, `set_atm_enabled`, `sky_space_factor`, `set_max_concurrent_downloads`, `set_max_gpu_uploads_per_frame`, `set_debug_draw_obbs`, `set_debug_wireframe`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
 
-**GPU uploads / frame** (default 16, range 1-64): max `rebuild_tile_` calls per `update` (new meshes/textures). Lower steadies frame time; higher fills holes faster after pan/zoom.
+**GPU uploads / frame** (default 16, range 1-64, **cache** pane): max `rebuild_tile_` calls per `update` (new meshes/textures). Lower steadies frame time; higher fills holes faster after pan/zoom.
 
 **Apply elevation** (default on): Terrain3D heights on tile meshes. Off builds sphere meshes and does not fetch Elevation tiles.
 
+**Disk cache** (default on, **cache** pane): SQLite / Cache Storage `get` before HTTP and `put` of successful bodies. Off uses RAM then HTTP only; existing store files are kept.
+
+**Total** (default off, **cache** pane): accumulate Rasters/Elevation RAM and disk hit-miss until unchecked. Toggling resets the totals.
+
+**Hide RAM** (default off, **cache** pane): hide RAM working-set and RAM hit/miss rows. Disk rows stay.
+
 **Elevation LoD multiplier** (default 0.5): elevation zoom **and mesh tessellation** relative to the imagery tile. `1.0` requests the same z (still capped at 16) with 16 quads per edge; `0.5` / `0.25` drop one / two zoom levels and halve / quarter the grid (min 4). Disabled in the UI while Apply elevation is off.
 
-**Sun angle** (default 330 deg): directional light rotating about Earth's +Z. 0 deg is ECEF +X (lon 0). Terrain normals are area-weighted averages of connected triangles, including neighbor tiles and coarser parent fallbacks; they update when that set changes.
+**Sun offset** (default 0 deg): directional light rotating about Earth's +Z, azimuth = camera ECEF longitude + offset. 0 deg keeps the sun behind the camera (same longitude). Terrain normals are area-weighted averages of connected triangles, including neighbor tiles and coarser parent fallbacks; they update when that set changes. The same direction drives the sky sun disk.
+
+**Skybox** (default on): NASA cubemap under [`data/starmap/`](../../data/starmap/) fades in from 80 km to the FAI Karman line at 100 km. Missing faces leave black. Off leaves the pass clear color (black).
+
+**Atmosphere** (default on): raymarched Karman shell (WGS84 mean radius + 100 km). Same idea as O'Neil (GPU Gems 2): camera inside the shell gets a scattering sky; camera outside gets the blue limb on rays that miss the planet. Density is `exp(-h / 8.5 km)`. The sun-offset light also shadows the night side. A mesh halo is not used -- from orbit the 100 km shell is thinner than a coarse sphere's facets.
+
+Credit: NASA/GSFC SVS; Gaia DR2 ESA/Gaia/DPAC. Source: https://svs.gsfc.nasa.gov/4851/
 
 Tile OBBs start as sea-level footprints with ENU-Z padded by a height range (decoded ancestor Elevation, else Terrain3D -500..9000 m) while **Apply elevation** is on, then are refit to each GPU mesh on build/rebuild. Imagery SSE stays on the horizontal footprint. Near is `min(OBB support along the look direction, 2% of altitude)` so a tilted camera does not clip a tile face that sits closer than any corner (including mid-screen ridges whose Euclidean closest point is behind the camera). Back-face cull is off so a camera under the mesh still draws.
 
@@ -60,3 +73,4 @@ Tile OBBs start as sea-level footprints with ENU-Z padded by a height range (dec
 - [tile_selector.md](tile_selector.md), [tile_obb.md](tile_obb.md)
 - [tile_cache.md](tile_cache.md), [decoder_imagery.md](decoder_imagery.md), [mesh_terrain.md](mesh_terrain.md), [lerc_decoder.md](lerc_decoder.md)
 - [main.md](main.md)
+- Future atmosphere work: [plans/atmosphere.md](plans/atmosphere.md)

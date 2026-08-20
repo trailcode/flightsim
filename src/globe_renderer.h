@@ -35,10 +35,16 @@ struct Globe_stats
   int         cache_ready       = 0;
   int         cache_loading     = 0;
   int         cache_failed      = 0;
+  int         store_entries     = 0;
   int         gpu_tiles         = 0;
   int         mesh_res_min      = 0;
   int         mesh_res_max      = 0;
   std::size_t cache_ready_bytes = 0;
+  std::uint64_t store_bytes     = 0;
+  tiles::Tile_layer_tally cache_imagery;
+  tiles::Tile_layer_tally cache_elevation;
+  tiles::Tile_layer_tally cache_imagery_frame;
+  tiles::Tile_layer_tally cache_elevation_frame;
 };
 
 // Draw set for a selected list: GPU-ready selected tiles, plus ancestor meshes that cover holes.
@@ -50,6 +56,25 @@ std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>& selected
 constexpr int c_min_gpu_uploads_per_frame     = 1;
 constexpr int c_max_gpu_uploads_per_frame     = 64;
 constexpr int c_default_gpu_uploads_per_frame = 16;
+
+enum class Sky_theme
+{
+  Space = 0,
+  Night,
+  Dusk,
+  Day,
+};
+
+constexpr int c_sky_theme_count = 4;
+
+// Exponential atmosphere scale height (~8.5 km). Most mass sits below ~30 km.
+constexpr double c_atm_scale_height_m = 8500.0;
+// Lower stratosphere: zenith sky is still blue (daytime scattering).
+constexpr double c_atm_scatter_alt_m = 20000.0;
+// FAI / ISO Karman line: conventional edge of space; remaining air column is negligible.
+constexpr double c_karman_line_m = 100000.0;
+// Stars fade in over this last slice of the Karman shell.
+constexpr double c_sky_star_fade_start_m = 80000.0;
 
 class Globe_renderer
 {
@@ -66,8 +91,21 @@ class Globe_renderer
   void set_lock_tile_set(bool locked);
   void set_lod_multiplier(float m) { m_lod_multiplier = m; }
   void set_apply_elevation(bool enabled) { m_apply_elevation = enabled; }
+  void set_disk_cache_enabled(bool enabled) { m_imagery.set_disk_cache_enabled(enabled); }
+  void set_tally_totals_enabled(bool enabled) { m_imagery.set_tally_totals_enabled(enabled); }
   void set_elevation_lod_multiplier(float m) { m_elevation_lod_multiplier = m; }
-  void set_sun_angle_deg(float deg) { m_sun_angle_deg = deg; }
+  void set_sun_offset_deg(float deg) { m_sun_offset_deg = deg; }
+  void set_sky_enabled(bool enabled) { m_sky_enabled = enabled; }
+  void set_atm_enabled(bool enabled) { m_atm_enabled = enabled; }
+  void set_sky_theme_a(int theme);
+  void set_sky_theme_b(int theme);
+  void set_sky_blend(float t);
+  static const char* sky_theme_name(int theme);
+  // 0 = inside the Karman shell, 1 = stars (100 km and above). Fades 80-100 km.
+  static float       sky_space_factor(double alt_m);
+  // Same altitude mix as sky_space_factor; cubemap weight when the NASA faces loaded.
+  static float       sky_starmap_factor(double alt_m);
+  static bool        camera_inside_atmosphere(double alt_m);
   void set_debug_wireframe(bool enabled) { m_debug_wireframe = enabled; }
   void set_max_concurrent_downloads(unsigned n) { m_http.set_max_concurrent_downloads(n); }
   void set_max_gpu_uploads_per_frame(int n);
@@ -88,8 +126,15 @@ class Globe_renderer
   bool     lock_tile_set() const { return m_lock_tile_set; }
   float    lod_multiplier() const { return m_lod_multiplier; }
   bool     apply_elevation() const { return m_apply_elevation; }
+  bool     disk_cache_enabled() const { return m_imagery.disk_cache_enabled(); }
+  bool     tally_totals_enabled() const { return m_imagery.tally_totals_enabled(); }
   float    elevation_lod_multiplier() const { return m_elevation_lod_multiplier; }
-  float    sun_angle_deg() const { return m_sun_angle_deg; }
+  float    sun_offset_deg() const { return m_sun_offset_deg; }
+  bool     sky_enabled() const { return m_sky_enabled; }
+  bool     atm_enabled() const { return m_atm_enabled; }
+  int      sky_theme_a() const { return m_sky_theme_a; }
+  int      sky_theme_b() const { return m_sky_theme_b; }
+  float    sky_blend() const { return m_sky_blend; }
   unsigned max_concurrent_downloads() const { return m_http.max_concurrent_downloads(); }
 
   void update(const camera::Globe_camera& cam);
@@ -158,6 +203,8 @@ class Globe_renderer
   bool        create_pipeline_(std::string& error);
   bool        create_obb_debug_pipelines_(std::string& error);
   bool        create_earth_sphere_pipeline_(std::string& error);
+  bool        create_sky_pipeline_(std::string& error);
+  bool        create_atm_pipeline_(std::string& error);
   WGPUTexture create_placeholder_texture_();
   void        evict_invisible_();
   void        build_draw_list_();
@@ -174,6 +221,9 @@ class Globe_renderer
   // Ghost sphere (very transparent) while Lock tile set is on -- orientation context for frozen tiles.
   void        draw_lock_earth_sphere_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
   void        draw_pick_marker_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
+  void        draw_sky_(WGPURenderPassEncoder pass, const glm::dmat4& view, const glm::dmat4& proj, const glm::dvec3& eye);
+  void        draw_atmosphere_(WGPURenderPassEncoder pass, const glm::dmat4& view, const glm::dmat4& proj,
+                               const glm::dvec3& eye, const glm::dvec3& sun);
   // Tighten near/far to the currently selected tile set (cheap: reuses OBBs already made for
   // culling, dot product per corner). Falls back to the altitude heuristic when nothing is visible.
   void        compute_near_far_(const camera::Globe_camera& cam);
@@ -204,6 +254,18 @@ class Globe_renderer
   // Unit-sphere mesh + alpha pipeline for Lock tile set ghost Earth (reuses OBB UBO/bind group).
   WGPURenderPipeline m_earth_pipeline{nullptr};
   WGPURenderPipeline m_pick_marker_pipeline{nullptr};
+  WGPURenderPipeline  m_sky_pipeline{nullptr};
+  WGPUBindGroupLayout m_sky_bind_group_layout{nullptr};
+  WGPUBuffer          m_sky_uniform_buffer{nullptr};
+  WGPUBindGroup       m_sky_bind_group{nullptr};
+  WGPURenderPipeline  m_atm_pipeline{nullptr};
+  WGPUBindGroupLayout m_atm_bind_group_layout{nullptr};
+  WGPUBuffer          m_atm_uniform_buffer{nullptr};
+  WGPUBindGroup       m_atm_bind_group{nullptr};
+  WGPUSampler         m_sky_sampler{nullptr};
+  WGPUTexture         m_sky_starmap_tex{nullptr};
+  WGPUTextureView     m_sky_starmap_view{nullptr};
+  bool                m_sky_starmap_ok = false;
   WGPUBindGroupLayout m_pick_bind_group_layout{nullptr};
   WGPUBuffer          m_pick_uniform_buffer{nullptr};
   WGPUBindGroup       m_pick_bind_group{nullptr};
@@ -234,7 +296,12 @@ class Globe_renderer
   float       m_lod_multiplier            = 1.0f;
   bool        m_apply_elevation           = true;
   float       m_elevation_lod_multiplier  = 0.5f;
-  float       m_sun_angle_deg             = 330.0f;
+  float       m_sun_offset_deg            = 0.0f;
+  bool        m_sky_enabled               = true;
+  bool        m_atm_enabled               = true;
+  int         m_sky_theme_a               = static_cast<int>(Sky_theme::Day);
+  int         m_sky_theme_b               = static_cast<int>(Sky_theme::Dusk);
+  float       m_sky_blend                 = 0.0f;
   int         m_max_gpu_uploads_per_frame = c_default_gpu_uploads_per_frame;
 
   bool m_debug_draw_obbs          = false;

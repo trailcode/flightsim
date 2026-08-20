@@ -19,6 +19,7 @@ Goal: give assistants **only what they need** for the task at hand. Full style g
 | Specific issue/PR              | One file under `drafts/issues/active/` or `drafts/prs/active/`                                                    |
 | User-facing Markdown style     | [docs/doc_style.md](../../docs/doc_style.md)                                                                      |
 | Architecture overview (`arch`) | [src/doc/architecture.md](../../src/doc/architecture.md) — then only the matching module page                     |
+| Open technical plan            | Matching file under [src/doc/plans/](../../src/doc/plans/) — then the module page for current behavior            |
 | Windows native CMake / MSBuild | [windows-build.md](windows-build.md) (VS 2026) + root [README.md](../../README.md)                               |
 | Build / run instructions       | Root [README.md](../../README.md)                                                                                 |
 
@@ -45,12 +46,19 @@ Module notes live under `src/doc/` (IDE folder `src\doc`; see root `CMakeLists.t
 | [src/doc/basemap_config.md](../../src/doc/basemap_config.md)   | `src/basemap_config.*`, `data/basemaps.json`                       |
 | [src/doc/config_download.md](../../src/doc/config_download.md) | `src/config_download.h`                                            |
 | [src/doc/http_client.md](../../src/doc/http_client.md)         | `src/http_client.*`                                                |
+| [src/doc/tile_store.md](../../src/doc/tile_store.md)           | `src/tile_store.*`                                                 |
 | [src/doc/tile_cache.md](../../src/doc/tile_cache.md)           | `src/tile_cache.*`                                                 |
 | [src/doc/decoder_imagery.md](../../src/doc/decoder_imagery.md) | `src/decoder_imagery.*`                                            |
 | [src/doc/mesh_terrain.md](../../src/doc/mesh_terrain.md)       | `src/mesh_terrain.*`                                               |
 | [src/doc/lerc_decoder.md](../../src/doc/lerc_decoder.md)       | `src/lerc_decoder.*`                                               |
 
 **On module changes:** read the matching `src/doc/<stem>.md` first. Update it in the same branch when you change public API, invariants, or developer usage patterns. Skip updates for internal-only refactors with no doc impact. Update [architecture.md](../../src/doc/architecture.md) when module boundaries or the frame/streaming pipeline change.
+
+## Technical plans in `src/doc/plans/`
+
+Open design and next-pass notes live under [src/doc/plans/](../../src/doc/plans/) (index: [README.md](../../src/doc/plans/README.md)). They are **not** the current-behavior module pages and **not** GitHub drafts (`agents/drafts/`).
+
+Read the matching plan when continuing that topic. Update it in the same change when the approach or remaining work shifts. Keep `src/doc/<stem>.md` as what the code does now.
 
 ## Cursor / IDE rules
 

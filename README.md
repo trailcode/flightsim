@@ -2,9 +2,9 @@
 
 ECEF globe viewer (Google Earth-like foundation for a flight simulator): **CMake**, **Dear ImGui**, **WebGPU**, **GLM**.
 
-Streams ArcGIS **World Imagery** onto a spherical Earth (WGS84 mean radius) with **Esri Terrain3D** elevation (LERC height tiles). Tile LOD uses a quadtree (horizon then frustum cull) and imagery SSE so tile texels aim to match screen pixels; the ImGui **LoD multiplier** sharpens or softens that target. The **Apply elevation** checkbox (on by default) drapes Terrain3D heights on tile meshes; when off, meshes stay on the WGS84 sphere and elevation tiles are not fetched. Elevation zoom and mesh tessellation follow the selected imagery tiles via **Elevation LoD multiplier** (default 0.5: one zoom coarser and half the quads per edge; 1.0 matches tile z with 16 quads/edge, still capped at the Terrain3D max of 16). **Sun angle** (0-360 deg) rotates a directional light around Earth's axis for terrain shading from smooth vertex normals (averaged across neighboring tiles). Missing fine tiles fall back to coarser ancestors already in the cache (UV remapped) until the desired level loads. Esri sometimes answers high zooms with a gray **Map data not yet available** JPEG (HTTP 200); those are treated as missing so the previous zoom stays on screen. The ImGui panel reports selection, **tile cache** (entries / ready / loading / failed / MB), GPU tile counts, and mesh resolution. Tile downloads run concurrently (native thread pool / WASM Web Workers); the ImGui **Worker threads** slider sets the pool size (default 8, range 1–32). **GPU uploads / frame** (default 16, range 1–64) caps how many new or upgraded tile meshes/textures are created on the GPU each frame. Debug **Wireframe tiles** draws each mesh as a grid. Camera uses surface-pick arcball, tilt/spin, and cursor-anchored zoom. Native Windows is the primary target.
+Streams ArcGIS **World Imagery** onto a spherical Earth (WGS84 mean radius) with **Esri Terrain3D** elevation (LERC height tiles). Tile LOD uses a quadtree (horizon then frustum cull) and imagery SSE so tile texels aim to match screen pixels; the ImGui **LoD multiplier** sharpens or softens that target. The **Apply elevation** checkbox (on by default) drapes Terrain3D heights on tile meshes; when off, meshes stay on the WGS84 sphere and elevation tiles are not fetched. Elevation zoom and mesh tessellation follow the selected imagery tiles via **Elevation LoD multiplier** (default 0.5: one zoom coarser and half the quads per edge; 1.0 matches tile z with 16 quads/edge, still capped at the Terrain3D max of 16). **Sun offset** (0-360 deg) is the directional light's azimuth relative to the camera longitude (0 = sun behind the camera) for terrain shading from smooth vertex normals (averaged across neighboring tiles). **Skybox** (on by default) fades a NASA Deep Star Maps 2020 cubemap (`data/starmap/`) in from 80 km to the Karman line at 100 km (credit NASA/GSFC SVS, Gaia DR2 ESA/Gaia/DPAC). **Atmosphere** (on by default) raymarches that 100 km shell: a scattering sky when the camera is inside, and a blue limb halo from orbit. Missing fine tiles fall back to coarser ancestors already in the cache (UV remapped) until the desired level loads. Esri sometimes answers high zooms with a gray **Map data not yet available** JPEG (HTTP 200); those are treated as missing so the previous zoom stays on screen. The ImGui **cache** pane uses a property table for RAM working set (entries / ready / loading / failed / MB), **Rasters** and **Elevation** hit-miss counts this frame, and disk-cache size. The **Total** checkbox (off by default) accumulates RAM and disk hit/miss from the moment it is checked. **Hide RAM** hides the RAM working-set and RAM hit/miss rows. The **Disk cache** checkbox (on by default) reads and writes persistent tile bodies (native SQLite under `%LOCALAPPDATA%\flightsim`, 2 GB LRU; WASM Cache Storage); when off, tiles come from RAM or the network only and existing disk files are kept. Tile downloads run concurrently (native thread pool / WASM Web Workers); the **cache** pane **Worker threads** slider sets the pool size (default 8, range 1–32). **GPU uploads / frame** (default 16, range 1–64) caps how many new or upgraded tile meshes/textures are created on the GPU each frame. The **flightsim** panel reports selection, GPU tile counts, and mesh resolution. Debug **Wireframe tiles** draws each mesh as a grid. Camera uses surface-pick arcball, tilt/spin, and cursor-anchored zoom. Native Windows is the primary target.
 
-NuGet supplies GLFW on MSVC; ImGui/GLM/stb are vendored under `third_party/`. WebGPU and Esri LERC come from FetchContent.
+NuGet supplies GLFW on MSVC; ImGui/GLM/stb are vendored under `third_party/`. WebGPU, Esri LERC, and SQLite (native tile disk) come from FetchContent.
 
 ## Controls
 
@@ -43,16 +43,17 @@ Attribution: Esri, Maxar, Earthstar Geographics, and the GIS User Community (Esr
 
 ## Tech stack
 
-| Piece | Location |
-|-------|----------|
-| Dear ImGui (+ GLFW/WebGPU backends) | `third_party/imgui/` (vendored copy) |
-| GLM | `third_party/glm/` |
-| stb_image | `third_party/stb/` |
-| GLFW (native) | NuGet via CMake (MSVC) |
-| WebGPU | FetchContent → WebGPU-distribution (`WGPU` default, optional `DAWN`) |
-| LERC | FetchContent → Esri/lerc |
-| HTTP | WinHTTP (native) / Web Workers + `fetch` (WASM) |
-| Google Test (native) | FetchContent → `flightsim_tests` |
+| Piece                     | Location                                                                   |
+| ------------------------- | -------------------------------------------------------------------------- |
+| Dear ImGui (+ GLFW/WebGPU backends) | `third_party/imgui/` (vendored copy)                             |
+| GLM                       | `third_party/glm/`                                                         |
+| stb_image                 | `third_party/stb/`                                                         |
+| GLFW (native)             | NuGet via CMake (MSVC)                                                     |
+| WebGPU                    | FetchContent → WebGPU-distribution (`WGPU` default, optional `DAWN`)       |
+| LERC                      | FetchContent → Esri/lerc                                                   |
+| SQLite (native tile disk) | FetchContent → sqlite amalgamation                                         |
+| HTTP                      | WinHTTP (native) / Web Workers + `fetch` (WASM)                            |
+| Google Test (native)      | FetchContent → `flightsim_tests`                                           |
 
 ### ImGui Emscripten HiDPI patch
 
@@ -135,11 +136,12 @@ Google Test is native-only (not built for Emscripten).
 ```
 agents/           AI/contributor conventions (style, docs, GitHub drafts)
 cmake/modules/    FindGLFW3 (native)
-data/             Runtime config (basemaps.json), staged/preloaded alongside the app
+data/             Runtime config (basemaps.json), NASA star cubemap (starmap/), staged/preloaded alongside the app
 docs/             C++ and Markdown style guides
 scripts/          format-src.*; check-nonascii-src.*
 src/              Flat C++ sources (globe, tiles, camera, geo) + src/doc/ module notes
 src/doc/          Developer module notes (named after src stems; overview `architecture.md` / `arch`)
+src/doc/plans/    Open technical plans (next-pass design; see that folder's README)
 tests/            Google Test (geo + smoke)
 third_party/      imgui, glm, stb
 web/shell.html    Emscripten HTML shell template (used via --shell-file)
