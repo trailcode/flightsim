@@ -23,12 +23,13 @@ Constants: `c_default_fovy_rad`, `c_min_camera_altitude_m` (3 m above sea level)
 
 ## Interaction
 
-| Input    | API                                            | Behavior                                                                   |
-| -------- | ---------------------------------------------- | -------------------------------------------------------------------------- |
-| LMB drag | `begin_arcball_at` / `arcball` / `end_arcball` | Pick once; rotate about Earth center so the grab tracks the cursor         |
-| RMB drag | `begin_tilt_at` / `tilt_drag` / `end_tilt`     | Pick once; vertical = tilt about screen R->L; horizontal = spin about pick |
-| Scroll   | `zoom_about`                                   | Scale about mesh/sphere point under cursor (fallback: along eye->target)   |
-| MMB drag | `begin_zoom_at` / `zoom_drag` / `end_zoom`     | Same pivot; amount from distance to press point                            |
+| Input             | API                                            | Behavior                                                                   |
+| ----------------- | ---------------------------------------------- | -------------------------------------------------------------------------- |
+| LMB drag          | `begin_arcball_at` / `arcball` / `end_arcball` | Pick once; rotate about Earth center so the grab tracks the cursor         |
+| Arrow keys (host) | same arcball APIs                              | Optional **Arrow keys pan**: opposite LMB drag from viewport center        |
+| RMB drag          | `begin_tilt_at` / `tilt_drag` / `end_tilt`     | Pick once; vertical = tilt about screen R->L; horizontal = spin about pick |
+| Scroll            | `zoom_about`                                   | Scale about mesh/sphere point under cursor (fallback: along eye->target)   |
+| MMB drag          | `begin_zoom_at` / `zoom_drag` / `end_zoom`     | Same pivot; amount from distance to press point                            |
 
 Picking (host `world_ray` -> `pick_terrain` on drawn GPU meshes, else `pick_sea_level`): at LMB press (`begin_arcball_at`), RMB press (`begin_tilt_at`), MMB press (`begin_zoom_at`), and each scroll tick (`zoom_about`). Camera-only `begin_tilt` / `begin_zoom` / `zoom` still use the sea-level sphere. LMB drag then intersects the grab-radius sphere (or a tangent plane if the eye is inside that sphere).
 

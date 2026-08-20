@@ -12,6 +12,7 @@
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_wgpu.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -214,11 +215,13 @@ int main(int argc, char** argv)
 
   camera::Globe_camera camera;
 
-  bool   show_demo        = false;
-  bool   hide_ram         = false;
-  bool   arcball_dragging = false;
-  bool   tilt_dragging    = false;
-  bool   zoom_dragging    = false;
+  bool   show_demo         = false;
+  bool   hide_ram          = false;
+  bool   arrow_keys_pan    = true;
+  bool   arcball_dragging  = false;
+  bool   tilt_dragging     = false;
+  bool   zoom_dragging     = false;
+  bool   key_arcball_active = false;
   ImVec2 arcball_prev{0.0f, 0.0f};
   ImVec2 tilt_prev{0.0f, 0.0f};
 
@@ -257,6 +260,11 @@ int main(int argc, char** argv)
       continue;
     }
 
+    if (!arrow_keys_pan)
+      io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    else
+      io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+
     ImGui_ImplWGPU_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
@@ -285,9 +293,10 @@ int main(int argc, char** argv)
           camera.begin_arcball_at(hit);
         else
           camera.begin_arcball();
-        arcball_dragging = true;
-        tilt_dragging    = false;
-        zoom_dragging    = false;
+        arcball_dragging    = true;
+        tilt_dragging       = false;
+        zoom_dragging       = false;
+        key_arcball_active  = false;
         camera.end_tilt();
         camera.end_zoom();
         arcball_prev = p;
@@ -380,10 +389,56 @@ int main(int argc, char** argv)
         camera.end_tilt();
       if (zoom_dragging)
         camera.end_zoom();
-      camera.end_arcball();
+      if (arcball_dragging)
+        camera.end_arcball();
       arcball_dragging = false;
       tilt_dragging    = false;
       zoom_dragging    = false;
+    }
+
+    // Arrow keys: opposite LMB drag (Up = drag down, Right = drag left), pivot at viewport center.
+    {
+      const bool keys_busy  = io.WantTextInput || ImGui::IsAnyItemActive();
+      const bool other_drag = arcball_dragging || tilt_dragging || zoom_dragging;
+      float      kx         = 0.0f;
+      float      ky         = 0.0f;
+      if (arrow_keys_pan && !keys_busy && !other_drag)
+      {
+        if (ImGui::IsKeyDown(ImGuiKey_LeftArrow))
+          kx += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_RightArrow))
+          kx -= 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_UpArrow))
+          ky += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_DownArrow))
+          ky -= 1.0f;
+      }
+
+      if (kx != 0.0f || ky != 0.0f)
+      {
+        const float vw = io.DisplaySize.x > 1.0f ? io.DisplaySize.x : 1.0f;
+        const float vh = io.DisplaySize.y > 1.0f ? io.DisplaySize.y : 1.0f;
+        const float cx = vw * 0.5f;
+        const float cy = vh * 0.5f;
+        if (!key_arcball_active)
+        {
+          glm::dvec3 hit;
+          if (pick_surface_(camera, renderer, cx, cy, vw, vh, hit))
+            camera.begin_arcball_at(hit);
+          else
+            camera.begin_arcball();
+          key_arcball_active = true;
+        }
+        const float mag  = std::sqrt(kx * kx + ky * ky);
+        const float dt   = io.DeltaTime > 0.0f ? io.DeltaTime : (1.0f / 60.0f);
+        const float step = 0.4f * vh * dt / mag;
+        camera.arcball(cx, cy, cx + kx * step, cy + ky * step, vw, vh);
+      }
+      else if (key_arcball_active)
+      {
+        camera.end_arcball();
+        key_arcball_active = false;
+      }
     }
 
     renderer.update(camera);
@@ -517,7 +572,11 @@ int main(int argc, char** argv)
     }
 
     ImGui::Separator();
-    ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom");
+    ImGui::Checkbox("Arrow keys pan", &arrow_keys_pan);
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip(
+          "When on, Up/Down/Left/Right pan like dragging the left mouse button the opposite way (viewport center).");
+    ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom  Arrows pan");
     if (const tiles::Basemap_def* basemap = renderer.current_basemap())
     {
       if (basemap->attribution_url.empty())

@@ -8,14 +8,15 @@ NuGet supplies GLFW on MSVC; ImGui/GLM/stb are vendored under `third_party/`. We
 
 ## Controls
 
-| Input    | Action                             |
-| -------- | ---------------------------------- |
-| LMB drag | Arcball about Earth center         |
-| RMB drag | Tilt / spin about picked terrain point |
-| Scroll   | Zoom about point under cursor      |
-| MMB drag | Zoom by distance from press point  |
+| Input      | Action                                      |
+| ---------- | ------------------------------------------- |
+| LMB drag   | Arcball about Earth center                  |
+| RMB drag   | Tilt / spin about picked terrain point      |
+| Scroll     | Zoom about point under cursor               |
+| MMB drag   | Zoom by distance from press point           |
+| Arrow keys | Pan opposite LMB drag (Up = drag down)      |
 
-Pan, tilt, and zoom pick the elevated mesh under the cursor when tiles are loaded (sea-level sphere otherwise). LMB/RMB/MMB: pick once at press. Scroll: pick at each wheel step. RMB vertical drag tilts about screen right-to-left through the pick; horizontal drag spins about the Earth-center->pick axis. While RMB tilt or MMB zoom dragging, a yellow Phong-shaded sphere (7px screen radius, depth-tested) marks that pivot.
+Pan, tilt, and zoom pick the elevated mesh under the cursor when tiles are loaded (sea-level sphere otherwise). LMB/RMB/MMB: pick once at press. Scroll: pick at each wheel step. RMB vertical drag tilts about screen right-to-left through the pick; horizontal drag spins about the Earth-center->pick axis. While RMB tilt or MMB zoom dragging, a yellow Phong-shaded sphere (7px screen radius, depth-tested) marks that pivot. With **Arrow keys pan** on, Up/Down/Left/Right apply the opposite arcball of an LMB drag in that direction (Up = drag down, Right = drag left), picking at the viewport center; uncheck it to use arrow keys for ImGui navigation instead.
 
 Zoom keeps the picked surface point fixed under the original cursor/press position when the ray hits the Earth.
 
