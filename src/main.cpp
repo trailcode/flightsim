@@ -441,6 +441,21 @@ int main(int argc, char** argv)
       }
     }
 
+    // Z/X: roll about Earth-center -> camera (Z = CW, X = CCW looking at Earth).
+    if (!io.WantTextInput && !ImGui::IsAnyItemActive())
+    {
+      float roll = 0.0f;
+      if (ImGui::IsKeyDown(ImGuiKey_Z))
+        roll += 1.0f;
+      if (ImGui::IsKeyDown(ImGuiKey_X))
+        roll -= 1.0f;
+      if (roll != 0.0f)
+      {
+        const float dt = io.DeltaTime > 0.0f ? io.DeltaTime : (1.0f / 60.0f);
+        camera.roll_about_radial(static_cast<double>(roll) * geo::c_pi * 0.5 * static_cast<double>(dt));
+      }
+    }
+
     renderer.update(camera);
 
     ImGui::Begin("flightsim");
@@ -576,7 +591,7 @@ int main(int argc, char** argv)
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip(
           "When on, Up/Down/Left/Right pan like dragging the left mouse button the opposite way (viewport center).");
-    ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom  Arrows pan");
+    ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom  Arrows pan  Z/X roll");
     if (const tiles::Basemap_def* basemap = renderer.current_basemap())
     {
       if (basemap->attribution_url.empty())

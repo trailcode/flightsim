@@ -15,8 +15,9 @@ NuGet supplies GLFW on MSVC; ImGui/GLM/stb are vendored under `third_party/`. We
 | Scroll     | Zoom about point under cursor               |
 | MMB drag   | Zoom by distance from press point           |
 | Arrow keys | Pan opposite LMB drag (Up = drag down)      |
+| Z / X      | Roll about Earth-center to camera           |
 
-Pan, tilt, and zoom pick the elevated mesh under the cursor when tiles are loaded (sea-level sphere otherwise). LMB/RMB/MMB: pick once at press. Scroll: pick at each wheel step. RMB vertical drag tilts about screen right-to-left through the pick; horizontal drag spins about the Earth-center->pick axis. While RMB tilt or MMB zoom dragging, a yellow Phong-shaded sphere (7px screen radius, depth-tested) marks that pivot. With **Arrow keys pan** on, Up/Down/Left/Right apply the opposite arcball of an LMB drag in that direction (Up = drag down, Right = drag left), picking at the viewport center; uncheck it to use arrow keys for ImGui navigation instead.
+Pan, tilt, and zoom pick the elevated mesh under the cursor when tiles are loaded (sea-level sphere otherwise). LMB/RMB/MMB: pick once at press. Scroll: pick at each wheel step. RMB vertical drag tilts about screen right-to-left through the pick; horizontal drag spins about the Earth-center->pick axis. While RMB tilt or MMB zoom dragging, a yellow Phong-shaded sphere (7px screen radius, depth-tested) marks that pivot. With **Arrow keys pan** on, Up/Down/Left/Right apply the opposite arcball of an LMB drag in that direction (Up = drag down, Right = drag left), picking at the viewport center; uncheck it to use arrow keys for ImGui navigation instead. **Z** and **X** roll the view about the Earth-center-to-camera axis (Z clockwise, X counterclockwise when looking at Earth).
 
 Zoom keeps the picked surface point fixed under the original cursor/press position when the ray hits the Earth.
 

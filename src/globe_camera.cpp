@@ -522,4 +522,19 @@ void Globe_camera::end_zoom()
   m_zoom_active    = false;
   m_zoom_has_pivot = false;
 }
+
+void Globe_camera::roll_about_radial(double radians)
+{
+  if (std::abs(radians) < 1e-12)
+    return;
+
+  const double elen = glm::length(m_eye);
+  if (elen < 1e-12)
+    return;
+
+  const glm::dquat q = glm::angleAxis(radians, m_eye / elen);
+  m_target           = q * m_target;
+  m_up               = glm::normalize(q * m_up);
+  orthonormalize_up_();
+}
 } // namespace camera
