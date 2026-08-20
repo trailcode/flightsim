@@ -1,6 +1,7 @@
 #include "globe_renderer.h"
 
 #include "constants.h"
+#include "decoder_imagery.h"
 #include "ecef.h"
 #include "tile_obb.h"
 #include "tile_selector.h"
@@ -14,6 +15,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <unordered_map>
@@ -210,6 +213,8 @@ struct Uniforms {
 };
 
 @group(0) @binding(0) var<uniform> uniforms : Uniforms;
+@group(0) @binding(1) var starmap_samp : sampler;
+@group(0) @binding(2) var starmap_tex : texture_cube<f32>;
 
 struct VertexOutput {
   @builtin(position) position : vec4f,
@@ -230,18 +235,6 @@ fn vs_main(@builtin(vertex_index) i : u32) -> VertexOutput {
   return out;
 }
 
-fn hash13(p : vec3f) -> f32 {
-  return fract(sin(dot(p, vec3f(127.1, 311.7, 74.7))) * 43758.5453123);
-}
-
-fn star_field(rd : vec3f) -> f32 {
-  var s = 0.0;
-  s += smoothstep(0.993, 1.0, hash13(rd * 160.0)) * 0.45;
-  s += smoothstep(0.9965, 1.0, hash13(rd * 430.0 + vec3f(3.1, 7.4, 1.2))) * 0.9;
-  s += smoothstep(0.9982, 1.0, hash13(rd * 980.0 + vec3f(11.0, 2.0, 5.0))) * 1.5;
-  return s;
-}
-
 @fragment
 fn fs_main(in : VertexOutput) -> @location(0) vec4f {
   let clip = vec4f(in.ndc, 1.0, 1.0);
@@ -251,28 +244,9 @@ fn fs_main(in : VertexOutput) -> @location(0) vec4f {
     rd = wpos.xyz / wpos.w;
   }
   rd = normalize(rd);
-  var up = uniforms.radial.xyz;
-  let ulen = length(up);
-  if (ulen < 1e-8) {
-    up = vec3f(0.0, 0.0, 1.0);
-  } else {
-    up = up / ulen;
-  }
-  let h = dot(rd, up);
-  let t = clamp(h * 0.5 + 0.5, 0.0, 1.0);
-  var col = mix(uniforms.ground.xyz, uniforms.horizon.xyz, smoothstep(0.0, 0.48, t));
-  col = mix(col, uniforms.zenith.xyz, smoothstep(0.48, 1.0, t));
-  let limb = exp(-max(h, 0.0) * max(h, 0.0) * 90.0) * uniforms.ground.w;
-  col = col + vec3f(0.32, 0.52, 0.95) * limb;
-  let sd = normalize(uniforms.sun_dir.xyz);
-  let mu = max(dot(rd, sd), 0.0);
-  let disk = smoothstep(uniforms.sun_dir.w, 1.0, mu);
-  let bloom = pow(mu, 24.0) * uniforms.horizon.w;
-  col = col + vec3f(1.0, 0.94, 0.82) * (disk * 1.8 + bloom);
-  let lum = dot(col, vec3f(0.299, 0.587, 0.114));
-  let star = star_field(rd) * uniforms.zenith.w * saturate(1.0 - lum * 3.5);
-  col = col + vec3f(star);
-  return vec4f(col, 1.0);
+  let map_w = uniforms.radial.w;
+  let mapc = textureSample(starmap_tex, starmap_samp, rd).rgb;
+  return vec4f(mapc * map_w, 1.0);
 }
 )";
 
@@ -402,21 +376,134 @@ int clamp_sky_theme_(int theme)
     return theme;
 }
 
-// Full atmosphere below ~20 km; starfield by ~160 km (log altitude).
-constexpr double c_sky_atm_alt_m   = 20000.0;
-constexpr double c_sky_space_alt_m = 160000.0;
+// Blue sky while the remaining column still scatters (below ~20 km). Stars by the Karman line (100 km).
+constexpr double c_sky_atm_alt_m   = c_atm_scatter_alt_m;
+constexpr double c_sky_space_alt_m = c_karman_line_m;
 
 const Sky_theme_params c_sky_space_params{
     {0.002f, 0.003f, 0.010f}, {0.006f, 0.008f, 0.020f}, {0.001f, 0.001f, 0.004f}, 1.00f, 0.16f, 0.9997f};
 
 float sky_space_factor_(double alt_m)
 {
-  const double a  = std::max(alt_m, 1.0);
-  const double t0 = std::log(c_sky_atm_alt_m);
-  const double t1 = std::log(c_sky_space_alt_m);
-  const float  u  = static_cast<float>((std::log(a) - t0) / (t1 - t0));
-  const float  c  = glm::clamp(u, 0.0f, 1.0f);
-  return c * c * (3.0f - 2.0f * c);
+  const double a = std::max(alt_m, 1.0);
+  if (a <= c_sky_atm_alt_m)
+    return 0.0f;
+  else if (a >= c_sky_space_alt_m)
+    return 1.0f;
+  const float u = static_cast<float>((a - c_sky_atm_alt_m) / (c_sky_space_alt_m - c_sky_atm_alt_m));
+  return u * u * (3.0f - 2.0f * u);
+}
+
+bool read_file_bytes_(const std::filesystem::path& path, std::vector<std::uint8_t>& out)
+{
+  std::ifstream in(path, std::ios::binary);
+  if (!in)
+    return false;
+  in.seekg(0, std::ios::end);
+  const std::streamoff n = in.tellg();
+  if (n <= 0)
+    return false;
+  out.resize(static_cast<std::size_t>(n));
+  in.seekg(0, std::ios::beg);
+  in.read(reinterpret_cast<char*>(out.data()), n);
+  if (in.gcount() != n)
+    return false;
+  else
+    return true;
+}
+
+const char* c_starmap_faces[6] = {"posx.jpg", "negx.jpg", "posy.jpg", "negy.jpg", "posz.jpg", "negz.jpg"};
+
+bool load_starmap_faces_(tiles::Image_rgba faces[6])
+{
+  std::vector<std::filesystem::path> dirs;
+#ifdef __EMSCRIPTEN__
+  dirs.emplace_back("/starmap");
+#else
+  dirs.emplace_back("starmap");
+  dirs.emplace_back(std::filesystem::path("data") / "starmap");
+#ifdef EMGUI_DATA_DIR
+  dirs.emplace_back(std::filesystem::path(EMGUI_DATA_DIR) / "starmap");
+#endif
+  dirs.emplace_back(std::filesystem::path("..") / "data" / "starmap");
+  dirs.emplace_back(std::filesystem::path("..") / ".." / "data" / "starmap");
+#endif
+  for (const std::filesystem::path& dir : dirs)
+  {
+    bool ok = true;
+    tiles::Image_rgba loaded[6];
+    for (int i = 0; i < 6; ++i)
+    {
+      std::vector<std::uint8_t> bytes;
+      if (!read_file_bytes_(dir / c_starmap_faces[i], bytes))
+      {
+        ok = false;
+        break;
+      }
+      std::string err;
+      if (!tiles::decode_image_rgba(bytes.data(), bytes.size(), loaded[i], err) || loaded[i].width < 1 ||
+          loaded[i].height != loaded[i].width)
+      {
+        ok = false;
+        break;
+      }
+      if (i > 0 && (loaded[i].width != loaded[0].width || loaded[i].height != loaded[0].height))
+      {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok)
+      continue;
+    for (int i = 0; i < 6; ++i)
+      faces[i] = std::move(loaded[i]);
+    return true;
+  }
+  return false;
+}
+
+WGPUTexture create_starmap_cube_(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat format,
+                                 const tiles::Image_rgba faces[6])
+{
+  const std::uint32_t w = static_cast<std::uint32_t>(faces[0].width);
+  const std::uint32_t h = static_cast<std::uint32_t>(faces[0].height);
+  WGPUTextureDescriptor td = {};
+  td.usage                 = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+  td.dimension             = WGPUTextureDimension_2D;
+  td.size                  = {w, h, 6};
+  td.format                = format;
+  td.mipLevelCount         = 1;
+  td.sampleCount           = 1;
+  WGPUTexture tex          = wgpuDeviceCreateTexture(device, &td);
+  if (!tex)
+    return nullptr;
+
+  for (std::uint32_t layer = 0; layer < 6; ++layer)
+  {
+    WGPUTexelCopyTextureInfo dst = {};
+    dst.texture                  = tex;
+    dst.aspect                   = WGPUTextureAspect_All;
+    dst.origin.z                 = layer;
+    WGPUTexelCopyBufferLayout layout = {};
+    layout.bytesPerRow               = w * 4;
+    layout.rowsPerImage              = h;
+    WGPUExtent3D extent              = {w, h, 1};
+    wgpuQueueWriteTexture(queue, &dst, faces[layer].rgba.data(),
+                          static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u, &layout, &extent);
+  }
+  return tex;
+}
+
+WGPUTexture create_black_cube_(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat format)
+{
+  tiles::Image_rgba faces[6];
+  for (int i = 0; i < 6; ++i)
+  {
+    faces[i].width  = 1;
+    faces[i].height = 1;
+    faces[i].rgba   = {0, 0, 0, 255};
+  }
+  return create_starmap_cube_(device, queue, format, faces);
 }
 
 // Buffer/texture creates and uploads stay on the render thread. Cap rebuild_tile_ so a
@@ -614,6 +701,11 @@ const char* Globe_renderer::sky_theme_name(int theme)
 }
 
 float Globe_renderer::sky_space_factor(double alt_m)
+{
+  return sky_space_factor_(alt_m);
+}
+
+float Globe_renderer::sky_starmap_factor(double alt_m)
 {
   return sky_space_factor_(alt_m);
 }
@@ -1097,6 +1189,22 @@ void Globe_renderer::shutdown()
   {
     wgpuRenderPipelineRelease(m_sky_pipeline);
     m_sky_pipeline = nullptr;
+  }
+  if (m_sky_starmap_view)
+  {
+    wgpuTextureViewRelease(m_sky_starmap_view);
+    m_sky_starmap_view = nullptr;
+  }
+  if (m_sky_starmap_tex)
+  {
+    wgpuTextureRelease(m_sky_starmap_tex);
+    m_sky_starmap_tex = nullptr;
+  }
+  m_sky_starmap_ok = false;
+  if (m_sky_sampler)
+  {
+    wgpuSamplerRelease(m_sky_sampler);
+    m_sky_sampler = nullptr;
   }
   if (m_obb_bind_group)
   {
@@ -1640,31 +1748,68 @@ bool Globe_renderer::create_sky_pipeline_(std::string& error)
     return false;
   }
 
+  WGPUSamplerDescriptor samp_desc = {};
+  samp_desc.addressModeU          = WGPUAddressMode_ClampToEdge;
+  samp_desc.addressModeV          = WGPUAddressMode_ClampToEdge;
+  samp_desc.addressModeW          = WGPUAddressMode_ClampToEdge;
+  samp_desc.magFilter             = WGPUFilterMode_Linear;
+  samp_desc.minFilter             = WGPUFilterMode_Linear;
+  samp_desc.mipmapFilter          = WGPUMipmapFilterMode_Nearest;
+  samp_desc.maxAnisotropy         = 1;
+  m_sky_sampler                   = wgpuDeviceCreateSampler(m_device, &samp_desc);
+
+  tiles::Image_rgba faces[6];
+  m_sky_starmap_ok = load_starmap_faces_(faces);
+  if (m_sky_starmap_ok)
+    m_sky_starmap_tex = create_starmap_cube_(m_device, m_queue, tile_texture_format_(), faces);
+  else
+    m_sky_starmap_tex = create_black_cube_(m_device, m_queue, tile_texture_format_());
+  if (m_sky_starmap_tex)
+  {
+    WGPUTextureViewDescriptor vd = {};
+    vd.format                    = tile_texture_format_();
+    vd.dimension                 = WGPUTextureViewDimension_Cube;
+    vd.mipLevelCount             = 1;
+    vd.arrayLayerCount           = 6;
+    m_sky_starmap_view           = wgpuTextureCreateView(m_sky_starmap_tex, &vd);
+  }
+
   WGPUBufferDescriptor ubo_desc = {};
   ubo_desc.usage                = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
   ubo_desc.size                 = sizeof(Sky_uniforms);
   m_sky_uniform_buffer          = wgpuDeviceCreateBuffer(m_device, &ubo_desc);
 
-  WGPUBindGroupLayoutEntry entry = {};
-  entry.binding                  = 0;
-  entry.visibility               = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
-  entry.buffer.type              = WGPUBufferBindingType_Uniform;
-  entry.buffer.minBindingSize    = sizeof(Sky_uniforms);
+  WGPUBindGroupLayoutEntry entries[3] = {};
+  entries[0].binding                  = 0;
+  entries[0].visibility               = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+  entries[0].buffer.type              = WGPUBufferBindingType_Uniform;
+  entries[0].buffer.minBindingSize    = sizeof(Sky_uniforms);
+  entries[1].binding                  = 1;
+  entries[1].visibility               = WGPUShaderStage_Fragment;
+  entries[1].sampler.type             = WGPUSamplerBindingType_Filtering;
+  entries[2].binding                  = 2;
+  entries[2].visibility               = WGPUShaderStage_Fragment;
+  entries[2].texture.sampleType       = WGPUTextureSampleType_Float;
+  entries[2].texture.viewDimension    = WGPUTextureViewDimension_Cube;
 
   WGPUBindGroupLayoutDescriptor bgl_desc = {};
-  bgl_desc.entryCount                    = 1;
-  bgl_desc.entries                       = &entry;
+  bgl_desc.entryCount                    = 3;
+  bgl_desc.entries                       = entries;
   m_sky_bind_group_layout                = wgpuDeviceCreateBindGroupLayout(m_device, &bgl_desc);
 
-  WGPUBindGroupEntry bg_entry = {};
-  bg_entry.binding            = 0;
-  bg_entry.buffer             = m_sky_uniform_buffer;
-  bg_entry.size               = sizeof(Sky_uniforms);
+  WGPUBindGroupEntry bg_entries[3] = {};
+  bg_entries[0].binding            = 0;
+  bg_entries[0].buffer             = m_sky_uniform_buffer;
+  bg_entries[0].size               = sizeof(Sky_uniforms);
+  bg_entries[1].binding            = 1;
+  bg_entries[1].sampler            = m_sky_sampler;
+  bg_entries[2].binding            = 2;
+  bg_entries[2].textureView        = m_sky_starmap_view;
 
   WGPUBindGroupDescriptor bg_desc = {};
   bg_desc.layout                  = m_sky_bind_group_layout;
-  bg_desc.entryCount              = 1;
-  bg_desc.entries                 = &bg_entry;
+  bg_desc.entryCount              = 3;
+  bg_desc.entries                 = bg_entries;
   m_sky_bind_group                = wgpuDeviceCreateBindGroup(m_device, &bg_desc);
 
   WGPUPipelineLayoutDescriptor pll_desc = {};
@@ -1705,7 +1850,8 @@ bool Globe_renderer::create_sky_pipeline_(std::string& error)
   wgpuPipelineLayoutRelease(pipeline_layout);
   wgpuShaderModuleRelease(shader);
 
-  if (!m_sky_pipeline || !m_sky_uniform_buffer || !m_sky_bind_group || !m_sky_bind_group_layout)
+  if (!m_sky_pipeline || !m_sky_uniform_buffer || !m_sky_bind_group || !m_sky_bind_group_layout || !m_sky_sampler ||
+      !m_sky_starmap_tex || !m_sky_starmap_view)
   {
     error = "Failed to create sky pipeline";
     return false;
@@ -1720,41 +1866,15 @@ void Globe_renderer::draw_sky_(WGPURenderPassEncoder pass, const glm::dmat4& vie
     return;
 
   const glm::dmat4 inv_vp = glm::inverse(proj * view);
-  const glm::dvec3 sun    = sun_dir_ecef_(m_sun_offset_deg, eye);
-  glm::dvec3       radial(0.0, 0.0, 1.0);
-  const double     elen = glm::length(eye);
-  if (elen < 1e-8)
-    radial = glm::dvec3(0.0, 0.0, 1.0);
-  else
-    radial = eye / elen;
-  const double alt_m = std::max(1.0, elen - geo::c_earth_radius);
-  const float  space_t = sky_space_factor_(alt_m);
-  const Sky_theme_params atm =
-      mix_sky_theme_(sky_theme_at_(m_sky_theme_a), sky_theme_at_(m_sky_theme_b), m_sky_blend);
-  const Sky_theme_params theme = mix_sky_theme_(atm, c_sky_space_params, space_t);
+  const double     elen   = glm::length(eye);
+  const double     alt_m  = std::max(1.0, elen - geo::c_earth_radius);
+  float            map_w  = 0.0f;
+  if (m_sky_starmap_ok)
+    map_w = sky_space_factor_(alt_m);
 
   Sky_uniforms u{};
   fill_mvp_(u.inv_vp, inv_vp);
-  u.sun_dir[0]  = static_cast<float>(sun.x);
-  u.sun_dir[1]  = static_cast<float>(sun.y);
-  u.sun_dir[2]  = static_cast<float>(sun.z);
-  u.sun_dir[3]  = theme.sun_cos;
-  u.radial[0]   = static_cast<float>(radial.x);
-  u.radial[1]   = static_cast<float>(radial.y);
-  u.radial[2]   = static_cast<float>(radial.z);
-  u.radial[3]   = 0.0f;
-  u.zenith[0]   = theme.zenith.r;
-  u.zenith[1]   = theme.zenith.g;
-  u.zenith[2]   = theme.zenith.b;
-  u.zenith[3]   = theme.star_amount;
-  u.horizon[0]  = theme.horizon.r;
-  u.horizon[1]  = theme.horizon.g;
-  u.horizon[2]  = theme.horizon.b;
-  u.horizon[3]  = theme.sun_bloom;
-  u.ground[0]   = theme.ground.r;
-  u.ground[1]   = theme.ground.g;
-  u.ground[2]   = theme.ground.b;
-  u.ground[3]   = space_t * 0.38f;
+  u.radial[3] = map_w;
   wgpuQueueWriteBuffer(m_queue, m_sky_uniform_buffer, 0, &u, sizeof(u));
 
   wgpuRenderPassEncoderSetPipeline(pass, m_sky_pipeline);

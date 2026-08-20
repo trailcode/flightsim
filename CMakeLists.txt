@@ -196,6 +196,7 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Emscripten")
     # list entries down to a single flag (leaving both paths glued to it, which broke em++'s parser).
     "--preload-file=${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf@/DroidSans.ttf"
     "--preload-file=${CMAKE_SOURCE_DIR}/data/basemaps.json@/basemaps.json"
+    "--preload-file=${CMAKE_SOURCE_DIR}/data/starmap@/starmap"
     "--shell-file" "${CMAKE_SOURCE_DIR}/web/shell.html"
   )
 
@@ -275,13 +276,17 @@ else()
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
       ${CMAKE_SOURCE_DIR}/data/basemaps.json
       $<TARGET_FILE_DIR:${PROJECT_NAME}>/basemaps.json
-    COMMENT "Copying DroidSans.ttf and basemaps.json for native run")
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      ${CMAKE_SOURCE_DIR}/data/starmap
+      $<TARGET_FILE_DIR:${PROJECT_NAME}>/starmap
+    COMMENT "Copying DroidSans.ttf, basemaps.json, and starmap cube faces for native run")
 
   if(MSVC_VERSION AND NOT CMAKE_TOOLCHAIN_FILE)
     set(_runtime_dlls
       ${BINARY_DIR}/thirdParty/glfw.${GLFW_VERSION}/build/native/bin/dynamic/v142/x64/glfw3.dll)
     set(_font_file ${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf)
     set(_basemaps_file ${CMAKE_SOURCE_DIR}/data/basemaps.json)
+    set(_starmap_dir ${CMAKE_SOURCE_DIR}/data/starmap)
     foreach(_dll ${_runtime_dlls})
       foreach(_cfg Release RelWithDebInfo MinSizeRel Debug)
         if(EXISTS "${_dll}")
@@ -295,6 +300,9 @@ else()
       endif()
       if(EXISTS "${_basemaps_file}")
         file(COPY "${_basemaps_file}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/${_cfg}")
+      endif()
+      if(EXISTS "${_starmap_dir}")
+        file(COPY "${_starmap_dir}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/${_cfg}")
       endif()
     endforeach()
   endif()

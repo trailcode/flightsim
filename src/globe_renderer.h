@@ -67,6 +67,13 @@ enum class Sky_theme
 
 constexpr int c_sky_theme_count = 4;
 
+// Exponential atmosphere scale height (~8.5 km). Most mass sits below ~30 km.
+constexpr double c_atm_scale_height_m = 8500.0;
+// Lower stratosphere: zenith sky is still blue (daytime scattering).
+constexpr double c_atm_scatter_alt_m = 20000.0;
+// FAI / ISO Karman line: conventional edge of space; remaining air column is negligible.
+constexpr double c_karman_line_m = 100000.0;
+
 class Globe_renderer
 {
  public:
@@ -91,8 +98,10 @@ class Globe_renderer
   void set_sky_theme_b(int theme);
   void set_sky_blend(float t);
   static const char* sky_theme_name(int theme);
-  // 0 = full atmosphere (low altitude), 1 = starfield (space).
+  // 0 = full atmosphere (below ~20 km), 1 = stars (Karman line 100 km and above).
   static float       sky_space_factor(double alt_m);
+  // Same altitude mix as sky_space_factor; cubemap weight when the NASA faces loaded.
+  static float       sky_starmap_factor(double alt_m);
   void set_debug_wireframe(bool enabled) { m_debug_wireframe = enabled; }
   void set_max_concurrent_downloads(unsigned n) { m_http.set_max_concurrent_downloads(n); }
   void set_max_gpu_uploads_per_frame(int n);
@@ -241,6 +250,10 @@ class Globe_renderer
   WGPUBindGroupLayout m_sky_bind_group_layout{nullptr};
   WGPUBuffer          m_sky_uniform_buffer{nullptr};
   WGPUBindGroup       m_sky_bind_group{nullptr};
+  WGPUSampler         m_sky_sampler{nullptr};
+  WGPUTexture         m_sky_starmap_tex{nullptr};
+  WGPUTextureView     m_sky_starmap_view{nullptr};
+  bool                m_sky_starmap_ok = false;
   WGPUBindGroupLayout m_pick_bind_group_layout{nullptr};
   WGPUBuffer          m_pick_uniform_buffer{nullptr};
   WGPUBindGroup       m_pick_bind_group{nullptr};

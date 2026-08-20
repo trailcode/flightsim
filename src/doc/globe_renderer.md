@@ -14,7 +14,7 @@ Maintainers: update this file when update/draw, GPU tile lifetime, or near/far p
 | Color        | `tile_texture_format_()` -- sRGB texture iff swapchain is sRGB                                    |
 | Near / far   | OBB depths, near capped by altitude (close-up must not clip)                                      |
 | Lighting     | **Sun offset** about Earth's axis relative to camera longitude; Lambert from smooth vertex normals (stitched across tile edges) |
-| Sky          | Procedural fullscreen sky (drawn first, no depth write); **Theme A** / **Theme B** atmosphere lerp; altitude fades to stars (~20-160 km) |
+| Sky          | NASA cubemap above the Karman fade (20-100 km); no atmosphere gradient                            |
 | Debug        | Draw tile OBBs; wireframe tile meshes; lock frustum; faint Earth sphere while locked              |
 
 `evict_invisible_` keeps GPU tiles that just left the frustum: cap is `max(128, visible*2)` up to 512, plus ancestor meshes that cover selected tiles not yet drawable. Draw uses `m_draw` from `gpu_draw_ids` (ready selected tiles, or an ancestor mesh for holes; a fallback parent suppresses its selected children so they do not overlap). When **Apply elevation** is on, a GPU tile still at sea level is treated as a hole when an ancestor mesh exists, so zoom-in keeps the parent terrain until elevation (exact or cache-fallback) is applied. When it is off, meshes are sea-level sphere grids (`build_mesh_terrain` with a null height tile) and Elevation HTTP is not requested. `rebuild_tile_` is limited to `max_gpu_uploads_per_frame` (default 16, ImGui **GPU uploads / frame**) calls per `update`: missing tiles first, then imagery/elevation upgrades; the rest wait until the next frame.
@@ -44,7 +44,7 @@ Relative-to-eye look-at; optional procedural sky (fullscreen triangle, depth wri
 
 ## Public knobs (from `main`)
 
-`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_apply_elevation`, `set_disk_cache_enabled`, `set_tally_totals_enabled`, `set_elevation_lod_multiplier`, `set_sun_offset_deg`, `set_sky_enabled` / `set_sky_theme_a` / `set_sky_theme_b` / `set_sky_blend`, `sky_space_factor`, `set_max_concurrent_downloads`, `set_max_gpu_uploads_per_frame`, `set_debug_draw_obbs`, `set_debug_wireframe`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
+`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_apply_elevation`, `set_disk_cache_enabled`, `set_tally_totals_enabled`, `set_elevation_lod_multiplier`, `set_sun_offset_deg`, `set_sky_enabled`, `sky_space_factor`, `set_max_concurrent_downloads`, `set_max_gpu_uploads_per_frame`, `set_debug_draw_obbs`, `set_debug_wireframe`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
 
 **GPU uploads / frame** (default 16, range 1-64, **cache** pane): max `rebuild_tile_` calls per `update` (new meshes/textures). Lower steadies frame time; higher fills holes faster after pan/zoom.
 
@@ -60,7 +60,9 @@ Relative-to-eye look-at; optional procedural sky (fullscreen triangle, depth wri
 
 **Sun offset** (default 0 deg): directional light rotating about Earth's +Z, azimuth = camera ECEF longitude + offset. 0 deg keeps the sun behind the camera (same longitude). Terrain normals are area-weighted averages of connected triangles, including neighbor tiles and coarser parent fallbacks; they update when that set changes. The same direction drives the sky sun disk.
 
-**Skybox** (default on): atmosphere gradient from **Theme A** / **Theme B** / **Blend** while low. Altitude fades that into a starfield (`sky_space_factor`: 0 below ~20 km, 1 by ~160 km). Off leaves the pass clear color (black).
+**Skybox** (default on): NASA cubemap under [`data/starmap/`](../../data/starmap/) fades in from 20 km to the FAI Karman line at 100 km. Below that the sky is black (no atmosphere gradient). Missing faces leave black. Off leaves the pass clear color (black).
+
+Credit: NASA/GSFC SVS; Gaia DR2 ESA/Gaia/DPAC. Source: https://svs.gsfc.nasa.gov/4851/
 
 Tile OBBs start as sea-level footprints with ENU-Z padded by a height range (decoded ancestor Elevation, else Terrain3D -500..9000 m) while **Apply elevation** is on, then are refit to each GPU mesh on build/rebuild. Imagery SSE stays on the horizontal footprint. Near is `min(OBB support along the look direction, 2% of altitude)` so a tilted camera does not clip a tile face that sits closer than any corner (including mid-screen ridges whose Euclidean closest point is behind the camera). Back-face cull is off so a camera under the mesh still draws.
 

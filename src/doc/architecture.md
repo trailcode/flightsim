@@ -44,7 +44,7 @@ flowchart TB
 | `geo` headers      | Sphere constants, geodetic<->ECEF, Web Mercator tiles   | [geo.md](geo.md)                       |
 | `globe_renderer.*` | LOD selection, OBBs, streaming draw                     | [globe_renderer.md](globe_renderer.md) |
 | tile / HTTP stack  | HTTP, cache, basemap, decode, mesh                      | see Module map below                   |
-| `data/`            | Runtime basemap catalog (`basemaps.json`)               | [basemap_config.md](basemap_config.md) |
+| `data/`            | Runtime basemap catalog (`basemaps.json`) + NASA star cubemap (`starmap/`) | [basemap_config.md](basemap_config.md), [globe_renderer.md](globe_renderer.md) |
 
 The older triangle `Renderer` in [`renderer.h`](../renderer.h) is unused by the globe path; the live renderer is `globe::Globe_renderer`.
 
@@ -78,7 +78,7 @@ Owned by [`main.cpp`](../main.cpp) (native `while` / Emscripten main-loop stub):
 
 1. **Poll events** -- GLFW; ImGui NewFrame.
 2. **Camera input** -- LMB pan/arcball, RMB tilt/spin, scroll/MMB zoom; mesh pick at gesture start (skipped when ImGui wants the mouse).
-3. **ImGui** -- **flightsim** (basemap, LoD / Elevation LoD, sun, skybox themes / altitude stars, debug, camera stats) and **cache** (property table, disk cache, workers, GPU uploads).
+3. **ImGui** -- **flightsim** (basemap, LoD / Elevation LoD, sun, skybox, debug, camera stats) and **cache** (property table, disk cache, workers, GPU uploads).
 4. **`Globe_renderer::update(cam)`** -- advance HTTP/cache, select visible tiles, apply CPU-job completions, upload GPU meshes/textures, tighten near/far.
 5. **Begin WebGPU render pass** (clear color + depth) -> **`Globe_renderer::draw`** -> ImGui draw data -> submit (and present on native).
 
