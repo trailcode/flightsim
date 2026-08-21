@@ -19,7 +19,7 @@ Maintainers: update this file when update/draw, GPU tile lifetime, or near/far p
 
 `evict_invisible_` keeps GPU tiles that just left the frustum: cap is `max(128, visible*2)` up to 512, plus ancestor meshes that cover selected tiles not yet drawable. Draw uses `m_draw` from `gpu_draw_ids` (ready selected tiles, or an ancestor mesh for holes; a fallback parent suppresses its selected children so they do not overlap). When **Apply elevation** is on, a GPU tile still at sea level is treated as a hole when an ancestor mesh exists, so zoom-in keeps the parent terrain until elevation (exact or cache-fallback) is applied. When it is off, meshes are sea-level sphere grids (`build_mesh_terrain` with a null height tile) and Elevation HTTP is not requested. `rebuild_tile_` is limited to `max_gpu_uploads_per_frame` (default 16, ImGui **GPU uploads / frame**) calls per `update`: missing tiles first, then imagery/elevation upgrades; the rest wait until the next frame.
 
-Stats (`Globe_stats`) feed the ImGui **flightsim** and **cache** panes: LOD range, cull counts, RAM/disk cache, Rasters/Elevation frame hit-miss (and totals when **Total** is on), GPU tile count, mesh res range, near/far.
+Stats (`Globe_stats`) feed the ImGui **Stats**, **camera** (near/far), and **cache** panes: LOD range, cull counts, RAM/disk cache, Rasters/Elevation frame hit-miss (and totals when **Total** is on), GPU tile count, mesh res range, near/far.
 
 ## `update(cam)`
 

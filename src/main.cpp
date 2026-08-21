@@ -218,6 +218,10 @@ int main(int argc, char** argv)
   camera::Globe_camera camera;
 
   bool   show_demo         = false;
+  bool   show_flightsim    = true;
+  bool   show_camera       = true;
+  bool   show_stats        = true;
+  bool   show_cache        = true;
   bool   hide_ram          = false;
   bool   arrow_keys_pan    = true;
   float  keyboard_speed    = 1.0f;
@@ -276,6 +280,11 @@ int main(int argc, char** argv)
     {
       if (ImGui::BeginMenu("View"))
       {
+        ImGui::MenuItem("flightsim", nullptr, &show_flightsim);
+        ImGui::MenuItem("camera", nullptr, &show_camera);
+        ImGui::MenuItem("Stats", nullptr, &show_stats);
+        ImGui::MenuItem("cache", nullptr, &show_cache);
+        ImGui::Separator();
         ImGui::MenuItem("ImGui Demo", nullptr, &show_demo);
         ImGui::EndMenu();
       }
@@ -464,165 +473,184 @@ int main(int argc, char** argv)
 
     renderer.update(camera);
 
-    ImGui::Begin("flightsim");
-    ImGui::Text("Streaming World Imagery + Terrain3D elevation");
-    ImGui::Text("Average %.3f ms/frame (%.1f FPS)", 1000.0f / io.Framerate, io.Framerate);
-    ImGui::Text("Eye lat %.4f  lon %.4f", camera.eye_lat() * geo::c_rad_to_deg, camera.eye_lon() * geo::c_rad_to_deg);
-    ImGui::Text("Alt %.0f m  tilt %.1f deg", camera.range(), camera.tilt_deg());
-    ImGui::Text("Zoom level %d  (working set z=%d..%d)", renderer.stats().lod_level_max,
-                renderer.stats().lod_level_min, renderer.stats().lod_level_max);
-    ImGui::Text("Tiles drawn %d  ready %d/%d  loading %d  cull H/F %d/%d", renderer.stats().tiles_drawn,
-                renderer.stats().tiles_ready, renderer.stats().tiles_visible, renderer.stats().tiles_loading,
-                renderer.stats().culled_horizon, renderer.stats().culled_frustum);
-    ImGui::Text("GPU tiles %d  mesh res %d..%d quads/edge", renderer.stats().gpu_tiles,
-                renderer.stats().mesh_res_min, renderer.stats().mesh_res_max);
-    ImGui::Text("Near/Far %.2f m / %.1f km", renderer.stats().near_m, renderer.stats().far_m / 1000.0);
-
+    if (show_flightsim)
     {
-      const auto& catalog     = renderer.basemap_catalog();
-      int         basemap_idx = renderer.basemap_index();
-      if (ImGui::BeginCombo("Basemap", basemap_idx >= 0 && basemap_idx < static_cast<int>(catalog.size())
-                                            ? catalog[basemap_idx].name.c_str()
-                                            : "(none)"))
+      ImGui::Begin("flightsim", &show_flightsim);
+      ImGui::Text("Streaming World Imagery + Terrain3D elevation");
+
       {
-        for (int i = 0; i < static_cast<int>(catalog.size()); ++i)
+        const auto& catalog     = renderer.basemap_catalog();
+        int         basemap_idx = renderer.basemap_index();
+        if (ImGui::BeginCombo("Basemap", basemap_idx >= 0 && basemap_idx < static_cast<int>(catalog.size())
+                                              ? catalog[basemap_idx].name.c_str()
+                                              : "(none)"))
         {
-          const bool selected = (i == basemap_idx);
-          if (ImGui::Selectable(catalog[i].name.c_str(), selected))
-            renderer.set_basemap(i);
-          if (selected)
-            ImGui::SetItemDefaultFocus();
+          for (int i = 0; i < static_cast<int>(catalog.size()); ++i)
+          {
+            const bool selected = (i == basemap_idx);
+            if (ImGui::Selectable(catalog[i].name.c_str(), selected))
+              renderer.set_basemap(i);
+            if (selected)
+              ImGui::SetItemDefaultFocus();
+          }
+          ImGui::EndCombo();
         }
-        ImGui::EndCombo();
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("Switching reloads imagery tiles from the new source.");
       }
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Switching reloads imagery tiles from the new source.");
-    }
 
-    {
-      float lod_mul = renderer.lod_multiplier();
-      if (ImGui::SliderFloat("LoD multiplier", &lod_mul, 0.25f, 4.0f, "%.2f"))
-        renderer.set_lod_multiplier(lod_mul);
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Higher = sharper (more tiles). 1.0 aims for ~1 screen pixel per texel.");
-    }
-
-    {
-      bool apply_elev = renderer.apply_elevation();
-      if (ImGui::Checkbox("Apply elevation", &apply_elev))
-        renderer.set_apply_elevation(apply_elev);
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("When off, tile meshes sit on the WGS84 sphere (no Terrain3D heights).");
-    }
-
-    {
-      float elev_lod = renderer.elevation_lod_multiplier();
-      if (!renderer.apply_elevation())
-        ImGui::BeginDisabled();
-      if (ImGui::SliderFloat("Elevation LoD multiplier", &elev_lod, 0.25f, 4.0f, "%.2f"))
-        renderer.set_elevation_lod_multiplier(elev_lod);
-      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip(
-            "Elevation zoom and mesh tessellation relative to imagery tiles. 1.0 = same z / 16 quads per edge "
-            "(capped at 16). Lower = coarser DEM and fewer triangles.");
-      if (!renderer.apply_elevation())
-        ImGui::EndDisabled();
-    }
-
-    {
-      float sun = renderer.sun_offset_deg();
-      if (ImGui::SliderFloat("Sun offset", &sun, 0.0f, 360.0f, "%.0f deg"))
-        renderer.set_sun_offset_deg(sun);
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(
-            "Sun azimuth offset from the camera longitude (0 = sun behind the camera). Lights terrain from smooth "
-            "vertex normals.");
-    }
-
-    {
-      bool sky = renderer.sky_enabled();
-      if (ImGui::Checkbox("Skybox", &sky))
-        renderer.set_sky_enabled(sky);
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("NASA star cubemap. Fades in from 80 km to the Karman line (100 km).");
-
-      bool atm = renderer.atm_enabled();
-      if (ImGui::Checkbox("Atmosphere", &atm))
-        renderer.set_atm_enabled(atm);
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip(
-            "Raymarched Karman shell (Earth radius + 100 km). Inside: scattering sky. Outside: blue limb halo.");
-
-      if (!sky)
-        ImGui::BeginDisabled();
-      ImGui::Text("Stars %.0f%%  (80-100 km Karman)",
-                  100.0f * globe::Globe_renderer::sky_space_factor(camera.range()));
-      if (!sky)
-        ImGui::EndDisabled();
-
-      ImGui::Text("%s Karman shell",
-                  globe::Globe_renderer::camera_inside_atmosphere(camera.range()) ? "Inside" : "Outside");
-    }
-
-    ImGui::Separator();
-    ImGui::Text("Debug");
-    {
-      bool draw_obbs = renderer.debug_draw_obbs();
-      if (ImGui::Checkbox("Draw tile OBBs", &draw_obbs))
-        renderer.set_debug_draw_obbs(draw_obbs);
-
-      if (draw_obbs)
       {
-        bool obb_depth = renderer.debug_obb_depth_test();
-        if (ImGui::Checkbox("OBB depth test", &obb_depth))
-          renderer.set_debug_obb_depth_test(obb_depth);
+        float lod_mul = renderer.lod_multiplier();
+        if (ImGui::SliderFloat("LoD multiplier", &lod_mul, 0.25f, 4.0f, "%.2f"))
+          renderer.set_lod_multiplier(lod_mul);
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("Higher = sharper (more tiles). 1.0 aims for ~1 screen pixel per texel.");
       }
 
-      bool wireframe = renderer.debug_wireframe();
-      if (ImGui::Checkbox("Wireframe tiles", &wireframe))
-        renderer.set_debug_wireframe(wireframe);
-      if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Draw tile meshes as a grid instead of filled triangles.");
+      {
+        bool apply_elev = renderer.apply_elevation();
+        if (ImGui::Checkbox("Apply elevation", &apply_elev))
+          renderer.set_apply_elevation(apply_elev);
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("When off, tile meshes sit on the WGS84 sphere (no Terrain3D heights).");
+      }
 
-      bool lock_tiles = renderer.lock_tile_set();
-      if (ImGui::Checkbox("Lock tile set", &lock_tiles))
-        renderer.set_lock_tile_set(lock_tiles);
+      {
+        float elev_lod = renderer.elevation_lod_multiplier();
+        if (!renderer.apply_elevation())
+          ImGui::BeginDisabled();
+        if (ImGui::SliderFloat("Elevation LoD multiplier", &elev_lod, 0.25f, 4.0f, "%.2f"))
+          renderer.set_elevation_lod_multiplier(elev_lod);
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+          ImGui::SetTooltip(
+              "Elevation zoom and mesh tessellation relative to imagery tiles. 1.0 = same z / 16 quads per edge "
+              "(capped at 16). Lower = coarser DEM and fewer triangles.");
+        if (!renderer.apply_elevation())
+          ImGui::EndDisabled();
+      }
+
+      {
+        float sun = renderer.sun_offset_deg();
+        if (ImGui::SliderFloat("Sun offset", &sun, 0.0f, 360.0f, "%.0f deg"))
+          renderer.set_sun_offset_deg(sun);
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip(
+              "Sun azimuth offset from the camera longitude (0 = sun behind the camera). Lights terrain from smooth "
+              "vertex normals.");
+      }
+
+      {
+        bool sky = renderer.sky_enabled();
+        if (ImGui::Checkbox("Skybox", &sky))
+          renderer.set_sky_enabled(sky);
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("NASA star cubemap. Fades in from 80 km to the Karman line (100 km).");
+
+        bool atm = renderer.atm_enabled();
+        if (ImGui::Checkbox("Atmosphere", &atm))
+          renderer.set_atm_enabled(atm);
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip(
+              "Raymarched Karman shell (Earth radius + 100 km). Inside: scattering sky. Outside: blue limb halo.");
+
+        if (!sky)
+          ImGui::BeginDisabled();
+        ImGui::Text("Stars %.0f%%  (80-100 km Karman)",
+                    100.0f * globe::Globe_renderer::sky_space_factor(camera.range()));
+        if (!sky)
+          ImGui::EndDisabled();
+
+        ImGui::Text("%s Karman shell",
+                    globe::Globe_renderer::camera_inside_atmosphere(camera.range()) ? "Inside" : "Outside");
+      }
+
+      ImGui::Separator();
+      ImGui::Text("Debug");
+      {
+        bool draw_obbs = renderer.debug_draw_obbs();
+        if (ImGui::Checkbox("Draw tile OBBs", &draw_obbs))
+          renderer.set_debug_draw_obbs(draw_obbs);
+
+        if (draw_obbs)
+        {
+          bool obb_depth = renderer.debug_obb_depth_test();
+          if (ImGui::Checkbox("OBB depth test", &obb_depth))
+            renderer.set_debug_obb_depth_test(obb_depth);
+        }
+
+        bool wireframe = renderer.debug_wireframe();
+        if (ImGui::Checkbox("Wireframe tiles", &wireframe))
+          renderer.set_debug_wireframe(wireframe);
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("Draw tile meshes as a grid instead of filled triangles.");
+
+        bool lock_tiles = renderer.lock_tile_set();
+        if (ImGui::Checkbox("Lock tile set", &lock_tiles))
+          renderer.set_lock_tile_set(lock_tiles);
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip(
+              "Freeze the current tile set. Draws a faint Earth sphere and the camera frustum (yellow) at lock time.");
+      }
+
+      if (const tiles::Basemap_def* basemap = renderer.current_basemap())
+      {
+        if (basemap->attribution_url.empty())
+          ImGui::TextWrapped("Imagery: %s", basemap->attribution.c_str());
+        else
+          ImGui::TextWrapped("Imagery: %s, %s", basemap->attribution.c_str(), basemap->attribution_url.c_str());
+#ifdef __EMSCRIPTEN__
+        // Browsers forbid scripts from setting a custom User-Agent (unlike the native WinHTTP path),
+        // so requests here can't self-identify per OSM's tile usage policy; combined with a
+        // localhost Referer this commonly trips their automatic 403 block. Not fixable in-app
+        // without violating that policy - pick another basemap for WASM/browser use instead.
+        if (basemap->id == "osm")
+          ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.2f, 1.0f),
+                              "Note: browsers can't send a custom User-Agent, so OpenStreetMap's tile "
+                              "servers may 403-block this basemap here. Try another basemap in a browser.");
+#endif
+      }
+      ImGui::End();
+    }
+
+    if (show_camera)
+    {
+      ImGui::SetNextWindowSize(ImVec2(380, 220), ImGuiCond_FirstUseEver);
+      ImGui::Begin("camera", &show_camera);
+      ImGui::Text("Eye lat %.4f  lon %.4f", camera.eye_lat() * geo::c_rad_to_deg, camera.eye_lon() * geo::c_rad_to_deg);
+      ImGui::Text("Alt %.0f m  tilt %.1f deg", camera.range(), camera.tilt_deg());
+      ImGui::Text("Near/Far %.2f m / %.1f km", renderer.stats().near_m, renderer.stats().far_m / 1000.0);
+      ImGui::Separator();
+      ImGui::Checkbox("Arrow keys pan", &arrow_keys_pan);
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip(
-            "Freeze the current tile set. Draws a faint Earth sphere and the camera frustum (yellow) at lock time.");
+            "When on, Up/Down/Left/Right pan like dragging the left mouse button the opposite way (viewport center).");
+      ImGui::SliderFloat("Keyboard speed", &keyboard_speed, 0.25f, 4.0f, "%.2f");
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "Pan and Z/X roll multiplier. Motion is FPS-independent and scales with camera altitude.");
+      ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom  Arrows pan  Z/X roll");
+      ImGui::End();
     }
 
-    ImGui::Separator();
-    ImGui::Checkbox("Arrow keys pan", &arrow_keys_pan);
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip(
-          "When on, Up/Down/Left/Right pan like dragging the left mouse button the opposite way (viewport center).");
-    ImGui::SliderFloat("Keyboard speed", &keyboard_speed, 0.25f, 4.0f, "%.2f");
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip(
-          "Pan and Z/X roll multiplier. Motion is FPS-independent and scales with camera altitude.");
-    ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom  Arrows pan  Z/X roll");
-    if (const tiles::Basemap_def* basemap = renderer.current_basemap())
+    if (show_stats)
     {
-      if (basemap->attribution_url.empty())
-        ImGui::TextWrapped("Imagery: %s", basemap->attribution.c_str());
-      else
-        ImGui::TextWrapped("Imagery: %s, %s", basemap->attribution.c_str(), basemap->attribution_url.c_str());
-#ifdef __EMSCRIPTEN__
-      // Browsers forbid scripts from setting a custom User-Agent (unlike the native WinHTTP path),
-      // so requests here can't self-identify per OSM's tile usage policy; combined with a
-      // localhost Referer this commonly trips their automatic 403 block. Not fixable in-app
-      // without violating that policy - pick another basemap for WASM/browser use instead.
-      if (basemap->id == "osm")
-        ImGui::TextColored(ImVec4(1.0f, 0.65f, 0.2f, 1.0f),
-                            "Note: browsers can't send a custom User-Agent, so OpenStreetMap's tile "
-                            "servers may 403-block this basemap here. Try another basemap in a browser.");
-#endif
+      ImGui::SetNextWindowSize(ImVec2(420, 160), ImGuiCond_FirstUseEver);
+      ImGui::Begin("Stats", &show_stats);
+      ImGui::Text("Average %.3f ms/frame (%.1f FPS)", 1000.0f / io.Framerate, io.Framerate);
+      ImGui::Text("Zoom level %d  (working set z=%d..%d)", renderer.stats().lod_level_max,
+                  renderer.stats().lod_level_min, renderer.stats().lod_level_max);
+      ImGui::Text("Tiles drawn %d  ready %d/%d  loading %d  cull H/F %d/%d", renderer.stats().tiles_drawn,
+                  renderer.stats().tiles_ready, renderer.stats().tiles_visible, renderer.stats().tiles_loading,
+                  renderer.stats().culled_horizon, renderer.stats().culled_frustum);
+      ImGui::Text("GPU tiles %d  mesh res %d..%d quads/edge", renderer.stats().gpu_tiles,
+                  renderer.stats().mesh_res_min, renderer.stats().mesh_res_max);
+      ImGui::End();
     }
-    ImGui::End();
 
+    if (show_cache)
+    {
     ImGui::SetNextWindowSize(ImVec2(460, 420), ImGuiCond_FirstUseEver);
-    ImGui::Begin("cache");
+    ImGui::Begin("cache", &show_cache);
     if (ImGui::BeginTable("cache_stats", 2,
                           ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
     {
@@ -767,6 +795,7 @@ int main(int argc, char** argv)
           "Evict all GPU tiles and the RAM imagery cache; they reload from disk (if enabled) or the network.");
 
     ImGui::End();
+    }
 
     if (show_demo)
       ImGui::ShowDemoWindow(&show_demo);
