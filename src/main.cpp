@@ -224,11 +224,10 @@ int main(int argc, char** argv)
   bool   show_cache        = true;
   bool   hide_ram          = false;
   bool   arrow_keys_pan    = true;
-  float  keyboard_speed    = 1.0f;
+  float  keyboard_speed    = 0.65f;
   bool   arcball_dragging  = false;
   bool   tilt_dragging     = false;
   bool   zoom_dragging     = false;
-  bool   key_arcball_active = false;
   ImVec2 arcball_prev{0.0f, 0.0f};
   ImVec2 tilt_prev{0.0f, 0.0f};
 
@@ -305,10 +304,9 @@ int main(int argc, char** argv)
           camera.begin_arcball_at(hit);
         else
           camera.begin_arcball();
-        arcball_dragging    = true;
-        tilt_dragging       = false;
-        zoom_dragging       = false;
-        key_arcball_active  = false;
+        arcball_dragging = true;
+        tilt_dragging    = false;
+        zoom_dragging    = false;
         camera.end_tilt();
         camera.end_zoom();
         arcball_prev = p;
@@ -408,9 +406,15 @@ int main(int argc, char** argv)
       zoom_dragging    = false;
     }
 
-    // Arrow keys: opposite LMB drag (Up = drag down, Right = drag left), pivot at viewport center.
+    float key_speed = keyboard_speed;
+    if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS ||
+        glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS)
+      key_speed *= 0.5f;
+
+    // Arrow keys: opposite LMB (Up = grab down, Right = grab left). Orbit about Earth center (no pick).
     {
-      const bool keys_busy  = io.WantTextInput || ImGui::IsAnyItemActive();
+      const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
+      const bool keys_busy  = io.WantTextInput || popup_open;
       const bool other_drag = arcball_dragging || tilt_dragging || zoom_dragging;
       float      kx         = 0.0f;
       float      ky         = 0.0f;
@@ -428,34 +432,17 @@ int main(int argc, char** argv)
 
       if (kx != 0.0f || ky != 0.0f)
       {
-        const float vw = io.DisplaySize.x > 1.0f ? io.DisplaySize.x : 1.0f;
-        const float vh = io.DisplaySize.y > 1.0f ? io.DisplaySize.y : 1.0f;
-        const float cx = vw * 0.5f;
-        const float cy = vh * 0.5f;
-        if (!key_arcball_active)
-        {
-          glm::dvec3 hit;
-          if (pick_surface_(camera, renderer, cx, cy, vw, vh, hit))
-            camera.begin_arcball_at(hit);
-          else
-            camera.begin_arcball();
-          key_arcball_active = true;
-        }
         const float mag       = std::sqrt(kx * kx + ky * ky);
         const float dt        = key_nav_dt_(io);
         const float alt_scale = static_cast<float>(key_nav_alt_scale_(camera.range()));
-        const float step      = 0.4f * vh * keyboard_speed * alt_scale * dt / mag;
-        camera.arcball(cx, cy, cx + kx * step, cy + ky * step, vw, vh);
-      }
-      else if (key_arcball_active)
-      {
-        camera.end_arcball();
-        key_arcball_active = false;
+        const double ang =
+            static_cast<double>(0.4f * key_speed * alt_scale * dt / mag) * camera.fovy_rad();
+        camera.orbit_about_origin(static_cast<double>(kx) * ang, static_cast<double>(ky) * ang);
       }
     }
 
     // Z/X: roll about Earth-center -> camera (Z = CW, X = CCW looking at Earth).
-    if (!io.WantTextInput && !ImGui::IsAnyItemActive())
+    if (!io.WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
     {
       float roll = 0.0f;
       if (ImGui::IsKeyDown(ImGuiKey_Z))
@@ -466,7 +453,7 @@ int main(int argc, char** argv)
       {
         const float  dt        = key_nav_dt_(io);
         const double alt_scale = key_nav_alt_scale_(camera.range());
-        camera.roll_about_radial(static_cast<double>(roll) * geo::c_pi * 0.5 * static_cast<double>(keyboard_speed) *
+        camera.roll_about_radial(static_cast<double>(roll) * geo::c_pi * 0.5 * static_cast<double>(key_speed) *
                                  alt_scale * static_cast<double>(dt));
       }
     }
@@ -623,11 +610,11 @@ int main(int argc, char** argv)
       ImGui::Checkbox("Arrow keys pan", &arrow_keys_pan);
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip(
-            "When on, Up/Down/Left/Right pan like dragging the left mouse button the opposite way (viewport center).");
+            "When on, Up/Down/Left/Right pan about Earth center (same sense as opposite LMB drag).");
       ImGui::SliderFloat("Keyboard speed", &keyboard_speed, 0.25f, 4.0f, "%.2f");
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip(
-            "Pan and Z/X roll multiplier. Motion is FPS-independent and scales with camera altitude.");
+            "Pan and Z/X roll multiplier (default 0.65). Hold Shift for half speed. Scales with altitude.");
       ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom  Arrows pan  Z/X roll");
       ImGui::End();
     }

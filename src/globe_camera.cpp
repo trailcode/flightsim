@@ -537,4 +537,32 @@ void Globe_camera::roll_about_radial(double radians)
   m_up               = glm::normalize(q * m_up);
   orthonormalize_up_();
 }
+
+void Globe_camera::orbit_about_origin(double yaw_rad, double pitch_rad)
+{
+  if (m_tilt_active)
+    return;
+
+  if (std::abs(yaw_rad) < 1e-15 && std::abs(pitch_rad) < 1e-15)
+    return;
+
+  const glm::dvec3 forward = glm::normalize(m_target - m_eye);
+  glm::dvec3       right   = glm::cross(forward, m_up);
+  if (glm::dot(right, right) < 1e-16)
+    return;
+  right = glm::normalize(right);
+
+  glm::dquat q(1.0, 0.0, 0.0, 0.0);
+  if (std::abs(yaw_rad) >= 1e-15)
+    q = glm::angleAxis(yaw_rad, m_up) * q;
+
+  if (std::abs(pitch_rad) >= 1e-15)
+    q = glm::angleAxis(-pitch_rad, right) * q;
+
+  m_eye    = q * m_eye;
+  m_target = q * m_target;
+  m_up     = glm::normalize(q * m_up);
+  clamp_eye_outside_globe_();
+  orthonormalize_up_();
+}
 } // namespace camera
