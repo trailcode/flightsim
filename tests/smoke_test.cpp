@@ -12,6 +12,7 @@
 #include "config_download.h"
 #include "http_client.h"
 #include "tile_cache.h"
+#include "tile_store.h"
 #include "decoder_imagery.h"
 #include "mesh_terrain.h"
 #include "job_cpu.h"
@@ -654,6 +655,48 @@ TEST(Tiles, StoreGetNotStarvedByPuts)
   EXPECT_TRUE(done);
   EXPECT_TRUE(hit);
   EXPECT_EQ(got, body);
+  store.shutdown();
+}
+
+TEST(Tiles, StoreGbAndMaxBytes)
+{
+  EXPECT_EQ(tiles::tile_store_gb_to_bytes(2.0), tiles::c_tile_store_max_bytes);
+  EXPECT_NEAR(tiles::tile_store_bytes_to_gb(tiles::c_tile_store_max_bytes), 2.0, 1e-12);
+  EXPECT_EQ(tiles::tile_store_gb_to_bytes(0.0), tiles::c_tile_store_ui_min_bytes);
+  EXPECT_EQ(tiles::tile_store_gb_to_bytes(1000.0), tiles::c_tile_store_cap_bytes);
+
+  tiles::Tile_store store(":memory:");
+  EXPECT_EQ(store.max_bytes(), tiles::c_tile_store_max_bytes);
+
+  store.set_max_bytes(0);
+  EXPECT_EQ(store.max_bytes(), tiles::c_tile_store_min_bytes);
+
+  store.set_max_bytes(~0ull);
+  EXPECT_EQ(store.max_bytes(), tiles::c_tile_store_cap_bytes);
+
+  store.set_max_bytes(10000);
+  const std::vector<std::uint8_t> body(2000, 0x5a);
+  for (int i = 0; i < 3; ++i)
+    store.put("https://example.invalid/tile/sz/" + std::to_string(i), body);
+
+  const auto fill_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (store.stats().entries < 3 && std::chrono::steady_clock::now() < fill_deadline)
+  {
+    store.poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  ASSERT_EQ(store.stats().entries, 3);
+
+  store.set_max_bytes(2500);
+  const auto shrink_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (store.stats().bytes > 2500ull && std::chrono::steady_clock::now() < shrink_deadline)
+  {
+    store.poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+
+  EXPECT_LE(store.stats().bytes, 2500ull);
+  EXPECT_EQ(store.stats().entries, 1);
   store.shutdown();
 }
 

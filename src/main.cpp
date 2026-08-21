@@ -8,6 +8,7 @@
 #include "globe_renderer.h"
 #include "basemap_config.h"
 #include "config_download.h"
+#include "tile_store.h"
 
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
@@ -945,6 +946,23 @@ int main(int argc, char** argv)
 #else
       ImGui::Text("%d tiles  (%.1f MB SQLite)", renderer.stats().store_entries,
                   renderer.stats().store_bytes / (1024.0 * 1024.0));
+#endif
+    }
+
+    {
+      double gb = tiles::tile_store_bytes_to_gb(renderer.disk_cache_max_bytes());
+#if defined(__EMSCRIPTEN__)
+      ImGui::BeginDisabled();
+#endif
+      ImGui::InputDouble("Disk cache size", &gb, 0.1, 1.0, "%.2f GB");
+      if (ImGui::IsItemDeactivatedAfterEdit() || (ImGui::IsItemEdited() && !ImGui::IsItemActive()))
+        renderer.set_disk_cache_max_bytes(tiles::tile_store_gb_to_bytes(gb));
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip(
+            "SQLite LRU cap in GB (1024^3 bytes). Default 2. Range 0.05-64. Lowering drops oldest tiles. "
+            "WASM uses the browser origin quota.");
+#if defined(__EMSCRIPTEN__)
+      ImGui::EndDisabled();
 #endif
     }
 

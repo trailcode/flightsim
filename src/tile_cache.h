@@ -118,6 +118,8 @@ class Tile_cache
   // Existing store files are left in place. Default true.
   void               set_disk_cache_enabled(bool enabled) { m_disk_cache_enabled = enabled; }
   bool               disk_cache_enabled() const { return m_disk_cache_enabled; }
+  void               set_disk_cache_max_bytes(std::uint64_t n) { m_store.set_max_bytes(n); }
+  std::uint64_t      disk_cache_max_bytes() const { return m_store.max_bytes(); }
   // When true, accumulate session RAM/disk hit-miss. Toggling resets the totals. Default false.
   void               set_tally_totals_enabled(bool enabled);
   bool               tally_totals_enabled() const { return m_tally_totals; }
