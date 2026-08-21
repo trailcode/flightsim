@@ -39,6 +39,7 @@ Module notes live under `src/doc/` (IDE folder `src\doc`; see root `CMakeLists.t
 | [src/doc/architecture.md](../../src/doc/architecture.md)       | Cross-cutting pipeline / module map (`arch`)                       |
 | [src/doc/main.md](../../src/doc/main.md)                       | `src/main.cpp`                                                     |
 | [src/doc/globe_camera.md](../../src/doc/globe_camera.md)       | `src/globe_camera.*`                                               |
+| [src/doc/camera_path.md](../../src/doc/camera_path.md)         | `src/camera_path.*`                                                |
 | [src/doc/geo.md](../../src/doc/geo.md)                         | `src/constants.h`, `ecef.h`, `web_mercator.h`                      |
 | [src/doc/globe_renderer.md](../../src/doc/globe_renderer.md)   | `src/globe_renderer.*`                                             |
 | [src/doc/tile_selector.md](../../src/doc/tile_selector.md)     | `src/tile_selector.*`                                              |
