@@ -12,6 +12,7 @@ Open **technical plans** for work that is in the tree but not finished, or that 
 
 ## Plans
 
-| Plan                           | Topic                                |
-| ------------------------------ | ------------------------------------ |
-| [atmosphere.md](atmosphere.md) | Karman-shell sky / limb (first pass) |
+| Plan                           | Topic                                              |
+| ------------------------------ | -------------------------------------------------- |
+| [atmosphere.md](atmosphere.md) | Karman-shell sky / limb (first pass)               |
+| [optimize.md](optimize.md)     | Frame-time / streaming (GPU uploads, RAM, CPU)     |

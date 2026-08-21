@@ -3,6 +3,7 @@
 // Emscripten HiDPI: see third_party/imgui/PATCHES.md (imgui#7519).
 
 #include "globe_camera.h"
+#include "camera_path.h"
 #include "constants.h"
 #include "globe_renderer.h"
 #include "basemap_config.h"
@@ -37,6 +38,51 @@
 #include <emscripten.h>
 #include <emscripten/html5.h>
 #include "emscripten/emscripten_mainloop_stub.h"
+
+namespace
+{
+std::string g_cam_path_load_text;
+bool        g_cam_path_load_ready = false;
+} // namespace
+
+EM_JS(void, flightsim_camera_path_download, (const char* name, const char* text), {
+  const n    = UTF8ToString(name);
+  const t    = UTF8ToString(text);
+  const blob = new Blob([t], {type: "text/plain"});
+  const a    = document.createElement("a");
+  a.href     = URL.createObjectURL(blob);
+  a.download = n;
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+EM_JS(void, flightsim_camera_path_pick_file, (), {
+  const input    = document.createElement("input");
+  input.type     = "file";
+  input.accept   = ".txt,text/plain";
+  input.onchange = function(e) {
+    const f = e.target.files[0];
+    if (!f)
+      return;
+    const r  = new FileReader();
+    r.onload = function() {
+      const s = r.result ? String(r.result) : "";
+      const n = lengthBytesUTF8(s) + 1;
+      const p = _malloc(n);
+      stringToUTF8(s, p, n);
+      Module._flightsim_camera_path_on_file(p);
+      _free(p);
+    };
+    r.readAsText(f);
+  };
+  input.click();
+});
+
+extern "C" EMSCRIPTEN_KEEPALIVE void flightsim_camera_path_on_file(const char* text)
+{
+  g_cam_path_load_text  = text ? text : "";
+  g_cam_path_load_ready = true;
+}
 #endif
 
 #if defined(_WIN32) && !defined(__EMSCRIPTEN__)
@@ -216,6 +262,8 @@ int main(int argc, char** argv)
   renderer.set_basemap_catalog(load_basemaps_or_default_());
 
   camera::Globe_camera camera;
+  camera::Camera_path  cam_path;
+  std::string          cam_path_status;
 
   bool   show_demo         = false;
   bool   show_flightsim    = true;
@@ -275,6 +323,18 @@ int main(int argc, char** argv)
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
 
+#ifdef __EMSCRIPTEN__
+    if (g_cam_path_load_ready)
+    {
+      g_cam_path_load_ready = false;
+      std::string err;
+      if (cam_path.from_text(g_cam_path_load_text, err))
+        cam_path_status = "Loaded " + std::to_string(cam_path.sample_count()) + " samples";
+      else
+        cam_path_status = err;
+    }
+#endif
+
     if (ImGui::BeginMainMenuBar())
     {
       if (ImGui::BeginMenu("View"))
@@ -291,7 +351,7 @@ int main(int argc, char** argv)
     }
 
     // LMB pan (arcball); RMB tilt/spin; scroll or MMB-drag zoom. Mesh pick at press / scroll.
-    if (!io.WantCaptureMouse)
+    if (!io.WantCaptureMouse && !cam_path.replaying())
     {
       const float vw = io.DisplaySize.x > 1.0f ? io.DisplaySize.x : 1.0f;
       const float vh = io.DisplaySize.y > 1.0f ? io.DisplaySize.y : 1.0f;
@@ -418,7 +478,7 @@ int main(int argc, char** argv)
       const bool other_drag = arcball_dragging || tilt_dragging || zoom_dragging;
       float      kx         = 0.0f;
       float      ky         = 0.0f;
-      if (arrow_keys_pan && !keys_busy && !other_drag)
+      if (arrow_keys_pan && !keys_busy && !other_drag && !cam_path.replaying())
       {
         if (ImGui::IsKeyDown(ImGuiKey_LeftArrow))
           kx += 1.0f;
@@ -442,7 +502,7 @@ int main(int argc, char** argv)
     }
 
     // Z/X: roll about Earth-center -> camera (Z = CW, X = CCW looking at Earth).
-    if (!io.WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
+    if (!io.WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) && !cam_path.replaying())
     {
       float roll = 0.0f;
       if (ImGui::IsKeyDown(ImGuiKey_Z))
@@ -456,6 +516,25 @@ int main(int argc, char** argv)
         camera.roll_about_radial(static_cast<double>(roll) * geo::c_pi * 0.5 * static_cast<double>(key_speed) *
                                  alt_scale * static_cast<double>(dt));
       }
+    }
+
+    {
+      const double now = glfwGetTime();
+      if (cam_path.replaying())
+      {
+        if (arcball_dragging)
+          camera.end_arcball();
+        if (tilt_dragging)
+          camera.end_tilt();
+        if (zoom_dragging)
+          camera.end_zoom();
+        arcball_dragging = false;
+        tilt_dragging    = false;
+        zoom_dragging    = false;
+        cam_path.tick_replay(static_cast<double>(io.DeltaTime), camera);
+      }
+      else if (cam_path.recording())
+        cam_path.tick_record(now, camera);
     }
 
     renderer.update(camera);
@@ -601,7 +680,7 @@ int main(int argc, char** argv)
 
     if (show_camera)
     {
-      ImGui::SetNextWindowSize(ImVec2(380, 220), ImGuiCond_FirstUseEver);
+      ImGui::SetNextWindowSize(ImVec2(380, 360), ImGuiCond_FirstUseEver);
       ImGui::Begin("camera", &show_camera);
       ImGui::Text("Eye lat %.4f  lon %.4f", camera.eye_lat() * geo::c_rad_to_deg, camera.eye_lon() * geo::c_rad_to_deg);
       ImGui::Text("Alt %.0f m  tilt %.1f deg", camera.range(), camera.tilt_deg());
@@ -616,6 +695,119 @@ int main(int argc, char** argv)
         ImGui::SetTooltip(
             "Pan and Z/X roll multiplier (default 0.65). Hold Shift for half speed. Scales with altitude.");
       ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom  Arrows pan  Z/X roll");
+      ImGui::Separator();
+      ImGui::Text("Path");
+      {
+        float interval = static_cast<float>(cam_path.interval_s());
+        if (ImGui::SliderFloat("Sample interval", &interval, static_cast<float>(camera::c_min_camera_path_interval_s),
+                               static_cast<float>(camera::c_max_camera_path_interval_s), "%.2f s"))
+          cam_path.set_interval_s(static_cast<double>(interval));
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("Seconds between recorded camera poses (default 0.20). Replay interpolates between them.");
+
+        if (cam_path.recording())
+        {
+          if (ImGui::Button("Stop record"))
+            cam_path.stop_record();
+        }
+        else if (ImGui::Button("Record"))
+          cam_path.start_record(glfwGetTime(), camera);
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("Capture eye/target/up on this interval. Starts a new take.");
+
+        ImGui::SameLine();
+        if (cam_path.replaying())
+        {
+          if (ImGui::Button("Stop replay"))
+            cam_path.stop_replay();
+        }
+        else
+        {
+          if (cam_path.sample_count() < 1)
+            ImGui::BeginDisabled();
+          if (ImGui::Button("Replay"))
+            cam_path.start_replay();
+          if (cam_path.sample_count() < 1)
+            ImGui::EndDisabled();
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+          ImGui::SetTooltip("Play back the last recording. Camera input is ignored until it ends or you stop.");
+
+        ImGui::SameLine();
+        if (cam_path.sample_count() < 1)
+          ImGui::BeginDisabled();
+        if (ImGui::Button("Save"))
+        {
+          std::string err;
+          if (cam_path.save_file(cam_path.default_file_path(), err))
+          {
+            cam_path_status = "Saved " + std::to_string(cam_path.sample_count()) + " samples";
+#ifdef __EMSCRIPTEN__
+            std::string text;
+            cam_path.to_text(text);
+            flightsim_camera_path_download("camera_path.txt", text.c_str());
+            cam_path_status += " (download)";
+#endif
+          }
+          else
+            cam_path_status = err;
+        }
+        if (cam_path.sample_count() < 1)
+          ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        {
+#ifdef __EMSCRIPTEN__
+          ImGui::SetTooltip("Download camera_path.txt.");
+#else
+          ImGui::SetTooltip("Write %%LOCALAPPDATA%%\\flightsim\\camera_path.txt");
+#endif
+        }
+
+        ImGui::SameLine();
+        if (ImGui::Button("Load"))
+        {
+#ifdef __EMSCRIPTEN__
+          flightsim_camera_path_pick_file();
+          cam_path_status = "Pick a camera_path.txt file";
+#else
+          std::string err;
+          if (cam_path.load_file(cam_path.default_file_path(), err))
+            cam_path_status = "Loaded " + std::to_string(cam_path.sample_count()) + " samples";
+          else
+            cam_path_status = err;
+#endif
+        }
+        if (ImGui::IsItemHovered())
+        {
+#ifdef __EMSCRIPTEN__
+          ImGui::SetTooltip("Open a previously saved camera_path.txt.");
+#else
+          ImGui::SetTooltip("Read %%LOCALAPPDATA%%\\flightsim\\camera_path.txt");
+#endif
+        }
+
+        ImGui::SameLine();
+        if (cam_path.sample_count() < 1)
+          ImGui::BeginDisabled();
+        if (ImGui::Button("Clear"))
+        {
+          cam_path.clear();
+          cam_path_status = "Cleared";
+        }
+        if (cam_path.sample_count() < 1)
+          ImGui::EndDisabled();
+
+        if (cam_path.recording())
+          ImGui::Text("Recording  %d samples  %.1f s", cam_path.sample_count(), cam_path.duration_s());
+        else if (cam_path.replaying())
+          ImGui::Text("Replaying  %.1f / %.1f s  (%d samples)", cam_path.play_t(), cam_path.duration_s(),
+                      cam_path.sample_count());
+        else
+          ImGui::Text("%d samples  %.1f s", cam_path.sample_count(), cam_path.duration_s());
+
+        if (!cam_path_status.empty())
+          ImGui::TextWrapped("%s", cam_path_status.c_str());
+      }
       ImGui::End();
     }
 

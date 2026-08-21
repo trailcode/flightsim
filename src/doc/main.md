@@ -25,9 +25,9 @@ Native: `while (!glfwWindowShouldClose)`. Emscripten: `EMSCRIPTEN_MAINLOOP_*` st
 Per frame:
 
 1. Poll GLFW; acquire surface texture; ImGui NewFrame.
-2. If ImGui does not want the mouse: drive camera (LMB pan/arcball, RMB tilt/spin, scroll/MMB zoom). Pan, tilt, and zoom pick elevated tile meshes at gesture start (sea-level sphere fallback). A yellow 7px Phong sphere marks the grab while RMB tilt or MMB zoom dragging. **Arrow keys pan** (on by default) maps Up/Down/Left/Right to `orbit_about_origin` (Earth-center; no screen pick). Arrows are ignored while typing or a popup is open. **Z** / **X** call `roll_about_radial` (Earth-center -> eye). Keyboard pan/roll step uses smoothed `1/FPS`, scales with `camera.range()` (1.0 at 1000 km, clamped), and **Keyboard speed** (default 0.65; **Shift** halves it).
-3. ImGui **flightsim** (basemap, LoD / elevation / sun / sky / atmosphere / debug; **View** toggles visibility). **camera** (eye lat/lon, alt/tilt, near/far, **Arrow keys pan**, **Keyboard speed**). **Stats** (FPS, zoom, tiles drawn/cull, GPU mesh res). **cache** (RAM working set, Rasters/Elevation hit-miss, **Total**, **Hide RAM**, **Disk cache**, workers, **GPU uploads / frame**, Clear tiles). Attribution stays on **flightsim**.
-4. `renderer.update(camera)`.
+2. If ImGui does not want the mouse and a camera path is not replaying: drive camera (LMB pan/arcball, RMB tilt/spin, scroll/MMB zoom). Pan, tilt, and zoom pick elevated tile meshes at gesture start (sea-level sphere fallback). A yellow 7px Phong sphere marks the grab while RMB tilt or MMB zoom dragging. **Arrow keys pan** (on by default) maps Up/Down/Left/Right to `orbit_about_origin` (Earth-center; no screen pick). Arrows are ignored while typing or a popup is open. **Z** / **X** call `roll_about_radial` (Earth-center -> eye). Keyboard pan/roll step uses smoothed `1/FPS`, scales with `camera.range()` (1.0 at 1000 km, clamped), and **Keyboard speed** (default 0.65; **Shift** halves it).
+3. ImGui **flightsim** (basemap, LoD / elevation / sun / sky / atmosphere / debug; **View** toggles visibility). **camera** (eye lat/lon, alt/tilt, near/far, **Arrow keys pan**, **Keyboard speed**, path **Record** / **Replay** / **Save** / **Load**). **Stats** (FPS, zoom, tiles drawn/cull, GPU mesh res). **cache** (RAM working set, Rasters/Elevation hit-miss, **Total**, **Hide RAM**, **Disk cache**, workers, **GPU uploads / frame**, Clear tiles). Attribution stays on **flightsim**.
+4. Camera path tick (sample while recording, or interpolate pose while replaying) then `renderer.update(camera)`.
 5. Begin color+depth pass -> `renderer.draw` -> ImGui draw data -> submit; `wgpuSurfacePresent` on native only.
 
 ## Design notes
@@ -39,5 +39,6 @@ Per frame:
 ## Related
 
 - [globe_camera.md](globe_camera.md) -- input semantics
+- [camera_path.md](camera_path.md) -- record / replay
 - [globe_renderer.md](globe_renderer.md) -- update/draw
 - [basemap_config.md](basemap_config.md) -- catalog load

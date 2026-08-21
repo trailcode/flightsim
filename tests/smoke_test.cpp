@@ -15,6 +15,7 @@
 #include "decoder_imagery.h"
 #include "mesh_terrain.h"
 #include "job_cpu.h"
+#include "camera_path.h"
 
 #include <atomic>
 #include <chrono>
@@ -893,4 +894,46 @@ TEST(Tiles, JobCpuCompletesOnPoll)
     jobs.poll();
   }
   EXPECT_EQ(done_n, 7);
+}
+
+TEST(Camera, PathInterpolatesAndRoundtrips)
+{
+  camera::Globe_camera a;
+  a.set_pose(glm::dvec3(geo::c_earth_radius * 2.0, 0.0, 0.0), glm::dvec3(0.0), glm::dvec3(0.0, 0.0, 1.0));
+  camera::Globe_camera b;
+  b.set_pose(glm::dvec3(0.0, geo::c_earth_radius * 2.0, 0.0), glm::dvec3(0.0), glm::dvec3(0.0, 0.0, 1.0));
+
+  camera::Camera_path path;
+  path.set_interval_s(0.2);
+  path.start_record(0.0, a);
+  path.tick_record(0.2, b);
+  path.stop_record();
+  ASSERT_EQ(path.sample_count(), 2);
+  EXPECT_NEAR(path.duration_s(), 0.2, 1e-12);
+
+  glm::dvec3 eye, target, up;
+  ASSERT_TRUE(path.sample_at(0.1, eye, target, up));
+  EXPECT_NEAR(glm::length(eye), geo::c_earth_radius * 2.0, 1.0);
+  EXPECT_NEAR(eye.x, eye.y, 1.0);
+  EXPECT_GT(eye.x, 0.0);
+
+  std::string text;
+  ASSERT_TRUE(path.to_text(text));
+  camera::Camera_path loaded;
+  std::string         err;
+  ASSERT_TRUE(loaded.from_text(text, err)) << err;
+  EXPECT_EQ(loaded.sample_count(), 2);
+  EXPECT_NEAR(loaded.interval_s(), 0.2, 1e-9);
+
+  const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "flightsim_camera_path_test.txt";
+  ASSERT_TRUE(path.save_file(tmp.string(), err)) << err;
+  camera::Camera_path from_file;
+  ASSERT_TRUE(from_file.load_file(tmp.string(), err)) << err;
+  EXPECT_EQ(from_file.sample_count(), 2);
+  std::filesystem::remove(tmp);
+
+  path.set_interval_s(0.01);
+  EXPECT_NEAR(path.interval_s(), camera::c_min_camera_path_interval_s, 1e-12);
+  path.set_interval_s(9.0);
+  EXPECT_NEAR(path.interval_s(), camera::c_max_camera_path_interval_s, 1e-12);
 }

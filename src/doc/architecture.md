@@ -56,6 +56,7 @@ Doc filenames match `src/` stems (same idea as EzyCad `src/doc/`). Flat layout: 
 | ----------------------------------------------- | ---------------------------------------- |
 | [`main.cpp`](../main.cpp)                       | [main.md](main.md)                       |
 | [`globe_camera.*`](../globe_camera.h)           | [globe_camera.md](globe_camera.md)       |
+| [`camera_path.*`](../camera_path.h)             | [camera_path.md](camera_path.md)         |
 | [`constants.h`](../constants.h) / [`ecef.h`](../ecef.h) / [`web_mercator.h`](../web_mercator.h) | [geo.md](geo.md) |
 | [`globe_renderer.*`](../globe_renderer.h)       | [globe_renderer.md](globe_renderer.md)   |
 | [`tile_selector.*`](../tile_selector.h)         | [tile_selector.md](tile_selector.md)     |

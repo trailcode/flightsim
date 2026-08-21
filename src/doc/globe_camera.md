@@ -34,10 +34,11 @@ Constants: `c_default_fovy_rad`, `c_min_camera_altitude_m` (3 m above sea level)
 
 Picking (host `world_ray` -> `pick_terrain` on drawn GPU meshes, else `pick_sea_level`): at LMB press (`begin_arcball_at`), RMB press (`begin_tilt_at`), MMB press (`begin_zoom_at`), and each scroll tick (`zoom_about`). Camera-only `begin_tilt` / `begin_zoom` / `zoom` still use the sea-level sphere. LMB drag then intersects the grab-radius sphere (or a tangent plane if the eye is inside that sphere).
 
-Helpers for UI/stats: `range()` (approx altitude), `tilt_deg()`, `eye_lat` / `eye_lon`, `look_at_lat` / `look_at_lon`.
+Helpers for UI/stats: `range()` (approx altitude), `tilt_deg()`, `eye_lat` / `eye_lon`, `look_at_lat` / `look_at_lon`. `set_pose(eye, target, up)` snaps the view (path replay); ends pan/tilt/zoom and clamps the eye outside the globe.
 
 ## Related
 
 - [main.md](main.md) -- who calls the input APIs
+- [camera_path.md](camera_path.md) -- record / replay
 - [geo.md](geo.md) -- ECEF / geodetic helpers
 - [globe_renderer.md](globe_renderer.md) -- consumes view; supplies near/far for draw
