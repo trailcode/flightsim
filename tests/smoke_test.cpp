@@ -13,10 +13,12 @@
 #include "http_client.h"
 #include "tile_cache.h"
 #include "tile_store.h"
+#include "tile_manifest.h"
 #include "decoder_imagery.h"
 #include "mesh_terrain.h"
 #include "job_cpu.h"
 #include "camera_path.h"
+#include "prefs_cache.h"
 
 #include <atomic>
 #include <chrono>
@@ -979,4 +981,83 @@ TEST(Camera, PathInterpolatesAndRoundtrips)
   EXPECT_NEAR(path.interval_s(), camera::c_min_camera_path_interval_s, 1e-12);
   path.set_interval_s(9.0);
   EXPECT_NEAR(path.interval_s(), camera::c_max_camera_path_interval_s, 1e-12);
+}
+
+TEST(Tiles, ManifestRoundtripAndRequestLog)
+{
+  tiles::Tile_manifest man;
+  man.urls = {"https://example.invalid/a", "https://example.invalid/b", "https://example.invalid/a"};
+  std::string text;
+  ASSERT_TRUE(man.to_text(text));
+  EXPECT_NE(text.find("flightsim-tile-manifest 1"), std::string::npos);
+
+  tiles::Tile_manifest loaded;
+  std::string          err;
+  ASSERT_TRUE(loaded.from_text(text, err)) << err;
+  ASSERT_EQ(loaded.urls.size(), 2u);
+  EXPECT_EQ(loaded.urls[0], "https://example.invalid/a");
+  EXPECT_EQ(loaded.urls[1], "https://example.invalid/b");
+
+  tiles::Tile_manifest from_comments;
+  ASSERT_TRUE(from_comments.from_text("flightsim-tile-manifest 1\n# skip\nhttps://example.invalid/c\n", err)) << err;
+  ASSERT_EQ(from_comments.urls.size(), 1u);
+
+  tiles::Tile_manifest bad;
+  EXPECT_FALSE(bad.from_text("not-a-manifest\n", err));
+
+  const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "flightsim_tile_manifest_test.txt";
+  ASSERT_TRUE(man.save_file(tmp.string(), err)) << err;
+  tiles::Tile_manifest from_file;
+  ASSERT_TRUE(from_file.load_file(tmp.string(), err)) << err;
+  EXPECT_EQ(from_file.urls.size(), 2u);
+  std::filesystem::remove(tmp);
+
+  tiles::Http_client http;
+  tiles::Tile_cache  cache(http, 8, ":memory:");
+  cache.begin_request_log();
+  const geo::Tile_id id{3, 5, 6};
+  cache.request(tiles::Tile_key{tiles::Tile_layer::Elevation, id});
+  cache.request(tiles::Tile_key{tiles::Tile_layer::Elevation, id});
+  ASSERT_EQ(cache.request_log().size(), 1u);
+  EXPECT_EQ(cache.request_log()[0], tiles::Tile_cache::elevation_url(id));
+  cache.end_request_log();
+  EXPECT_FALSE(cache.request_log_enabled());
+  http.shutdown();
+}
+
+TEST(Tiles, CachePrefsRoundtripAndClamp)
+{
+  tiles::Cache_prefs p;
+  p.totals      = false;
+  p.hide_ram    = false;
+  p.disk        = false;
+  p.disk_bytes  = tiles::tile_store_gb_to_bytes(1.5);
+  p.workers     = 12;
+  p.gpu_uploads = 24;
+
+  std::string text;
+  ASSERT_TRUE(tiles::cache_prefs_to_text(p, text));
+  EXPECT_NE(text.find("flightsim-cache-prefs 1"), std::string::npos);
+
+  tiles::Cache_prefs loaded;
+  std::string        err;
+  ASSERT_TRUE(tiles::cache_prefs_from_text(text, loaded, err)) << err;
+  EXPECT_FALSE(loaded.totals);
+  EXPECT_FALSE(loaded.hide_ram);
+  EXPECT_FALSE(loaded.disk);
+  EXPECT_EQ(loaded.workers, 12u);
+  EXPECT_EQ(loaded.gpu_uploads, 24);
+  EXPECT_NEAR(tiles::tile_store_bytes_to_gb(loaded.disk_bytes), 1.5, 1e-6);
+
+  tiles::Cache_prefs clamped;
+  ASSERT_TRUE(tiles::cache_prefs_from_text(
+      "flightsim-cache-prefs 1\nworkers 99\ngpu_uploads 0\n# skip\nhide_ram 0\n", clamped, err))
+      << err;
+  EXPECT_EQ(clamped.workers, tiles::c_max_concurrent_tile_downloads);
+  EXPECT_EQ(clamped.gpu_uploads, globe::c_min_gpu_uploads_per_frame);
+  EXPECT_FALSE(clamped.hide_ram);
+  EXPECT_TRUE(clamped.totals);
+
+  tiles::Cache_prefs bad;
+  EXPECT_FALSE(tiles::cache_prefs_from_text("not-prefs\n", bad, err));
 }

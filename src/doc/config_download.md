@@ -10,7 +10,7 @@ constexpr unsigned c_max_concurrent_tile_downloads     = 32;
 
 Maintainers: update this file when the constants or their consumers change (see [agents/conventions/token-lean.md](../../agents/conventions/token-lean.md#developer-docs-in-srcdoc)). Overview: [architecture.md](architecture.md).
 
-`Http_client` starts at the default. The ImGui **Worker threads** slider calls `set_max_concurrent_downloads`, clamped to `[min, max]`.
+`Http_client` starts at the default. The ImGui **Worker threads** slider calls `set_max_concurrent_downloads`, clamped to `[min, max]`. The value is persisted with other **cache** pane knobs ([prefs_cache.md](prefs_cache.md)).
 
 Used as:
 

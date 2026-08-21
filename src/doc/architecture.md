@@ -66,6 +66,8 @@ Doc filenames match `src/` stems (same idea as EzyCad `src/doc/`). Flat layout: 
 | [`http_client.*`](../http_client.h)             | [http_client.md](http_client.md)         |
 | [`tile_store.*`](../tile_store.h)               | [tile_store.md](tile_store.md)           |
 | [`tile_cache.*`](../tile_cache.h)               | [tile_cache.md](tile_cache.md)           |
+| [`tile_manifest.*`](../tile_manifest.h)         | [tile_manifest.md](tile_manifest.md)     |
+| [`prefs_cache.*`](../prefs_cache.h)             | [prefs_cache.md](prefs_cache.md)         |
 | [`decoder_imagery.*`](../decoder_imagery.h)     | [decoder_imagery.md](decoder_imagery.md) |
 | [`mesh_terrain.*`](../mesh_terrain.h)           | [mesh_terrain.md](mesh_terrain.md)       |
 | [`lerc_decoder.*`](../lerc_decoder.h)           | [lerc_decoder.md](lerc_decoder.md)       |
@@ -78,8 +80,8 @@ Namespaces (not folders): `camera`, `geo`, `globe`, `tiles`.
 Owned by [`main.cpp`](../main.cpp) (native `while` / Emscripten main-loop stub):
 
 1. **Poll events** -- GLFW; ImGui NewFrame.
-2. **Camera input** -- LMB pan/arcball, RMB tilt/spin, scroll/MMB zoom; optional arrow keys as LMB-direction pan; Z/X roll about Earth-center -> eye (keyboard rates: 1/FPS, altitude, **Keyboard speed**); mesh pick at gesture start (mouse skipped when ImGui wants the mouse).
-3. **ImGui** -- **View** menu toggles **flightsim**, **camera**, **Stats**, **cache**. **flightsim**: basemap, LoD / Elevation LoD, sun, skybox, atmosphere, debug. **camera**: pose, near/far, keyboard pan/roll. **Stats**: FPS, zoom, tile/GPU counts. **cache**: property table, disk cache / size, workers, GPU uploads.
+2. **Camera input** -- LMB pan/arcball, RMB tilt/spin, scroll/MMB zoom; optional arrow keys as LMB-direction pan; Z/X roll about Earth-center -> eye (arrow rate: 1/FPS, altitude, **Keyboard speed**; Z/X: 1/FPS and speed only); mesh pick at gesture start (mouse skipped when ImGui wants the mouse).
+3. **ImGui** -- **View** menu toggles **flightsim**, **camera**, **Stats**, **cache**. **flightsim**: basemap, LoD / Elevation LoD, sun, skybox, atmosphere, debug. **camera**: pose, near/far, keyboard pan/roll, path record/replay and **Load tiles**. **Stats**: FPS, zoom, tile/GPU counts. **cache**: property table, **Total** / **Hide RAM** (default on), disk cache / size, workers, GPU uploads (persisted, [prefs_cache.md](prefs_cache.md)).
 4. **`Globe_renderer::update(cam)`** -- advance HTTP/cache, select visible tiles, apply CPU-job completions, upload GPU meshes/textures, tighten near/far.
 5. **Begin WebGPU render pass** (clear color + depth) -> **`Globe_renderer::draw`** -> ImGui draw data -> submit (and present on native).
 

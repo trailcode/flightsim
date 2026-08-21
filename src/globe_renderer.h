@@ -94,7 +94,15 @@ class Globe_renderer
   void set_apply_elevation(bool enabled) { m_apply_elevation = enabled; }
   void set_disk_cache_enabled(bool enabled) { m_imagery.set_disk_cache_enabled(enabled); }
   void set_disk_cache_max_bytes(std::uint64_t n) { m_imagery.set_disk_cache_max_bytes(n); }
+  void begin_request_log() { m_imagery.begin_request_log(); }
+  void end_request_log() { m_imagery.end_request_log(); }
+  bool request_log_enabled() const { return m_imagery.request_log_enabled(); }
+  const std::vector<std::string>& request_log() const { return m_imagery.request_log(); }
+  void start_disk_ensure(std::vector<std::string> urls) { m_imagery.start_disk_ensure(std::move(urls)); }
+  void stop_disk_ensure() { m_imagery.stop_disk_ensure(); }
+  tiles::Disk_ensure_stats disk_ensure_stats() const { return m_imagery.disk_ensure_stats(); }
   void set_tally_totals_enabled(bool enabled) { m_imagery.set_tally_totals_enabled(enabled); }
+  void clear_tally() { m_imagery.clear_tally(); }
   void set_elevation_lod_multiplier(float m) { m_elevation_lod_multiplier = m; }
   void set_sun_offset_deg(float deg) { m_sun_offset_deg = deg; }
   void set_sky_enabled(bool enabled) { m_sky_enabled = enabled; }

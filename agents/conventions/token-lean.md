@@ -49,6 +49,7 @@ Module notes live under `src/doc/` (IDE folder `src\doc`; see root `CMakeLists.t
 | [src/doc/http_client.md](../../src/doc/http_client.md)         | `src/http_client.*`                                                |
 | [src/doc/tile_store.md](../../src/doc/tile_store.md)           | `src/tile_store.*`                                                 |
 | [src/doc/tile_cache.md](../../src/doc/tile_cache.md)           | `src/tile_cache.*`                                                 |
+| [src/doc/tile_manifest.md](../../src/doc/tile_manifest.md)     | `src/tile_manifest.*`                                              |
 | [src/doc/decoder_imagery.md](../../src/doc/decoder_imagery.md) | `src/decoder_imagery.*`                                            |
 | [src/doc/mesh_terrain.md](../../src/doc/mesh_terrain.md)       | `src/mesh_terrain.*`                                               |
 | [src/doc/lerc_decoder.md](../../src/doc/lerc_decoder.md)       | `src/lerc_decoder.*`                                               |

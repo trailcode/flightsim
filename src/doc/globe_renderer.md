@@ -45,7 +45,7 @@ Relative-to-eye look-at; optional NASA sky cubemap (fullscreen triangle, depth w
 
 ## Public knobs (from `main`)
 
-`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_apply_elevation`, `set_disk_cache_enabled`, `set_disk_cache_max_bytes`, `set_tally_totals_enabled`, `set_elevation_lod_multiplier`, `set_sun_offset_deg`, `set_sky_enabled`, `set_atm_enabled`, `sky_space_factor`, `set_max_concurrent_downloads`, `set_max_gpu_uploads_per_frame`, `set_debug_draw_obbs`, `set_debug_wireframe`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
+`set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_apply_elevation`, `set_disk_cache_enabled`, `set_disk_cache_max_bytes`, `begin_request_log` / `end_request_log` / `start_disk_ensure`, `set_tally_totals_enabled`, `clear_tally`, `set_elevation_lod_multiplier`, `set_sun_offset_deg`, `set_sky_enabled`, `set_atm_enabled`, `sky_space_factor`, `set_max_concurrent_downloads`, `set_max_gpu_uploads_per_frame`, `set_debug_draw_obbs`, `set_debug_wireframe`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
 
 **GPU uploads / frame** (default 16, range 1-64, **cache** pane): shared cap on GPU writes per `update` -- `rebuild_tile_` texture uploads, `write_tile_mesh_` buffer creates, and stitch vertex re-uploads. Lower steadies frame time; higher fills holes faster after pan/zoom.
 
@@ -53,9 +53,11 @@ Relative-to-eye look-at; optional NASA sky cubemap (fullscreen triangle, depth w
 
 **Disk cache** (default on, **cache** pane): SQLite / Cache Storage `get` before HTTP and `put` of successful bodies. Off uses RAM then HTTP only; existing store files are kept. **Disk cache size** (native, GB double, default 2, range 0.05-64) sets the SQLite LRU cap (`set_disk_cache_max_bytes`); lowering evicts oldest tiles. WASM keeps the origin quota.
 
-**Total** (default off, **cache** pane): accumulate Rasters/Elevation RAM and disk hit-miss until unchecked. Toggling resets the totals.
+**Total** (default on, **cache** pane): accumulate Rasters/Elevation RAM and disk hit-miss until unchecked. Toggling resets the totals. **Clear hits** zeros frame and session counters without changing **Total**.
 
-**Hide RAM** (default off, **cache** pane): hide RAM working-set and RAM hit/miss rows. Disk rows stay.
+**Hide RAM** (default on, **cache** pane): hide RAM working-set and RAM hit/miss rows. Disk rows stay.
+
+Cache pane knobs (**Total**, **Hide RAM**, **Disk cache**, **Disk cache size**, **Worker threads**, **GPU uploads / frame**) persist via [prefs_cache.md](prefs_cache.md).
 
 **Elevation LoD multiplier** (default 0.5): elevation zoom **and mesh tessellation** relative to the imagery tile. `1.0` requests the same z (still capped at 16) with 16 quads per edge; `0.5` / `0.25` drop one / two zoom levels and halve / quarter the grid (min 4). Disabled in the UI while Apply elevation is off.
 
@@ -72,6 +74,6 @@ Tile OBBs start as sea-level footprints with ENU-Z padded by a height range (dec
 ## Related
 
 - [tile_selector.md](tile_selector.md), [tile_obb.md](tile_obb.md)
-- [tile_cache.md](tile_cache.md), [decoder_imagery.md](decoder_imagery.md), [mesh_terrain.md](mesh_terrain.md), [lerc_decoder.md](lerc_decoder.md)
+- [tile_cache.md](tile_cache.md), [tile_manifest.md](tile_manifest.md), [decoder_imagery.md](decoder_imagery.md), [mesh_terrain.md](mesh_terrain.md), [lerc_decoder.md](lerc_decoder.md)
 - [main.md](main.md)
 - Future atmosphere work: [plans/atmosphere.md](plans/atmosphere.md)

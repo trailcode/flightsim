@@ -150,14 +150,21 @@ void Tile_cache::set_capacity(std::size_t capacity)
   evict_();
 }
 
+void Tile_cache::clear_tally()
+{
+  m_tally[0]       = {};
+  m_tally[1]       = {};
+  m_tally_frame[0] = {};
+  m_tally_frame[1] = {};
+}
+
 void Tile_cache::set_tally_totals_enabled(bool enabled)
 {
   if (enabled == m_tally_totals)
     return;
 
   m_tally_totals = enabled;
-  m_tally[0]     = {};
-  m_tally[1]     = {};
+  clear_tally();
 }
 
 void Tile_cache::set_basemap_catalog(std::vector<Basemap_def> catalog)
@@ -300,6 +307,8 @@ void Tile_cache::evict_()
 
 void Tile_cache::request(const Tile_key& key)
 {
+  note_request_url_(key);
+
   auto it = m_map.find(key);
   if (it != m_map.end())
   {
@@ -339,6 +348,143 @@ void Tile_cache::request(const Tile_key& key)
     it->second.store_id =
         m_store.get(url, [this, key](Tile_store_result result) { on_store_(key, std::move(result)); });
   }
+}
+
+void Tile_cache::note_request_url_(const Tile_key& key)
+{
+  if (!m_request_log_enabled)
+    return;
+
+  const std::string url =
+      (key.layer == Tile_layer::Imagery) ? imagery_url(key.id) : elevation_url(key.id);
+  if (url.empty())
+    return;
+
+  if (m_request_log_seen.insert(url).second)
+    m_request_log.push_back(url);
+}
+
+void Tile_cache::begin_request_log()
+{
+  m_request_log.clear();
+  m_request_log_seen.clear();
+  m_request_log_enabled = true;
+}
+
+void Tile_cache::end_request_log()
+{
+  m_request_log_enabled = false;
+}
+
+void Tile_cache::stop_disk_ensure()
+{
+  ++m_ensure_gen;
+  m_ensure_queue.clear();
+  m_ensure_inflight = 0;
+  m_ensure_active   = false;
+}
+
+void Tile_cache::start_disk_ensure(std::vector<std::string> urls)
+{
+  stop_disk_ensure();
+
+  std::unordered_set<std::string> seen;
+  for (std::string& url : urls)
+  {
+    if (url.empty() || !seen.insert(url).second)
+      continue;
+    m_ensure_queue.push_back(std::move(url));
+  }
+
+  m_ensure_total    = static_cast<int>(m_ensure_queue.size());
+  m_ensure_done     = 0;
+  m_ensure_failed   = 0;
+  m_ensure_inflight = 0;
+  m_ensure_active   = m_ensure_total > 0;
+}
+
+Disk_ensure_stats Tile_cache::disk_ensure_stats() const
+{
+  Disk_ensure_stats s;
+  s.active  = m_ensure_active;
+  s.total   = m_ensure_total;
+  s.done    = m_ensure_done;
+  s.failed  = m_ensure_failed;
+  s.pending = static_cast<int>(m_ensure_queue.size()) + m_ensure_inflight;
+  return s;
+}
+
+void Tile_cache::finish_ensure_item_(bool ok)
+{
+  if (ok)
+    ++m_ensure_done;
+  else
+    ++m_ensure_failed;
+
+  if (m_ensure_inflight > 0)
+    --m_ensure_inflight;
+
+  if (m_ensure_queue.empty() && m_ensure_inflight == 0)
+    m_ensure_active = false;
+}
+
+void Tile_cache::on_ensure_store_(std::uint64_t gen, std::string url, Tile_store_result result)
+{
+  if (gen != m_ensure_gen)
+    return;
+
+  if (result.error == "cancelled")
+  {
+    finish_ensure_item_(false);
+    return;
+  }
+
+  if (result.hit && !result.body.empty())
+  {
+    finish_ensure_item_(true);
+    return;
+  }
+
+  const std::uint64_t g = gen;
+  m_http.get(url, [this, g, url](Http_response resp) { on_ensure_http_(g, url, std::move(resp)); });
+}
+
+void Tile_cache::on_ensure_http_(std::uint64_t gen, std::string url, Http_response resp)
+{
+  if (gen != m_ensure_gen)
+    return;
+
+  if (resp.status != 200 || resp.body.empty() || !resp.error.empty())
+    finish_ensure_item_(false);
+  else if (is_no_data_imagery(resp.body.data(), resp.body.size()))
+    finish_ensure_item_(false);
+  else
+  {
+    m_store.put(url, resp.body);
+    finish_ensure_item_(true);
+  }
+}
+
+void Tile_cache::pump_disk_ensure_()
+{
+  if (!m_ensure_active)
+    return;
+
+  int cap = static_cast<int>(m_http.max_concurrent_downloads());
+  if (cap < 1)
+    cap = 1;
+
+  while (m_ensure_inflight < cap && !m_ensure_queue.empty())
+  {
+    std::string url = std::move(m_ensure_queue.front());
+    m_ensure_queue.pop_front();
+    ++m_ensure_inflight;
+    const std::uint64_t gen = m_ensure_gen;
+    m_store.get(url, [this, gen, url](Tile_store_result result) { on_ensure_store_(gen, url, std::move(result)); });
+  }
+
+  if (m_ensure_queue.empty() && m_ensure_inflight == 0)
+    m_ensure_active = false;
 }
 
 Tile_data* Tile_cache::peek_ready_(const Tile_key& key)
@@ -554,6 +700,7 @@ void Tile_cache::poll()
   m_tally_frame[1] = {};
   m_store.poll();
   m_http.poll();
+  pump_disk_ensure_();
   m_jobs.poll();
 }
 
