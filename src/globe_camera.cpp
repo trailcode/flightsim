@@ -522,4 +522,47 @@ void Globe_camera::end_zoom()
   m_zoom_active    = false;
   m_zoom_has_pivot = false;
 }
+
+void Globe_camera::roll_about_radial(double radians)
+{
+  if (std::abs(radians) < 1e-12)
+    return;
+
+  const double elen = glm::length(m_eye);
+  if (elen < 1e-12)
+    return;
+
+  const glm::dquat q = glm::angleAxis(radians, m_eye / elen);
+  m_target           = q * m_target;
+  m_up               = glm::normalize(q * m_up);
+  orthonormalize_up_();
+}
+
+void Globe_camera::orbit_about_origin(double yaw_rad, double pitch_rad)
+{
+  if (m_tilt_active)
+    return;
+
+  if (std::abs(yaw_rad) < 1e-15 && std::abs(pitch_rad) < 1e-15)
+    return;
+
+  const glm::dvec3 forward = glm::normalize(m_target - m_eye);
+  glm::dvec3       right   = glm::cross(forward, m_up);
+  if (glm::dot(right, right) < 1e-16)
+    return;
+  right = glm::normalize(right);
+
+  glm::dquat q(1.0, 0.0, 0.0, 0.0);
+  if (std::abs(yaw_rad) >= 1e-15)
+    q = glm::angleAxis(yaw_rad, m_up) * q;
+
+  if (std::abs(pitch_rad) >= 1e-15)
+    q = glm::angleAxis(-pitch_rad, right) * q;
+
+  m_eye    = q * m_eye;
+  m_target = q * m_target;
+  m_up     = glm::normalize(q * m_up);
+  clamp_eye_outside_globe_();
+  orthonormalize_up_();
+}
 } // namespace camera

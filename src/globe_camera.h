@@ -79,6 +79,12 @@ class Globe_camera
   bool        zoom_has_pivot() const { return m_zoom_has_pivot; }
   glm::dvec3  zoom_pivot() const { return m_zoom_pivot; }
 
+  // Rotate target/up about Earth-center -> eye (camera stays put). Positive = CW looking at Earth.
+  void roll_about_radial(double radians);
+
+  // Keyboard pan: rotate eye/target/up about Earth center. yaw > 0 = grab moves right; pitch > 0 = grab moves down.
+  void orbit_about_origin(double yaw_rad, double pitch_rad);
+
  private:
   bool        unproject_ray_(double x, double y, double viewport_w, double viewport_h, glm::dvec3& origin,
                              glm::dvec3& dir) const;
