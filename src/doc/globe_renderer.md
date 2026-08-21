@@ -17,24 +17,25 @@ Maintainers: update this file when update/draw, GPU tile lifetime, or near/far p
 | Sky          | NASA cubemap above the Karman fade (80-100 km); scattering sky / limb inside the 100 km shell     |
 | Debug        | Draw tile OBBs; wireframe tile meshes; lock frustum; faint Earth sphere while locked              |
 
-`evict_invisible_` keeps GPU tiles that just left the frustum: cap is `max(128, visible*2)` up to 512, plus ancestor meshes that cover selected tiles not yet drawable. Draw uses `m_draw` from `gpu_draw_ids` (ready selected tiles, or an ancestor mesh for holes; a fallback parent suppresses its selected children so they do not overlap). When **Apply elevation** is on, a GPU tile still at sea level is treated as a hole when an ancestor mesh exists, so zoom-in keeps the parent terrain until elevation (exact or cache-fallback) is applied. When it is off, meshes are sea-level sphere grids (`build_mesh_terrain` with a null height tile) and Elevation HTTP is not requested. `rebuild_tile_` is limited to `max_gpu_uploads_per_frame` (default 16, ImGui **GPU uploads / frame**) calls per `update`: missing tiles first, then imagery/elevation upgrades; the rest wait until the next frame.
+`evict_invisible_` keeps GPU tiles that just left the frustum: cap is `max(128, visible*2)` up to 512, plus ancestor meshes that cover selected tiles not yet drawable. Draw uses `m_draw` from `gpu_draw_ids` (ready selected tiles, or an ancestor mesh for holes; a fallback parent suppresses its selected children so they do not overlap). When **Apply elevation** is on, a GPU tile still at sea level is treated as a hole when an ancestor mesh exists, so zoom-in keeps the parent terrain until elevation (exact or cache-fallback) is applied. When it is off, meshes are sea-level sphere grids (`build_mesh_terrain` with a null height tile) and Elevation HTTP is not requested. `max_gpu_uploads_per_frame` (default 16, ImGui **GPU uploads / frame**) is a shared budget per `update` for texture uploads, mesh-buffer applies, and stitch vertex writes. Missing tiles are rebuilt before upgrades; leftover work waits until the next frame.
 
 Stats (`Globe_stats`) feed the ImGui **Stats**, **camera** (near/far), and **cache** panes: LOD range, cull counts, RAM/disk cache, Rasters/Elevation frame hit-miss (and totals when **Total** is on), GPU tile count, mesh res range, near/far.
 
 ## `update(cam)`
 
-1. `m_imagery.poll()` -- frame stamp, HTTP completions, CPU decode/mesh `done` callbacks.
+1. `m_imagery.poll()` -- frame stamp, HTTP completions, CPU decode `done` callbacks. Mesh and stitch `done` callbacks only enqueue results (no GPU yet).
 2. If **Apply elevation**: `set_unmeshed_obb_height_pad` + prefetch a 3x3 Elevation atlas at z8 around the eye nadir (pins those keys). Else pad off (thin sea-level unmeshed boxes).
 3. Build `Tile_select_params` (view-proj, viewport, LoD multiplier, `max_z` from current basemap).
 4. `select_tiles` -> `m_visible` (or keep locked set). Unmeshed OBBs use ancestor elevation height range when decoded, else Terrain3D min/max.
-5. For each visible id: `find_render_source` Imagery (and Elevation when **Apply elevation** is on; Ready **and decoded**) -> queue GPU rebuilds. Missing imagery first, then upgrades, at most `max_gpu_uploads_per_frame` `rebuild_tile_` calls; the rest wait until the next frame. Decode and mesh builds run on `Job_cpu`; this thread uploads textures and applies finished meshes.
-6. `evict_invisible_` (LRU among tiles not in `m_visible` and not ancestor fallbacks, until the GPU map is at the cap); `build_draw_list_` (`gpu_draw_ids`); `stitch_tile_normals_`; `compute_near_far_`; pin Elevation grids used for unmeshed OBB heights; `cancel_unneeded_downloads`.
+5. Apply pending mesh uploads from `Job_cpu`, then for each visible id: `find_render_source` Imagery (and Elevation when **Apply elevation** is on; Ready **and decoded**) -> `rebuild_tile_` (missing first, then upgrades). Shared `max_gpu_uploads_per_frame` budget. Decode, mesh builds, wireframe indices, and neighbor normal stitch run on `Job_cpu`; this thread only creates GPU objects and `QueueWrite*`.
+6. Poll again (WASM runs newly submitted mesh jobs on this thread), apply any further completed meshes, `queue_stitch_jobs_` / poll / apply stitch vertex uploads with remaining budget.
+7. `evict_invisible_` (LRU among tiles not in `m_visible` and not ancestor fallbacks, until the GPU map is at the cap); `build_draw_list_` (`gpu_draw_ids`); `compute_near_far_`; pin Elevation grids used for unmeshed OBB heights; `cancel_unneeded_downloads`.
 
 ## `rebuild_tile_`
 
 1. `find_render_source` Imagery and Elevation (decoded payloads only; undecoded Ready tiles stay invisible to the renderer until a CPU worker finishes).
 2. Elevation (skipped when **Apply elevation** is off): `Tile_data::decoded_elev` shared_ptr when present. Ancestor elevation uses `tile_uv_rect_in_ancestor` into the mesh job. The GPU tile `pin`s that Elevation cache key until it switches source or is released, so LRU cannot drop the grid children still need.
-3. `submit_cpu_mesh_` -> `build_mesh_terrain` on a worker (elevation UV remap only). New tiles: if decoded elevation is already in cache (exact or ancestor, with `tile_uv_rect_in_ancestor`), upload a cheap elevated 4-quad on this thread so they are not drawn at sea level. If elevation is not decoded yet and a parent GPU mesh exists, skip the placeholder -- `gpu_draw_ids` keeps the parent. A sea-level 4-quad is only for the first load of an area (nothing to cover the hole). Mesh UVs stay 0-1. `write_tile_mesh_` publishes a mesh-fitted OBB (`set_tile_obb_from_mesh`) so later `select_tiles` / debug draw / near-far use the real height range.
+3. `submit_cpu_mesh_` -> `build_mesh_terrain` on a worker (elevation UV remap, intra-tile normals, wireframe line indices). If elevation is not decoded yet and a parent GPU mesh exists, skip the sea-level mesh -- `gpu_draw_ids` keeps the parent. Otherwise the tile is a hole until the worker result is applied under the GPU upload budget (`write_tile_mesh_`). Mesh UVs stay 0-1. `write_tile_mesh_` publishes a mesh-fitted OBB (`set_tile_obb_from_mesh`) so later `select_tiles` / debug draw / near-far use the real height range.
 4. Imagery pixels: reuse this tile's texture; else **borrow** the ancestor GPU texture; else upload `decoded_img` (already decoded on a worker).
 5. Bind group / UBO updates stay on the render thread.
 
@@ -46,7 +47,7 @@ Relative-to-eye look-at; optional NASA sky cubemap (fullscreen triangle, depth w
 
 `set_basemap_catalog` / `set_basemap`, `set_lod_multiplier`, `set_apply_elevation`, `set_disk_cache_enabled`, `set_tally_totals_enabled`, `set_elevation_lod_multiplier`, `set_sun_offset_deg`, `set_sky_enabled`, `set_atm_enabled`, `sky_space_factor`, `set_max_concurrent_downloads`, `set_max_gpu_uploads_per_frame`, `set_debug_draw_obbs`, `set_debug_wireframe`, `set_lock_tile_set`, `clear_tiles`, `set_clear_color`.
 
-**GPU uploads / frame** (default 16, range 1-64, **cache** pane): max `rebuild_tile_` calls per `update` (new meshes/textures). Lower steadies frame time; higher fills holes faster after pan/zoom.
+**GPU uploads / frame** (default 16, range 1-64, **cache** pane): shared cap on GPU writes per `update` -- `rebuild_tile_` texture uploads, `write_tile_mesh_` buffer creates, and stitch vertex re-uploads. Lower steadies frame time; higher fills holes faster after pan/zoom.
 
 **Apply elevation** (default on): Terrain3D heights on tile meshes. Off builds sphere meshes and does not fetch Elevation tiles.
 

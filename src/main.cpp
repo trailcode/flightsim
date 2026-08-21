@@ -772,7 +772,8 @@ int main(int argc, char** argv)
         renderer.set_max_gpu_uploads_per_frame(uploads);
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip(
-            "Max new or upgraded GPU tiles (mesh/texture) per frame. Lower keeps FPS steadier; higher fills holes faster.");
+            "Max GPU buffer/texture writes per frame (new tiles, mesh apply, normal stitch). Lower keeps FPS "
+            "steadier; higher fills holes faster.");
     }
 
     if (ImGui::Button("Clear tiles"))

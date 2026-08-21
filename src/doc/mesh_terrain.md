@@ -7,7 +7,7 @@ Maintainers: update this file when mesh topology, origin policy, or elevation sa
 ## Types
 
 - `Mesh_terrain_vertex` -- `px,py,pz` (float, relative to origin), `nx,ny,nz` (ECEF smooth normal), `u,v`
-- `Mesh_terrain` -- vertices, indices, `tile_id`, `mesh_res`, `origin_x/y/z` (double ECEF)
+- `Mesh_terrain` -- vertices, indices, `line_indices` (wireframe line list), `tile_id`, `mesh_res`, `origin_x/y/z` (double ECEF)
 - `Tile_contact` / `tile_contact(a, b)` -- shared edge (including mixed zoom / parent fallback) or corner; used to stitch normals
 - `apply_smooth_normals(mesh, neighbors, count)` -- area-weighted average of connected triangle normals, plus neighbor / parent-fallback triangles on shared edges
 
@@ -21,7 +21,7 @@ Maintainers: update this file when mesh topology, origin policy, or elevation sa
 
 UVs are 0-1 across the tile. The renderer remaps them in the vertex shader (`uv_rect` in the tile UBO) when the bound texture is an ancestor.
 
-`build_mesh_terrain` fills intra-tile smooth normals. The renderer keeps a CPU copy of each GPU mesh and restitches with `apply_smooth_normals` when a touching visible tile (same z, children, or coarser parent fallback) is added, removed, or rebuilt -- looked up from the 8 adjacent slots, not by comparing every visible pair -- then re-uploads vertices.
+`build_mesh_terrain` fills intra-tile smooth normals and wireframe `line_indices`. The renderer keeps a CPU copy of each GPU mesh and restitches with `apply_smooth_normals` on a `Job_cpu` worker when a touching visible tile (same z, children, or coarser parent fallback) is added, removed, or rebuilt -- looked up from the 8 adjacent slots, not by comparing every visible pair -- then re-uploads vertices on the render thread.
 
 `ray_hit_mesh_terrain` ray-tests that CPU mesh (closest triangle, both faces) so pan, tilt, and zoom can pivot on elevated terrain. The renderer also fits that tile's OBB to the mesh vertices (`set_tile_obb_from_mesh`) for cull, SSE, and debug draw.
 

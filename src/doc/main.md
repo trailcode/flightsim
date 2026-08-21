@@ -32,7 +32,7 @@ Per frame:
 
 ## Design notes
 
-- GPU and ImGui run only on the render thread (same thread that calls `Http_client::poll` inside `update`).
+- GPU and ImGui run only on the render thread (same thread that calls `Http_client::poll` inside `update`). Decode, mesh, and normal stitch run on `Job_cpu`; GPU uploads stay here.
 - Font / DPI scaling differs native vs WASM so CSS-pixel DisplaySize + FramebufferScale are not double-counted on Emscripten.
 - WASM OSM basemap may 403 (browsers cannot set a custom User-Agent); the panel shows a warning when that basemap is selected.
 

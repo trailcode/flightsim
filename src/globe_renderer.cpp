@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
+#include <deque>
 #include <filesystem>
 #include <fstream>
 #include <limits>
@@ -644,8 +645,8 @@ WGPUTexture create_black_cube_(WGPUDevice device, WGPUQueue queue, WGPUTextureFo
   return create_starmap_cube_(device, queue, format, faces);
 }
 
-// Buffer/texture creates and uploads stay on the render thread. Cap rebuild_tile_ so a
-// pan/zoom cannot stall a frame with hundreds of new GPU tiles (`m_max_gpu_uploads_per_frame`).
+// Buffer/texture creates and uploads stay on the render thread. Cap rebuild_tile_ plus
+// pending mesh/stitch GPU writes so a pan/zoom cannot stall a frame (`m_max_gpu_uploads_per_frame`).
 
 std::uint64_t mix_u64_(std::uint64_t h, std::uint64_t v)
 {
@@ -794,6 +795,8 @@ void Globe_renderer::clear_tiles()
   m_gpu_tiles.clear();
   m_visible.clear();
   m_draw.clear();
+  m_pending_meshes.clear();
+  m_pending_stitches.clear();
   unpin_obb_elev_pins_();
   set_unmeshed_obb_height_pad(false, nullptr);
   m_imagery.clear();
@@ -1021,28 +1024,33 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
   }
 
   int budget = m_max_gpu_uploads_per_frame;
+  apply_pending_meshes_(budget);
   for (const geo::Tile_id& id : rebuild_missing)
   {
     if (budget <= 0)
       break;
-    rebuild_tile_(id);
-    --budget;
+    if (rebuild_tile_(id))
+      --budget;
   }
   for (const geo::Tile_id& id : rebuild_upgrade)
   {
     if (budget <= 0)
       break;
-    rebuild_tile_(id);
-    --budget;
+    if (rebuild_tile_(id))
+      --budget;
   }
 
   m_imagery.cpu_jobs().poll();
+  apply_pending_meshes_(budget);
+
+  queue_stitch_jobs_();
+  m_imagery.cpu_jobs().poll();
+  apply_pending_stitches_(budget);
 
   if (!m_lock_tile_set)
     evict_invisible_();
 
   build_draw_list_();
-  stitch_tile_normals_();
 
   m_stats.tiles_loading = loading;
   m_stats.tiles_ready   = ready;
@@ -1309,6 +1317,8 @@ void Globe_renderer::shutdown()
   m_gpu_tiles.clear();
   m_visible.clear();
   m_draw.clear();
+  m_pending_meshes.clear();
+  m_pending_stitches.clear();
   unpin_obb_elev_pins_();
   set_unmeshed_obb_height_pad(false, nullptr);
   m_imagery.clear();
@@ -2514,17 +2524,17 @@ void Globe_renderer::release_gpu_tile_(Gpu_tile& t)
   t.pending_mesh_res    = 0;
   t.pending_elev_src    = {};
   t.pending_mesh_job    = 0;
+  t.pending_stitch_job  = 0;
   t.cpu_mesh            = {};
   t.mesh_gen            = 0;
   t.normals_sig         = 0;
 }
 
-void Globe_renderer::write_tile_mesh_(Gpu_tile& gpu, const tiles::Mesh_terrain& mesh, int mesh_res)
+void Globe_renderer::write_tile_mesh_(Gpu_tile& gpu, tiles::Mesh_terrain&& mesh, int mesh_res)
 {
-  gpu.cpu_mesh = mesh;
+  gpu.cpu_mesh = std::move(mesh);
   if (gpu.cpu_mesh.mesh_res < 1)
     gpu.cpu_mesh.mesh_res = mesh_res;
-  tiles::apply_smooth_normals(gpu.cpu_mesh, nullptr, 0);
   ++gpu.mesh_gen;
   gpu.normals_sig = 0;
 
@@ -2565,36 +2575,17 @@ void Globe_renderer::write_tile_mesh_(Gpu_tile& gpu, const tiles::Mesh_terrain& 
     wgpuQueueWriteBuffer(m_queue, gpu.index_buffer, 0, gpu.cpu_mesh.indices.data(), ibytes);
     gpu.index_count = static_cast<std::uint32_t>(gpu.cpu_mesh.indices.size());
   }
+  if (gpu.cpu_mesh.line_indices.empty())
+    gpu.line_index_count = 0;
+  else
   {
-    const int verts = mesh_res + 1;
-    std::vector<std::uint32_t> lines;
-    lines.reserve(static_cast<std::size_t>(verts) * static_cast<std::size_t>(mesh_res) * 4u);
-    for (int j = 0; j <= mesh_res; ++j)
-    {
-      for (int i = 0; i < mesh_res; ++i)
-      {
-        const std::uint32_t a = static_cast<std::uint32_t>(j * verts + i);
-        lines.push_back(a);
-        lines.push_back(a + 1);
-      }
-    }
-    for (int i = 0; i <= mesh_res; ++i)
-    {
-      for (int j = 0; j < mesh_res; ++j)
-      {
-        const std::uint32_t a = static_cast<std::uint32_t>(j * verts + i);
-        lines.push_back(a);
-        lines.push_back(a + static_cast<std::uint32_t>(verts));
-      }
-    }
-
-    const std::size_t    lbytes = lines.size() * sizeof(std::uint32_t);
+    const std::size_t    lbytes = gpu.cpu_mesh.line_indices.size() * sizeof(std::uint32_t);
     WGPUBufferDescriptor ldesc  = {};
     ldesc.usage                 = WGPUBufferUsage_Index | WGPUBufferUsage_CopyDst;
     ldesc.size                  = lbytes;
     gpu.line_index_buffer       = wgpuDeviceCreateBuffer(m_device, &ldesc);
-    wgpuQueueWriteBuffer(m_queue, gpu.line_index_buffer, 0, lines.data(), lbytes);
-    gpu.line_index_count = static_cast<std::uint32_t>(lines.size());
+    wgpuQueueWriteBuffer(m_queue, gpu.line_index_buffer, 0, gpu.cpu_mesh.line_indices.data(), lbytes);
+    gpu.line_index_count        = static_cast<std::uint32_t>(gpu.cpu_mesh.line_indices.size());
   }
 
   gpu.mesh_res = mesh_res;
@@ -2609,7 +2600,7 @@ void Globe_renderer::upload_tile_vertices_(Gpu_tile& gpu)
   wgpuQueueWriteBuffer(m_queue, gpu.vertex_buffer, 0, gpu.cpu_mesh.vertices.data(), vbytes);
 }
 
-void Globe_renderer::stitch_tile_normals_()
+void Globe_renderer::queue_stitch_jobs_()
 {
   if (m_visible.empty())
     return;
@@ -2644,6 +2635,9 @@ void Globe_renderer::stitch_tile_normals_()
       continue;
 
     Gpu_tile& gpu = it->second;
+    if (gpu.pending_mesh_job != 0 || gpu.pending_stitch_job != 0)
+      continue;
+
     adj.clear();
     append_adjacent_visible_(id, vis, under, adj);
 
@@ -2681,15 +2675,87 @@ void Globe_renderer::stitch_tile_normals_()
     if (sig == gpu.normals_sig)
       continue;
 
-    std::vector<const tiles::Mesh_terrain*> ptrs;
-    ptrs.reserve(nbrs.size());
+    std::vector<tiles::Mesh_terrain> copies;
+    copies.reserve(nbrs.size());
     for (const Nbr& n : nbrs)
-      ptrs.push_back(n.mesh);
+      copies.push_back(*n.mesh);
 
-    const tiles::Mesh_terrain* const* nptr = ptrs.empty() ? nullptr : ptrs.data();
-    tiles::apply_smooth_normals(gpu.cpu_mesh, nptr, static_cast<int>(ptrs.size()));
-    upload_tile_vertices_(gpu);
-    gpu.normals_sig = sig;
+    submit_cpu_stitch_(gpu, sig, std::move(copies));
+  }
+}
+
+void Globe_renderer::submit_cpu_stitch_(Gpu_tile& gpu, std::uint64_t sig, std::vector<tiles::Mesh_terrain> neighbors)
+{
+  if (gpu.pending_stitch_job != 0)
+    return;
+
+  const std::uint64_t job_id = m_mesh_job_seq++;
+  gpu.pending_stitch_job     = job_id;
+
+  auto result           = std::make_shared<Cpu_stitch>();
+  result->job_id        = job_id;
+  result->id            = gpu.id;
+  result->mesh_gen      = gpu.mesh_gen;
+  result->sig           = sig;
+  result->mesh          = gpu.cpu_mesh;
+  result->neighbors     = std::move(neighbors);
+
+  m_imagery.cpu_jobs().submit(
+      [result]()
+      {
+        std::vector<const tiles::Mesh_terrain*> ptrs;
+        ptrs.reserve(result->neighbors.size());
+        for (const tiles::Mesh_terrain& n : result->neighbors)
+          ptrs.push_back(&n);
+
+        const tiles::Mesh_terrain* const* nptr = ptrs.empty() ? nullptr : ptrs.data();
+        tiles::apply_smooth_normals(result->mesh, nptr, static_cast<int>(ptrs.size()));
+      },
+      [this, result]() { m_pending_stitches.push_back(std::move(*result)); });
+}
+
+bool Globe_renderer::apply_cpu_stitch_(Cpu_stitch&& job)
+{
+  auto it = m_gpu_tiles.find(job.id);
+  if (it == m_gpu_tiles.end())
+    return false;
+  else if (it->second.pending_stitch_job != job.job_id)
+    return false;
+  else
+  {
+    Gpu_tile& gpu          = it->second;
+    gpu.pending_stitch_job = 0;
+    if (gpu.mesh_gen != job.mesh_gen || gpu.cpu_mesh.vertices.size() != job.mesh.vertices.size())
+      return false;
+    else
+    {
+      gpu.cpu_mesh.vertices = std::move(job.mesh.vertices);
+      upload_tile_vertices_(gpu);
+      gpu.normals_sig = job.sig;
+      return true;
+    }
+  }
+}
+
+void Globe_renderer::apply_pending_meshes_(int& budget)
+{
+  while (budget > 0 && !m_pending_meshes.empty())
+  {
+    Cpu_mesh job = std::move(m_pending_meshes.front());
+    m_pending_meshes.pop_front();
+    if (apply_cpu_mesh_(std::move(job)))
+      --budget;
+  }
+}
+
+void Globe_renderer::apply_pending_stitches_(int& budget)
+{
+  while (budget > 0 && !m_pending_stitches.empty())
+  {
+    Cpu_stitch job = std::move(m_pending_stitches.front());
+    m_pending_stitches.pop_front();
+    if (apply_cpu_stitch_(std::move(job)))
+      --budget;
   }
 }
 
@@ -2730,31 +2796,37 @@ void Globe_renderer::submit_cpu_mesh_(Gpu_tile& gpu, const geo::Tile_id& id, con
         const tiles::Elevation_tile* e = elev_hold ? elev_hold.get() : nullptr;
         result->mesh                   = tiles::build_mesh_terrain(id, e, mesh_res, elev_uv);
       },
-      [this, result]() { apply_cpu_mesh_(std::move(*result)); });
+      [this, result]() { m_pending_meshes.push_back(std::move(*result)); });
 }
 
-void Globe_renderer::apply_cpu_mesh_(Cpu_mesh&& job)
+bool Globe_renderer::apply_cpu_mesh_(Cpu_mesh&& job)
 {
   auto it = m_gpu_tiles.find(job.id);
   if (it == m_gpu_tiles.end())
-    return;
+    return false;
+
   Gpu_tile& gpu = it->second;
   if (gpu.pending_mesh_job != job.job_id)
-    return;
+    return false;
+
   if (!m_apply_elevation && job.has_elevation)
   {
     gpu.pending_mesh_job    = 0;
     gpu.pending_mesh_res    = 0;
     gpu.pending_elev_src    = {};
     bind_elevation_cache_(gpu, false, {}, {}, false);
-    return;
+    return false;
   }
-
-  write_tile_mesh_(gpu, job.mesh, job.mesh_res);
-  bind_elevation_cache_(gpu, job.has_elevation, job.elevation_source, job.elevation_request, job.has_exact_elevation);
-  gpu.pending_mesh_job    = 0;
-  gpu.pending_mesh_res    = 0;
-  gpu.pending_elev_src    = {};
+  else
+  {
+    write_tile_mesh_(gpu, std::move(job.mesh), job.mesh_res);
+    bind_elevation_cache_(gpu, job.has_elevation, job.elevation_source, job.elevation_request, job.has_exact_elevation);
+    gpu.pending_mesh_job   = 0;
+    gpu.pending_mesh_res   = 0;
+    gpu.pending_elev_src   = {};
+    gpu.pending_stitch_job = 0;
+    return true;
+  }
 }
 
 void Globe_renderer::bind_elevation_cache_(Gpu_tile& gpu, bool has_elev, const geo::Tile_id& source,
@@ -2772,7 +2844,7 @@ void Globe_renderer::bind_elevation_cache_(Gpu_tile& gpu, bool has_elev, const g
   gpu.elevation_request   = request;
 }
 
-void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
+bool Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
 {
   tiles::Tile_key           img_key{tiles::Tile_layer::Imagery, id};
   tiles::Tile_render_source src = m_imagery.find_render_source(img_key);
@@ -2841,7 +2913,7 @@ void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
   }
 
   if (existing && !want_new_mesh && !have_new_image && !borrowed_tex)
-    return;
+    return false;
 
   if (!existing)
   {
@@ -2866,22 +2938,6 @@ void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
   // draw list keeps that ancestor until elevation (decoded exact or ancestor grid) is ready.
   if (want_new_mesh && (have_elev || !ancestor_mesh))
     submit_cpu_mesh_(gpu, id, elev_src, elev_ptr, elev_uv, mesh_res);
-
-  if (!gpu.vertex_buffer)
-  {
-    const int pres = tiles::c_elevation_mesh_res_min;
-    if (have_elev)
-    {
-      tiles::Mesh_terrain placeholder = tiles::build_mesh_terrain(id, elev_ptr, pres, elev_uv);
-      write_tile_mesh_(gpu, placeholder, pres);
-      bind_elevation_cache_(gpu, true, elev_src.source_id, elev_key.id, !elev_src.is_fallback);
-    }
-    else if (!ancestor_mesh)
-    {
-      tiles::Mesh_terrain placeholder = tiles::build_mesh_terrain(id, nullptr, pres, {});
-      write_tile_mesh_(gpu, placeholder, pres);
-    }
-  }
 
   bool texture_changed = false;
   if (borrowed_tex)
@@ -2986,6 +3042,8 @@ void Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
     bg_desc.entries                 = bg_entries;
     gpu.bind_group                  = wgpuDeviceCreateBindGroup(m_device, &bg_desc);
   }
+
+  return true;
 }
 
 bool Globe_renderer::has_elevated_gpu_ancestor_(const geo::Tile_id& id) const

@@ -740,6 +740,13 @@ TEST(Tiles, MeshTerrainSeaLevelVsConstantHeight)
   EXPECT_LT(t_high, t_sea);
 }
 
+TEST(Tiles, MeshLineIndices)
+{
+  const tiles::Mesh_terrain mesh = tiles::build_mesh_terrain({2, 1, 1}, nullptr, 4);
+  // 5 rows of 4 horizontal edges + 5 cols of 4 vertical edges, 2 indices each.
+  EXPECT_EQ(mesh.line_indices.size(), 80u);
+}
+
 TEST(Tiles, MeshTerrainElevationUvRemap)
 {
   tiles::Elevation_tile elev;
