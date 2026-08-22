@@ -122,6 +122,30 @@ else
 
 Wrong: success work in the `if` and failure in the `else`.
 
+**Skip vs work (`continue`):** when one branch only skips and the other does the work, put the work in the `if` and the skip in the `else`. Prefer a "do the work" test (`!covered`) over skip-first. This wins over "improbable `if`" for that pair.
+
+```cpp
+if (!covered)
+{
+  keep.insert(cand);
+  descendants.push_back(cand);
+}
+else
+  continue;
+```
+
+Wrong:
+
+```cpp
+if (covered)
+  continue;
+else
+{
+  keep.insert(cand);
+  descendants.push_back(cand);
+}
+```
+
 ### Other conventions (not enforced by clang-format)
 
 - Brace-initialize members (`bool ok {false};`).

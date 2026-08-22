@@ -712,15 +712,115 @@ void append_adjacent_visible_(const geo::Tile_id& id,
       out.push_back(cand);
   }
 }
+
+void collect_ready_descendants_(const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& selected_set,
+                                const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& unready_selected,
+                                const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& gpu_ready,
+                                std::vector<geo::Tile_id>& descendants,
+                                std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& covered_selected)
+{
+  std::vector<geo::Tile_id> cands;
+  cands.reserve(gpu_ready.size());
+  for (const geo::Tile_id& r : gpu_ready)
+  {
+    geo::Tile_id a = r;
+    while (a.z > 0)
+    {
+      a = geo::parent_tile(a);
+      if (unready_selected.find(a) != unready_selected.end())
+      {
+        cands.push_back(r);
+        break;
+      }
+      else if (selected_set.find(a) != selected_set.end())
+        break;
+    }
+  }
+
+  std::sort(cands.begin(), cands.end(),
+            [](const geo::Tile_id& a, const geo::Tile_id& b)
+            {
+              if (a.z != b.z)
+                return a.z < b.z;
+              if (a.y != b.y)
+                return a.y < b.y;
+              return a.x < b.x;
+            });
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> keep;
+  descendants.clear();
+  descendants.reserve(cands.size());
+  for (const geo::Tile_id& cand : cands)
+  {
+    geo::Tile_id a       = cand;
+    bool         covered = false;
+    while (a.z > 0)
+    {
+      a = geo::parent_tile(a);
+      if (keep.find(a) != keep.end())
+      {
+        covered = true;
+        break;
+      }
+    }
+
+    if (!covered)
+    {
+      keep.insert(cand);
+      descendants.push_back(cand);
+    }
+    else
+      continue;
+  }
+
+  covered_selected.clear();
+  for (const geo::Tile_id& d : descendants)
+  {
+    geo::Tile_id a = d;
+    while (a.z > 0)
+    {
+      a = geo::parent_tile(a);
+      if (unready_selected.find(a) != unready_selected.end())
+      {
+        covered_selected.insert(a);
+        break;
+      }
+    }
+  }
+}
 } // namespace
 
 std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>& selected,
                                        const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& gpu_ready)
 {
+  return gpu_draw_ids(selected, gpu_ready, gpu_ready);
+}
+
+std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>& selected,
+                                       const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& gpu_ready,
+                                       const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& gpu_exact)
+{
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> selected_set(selected.begin(), selected.end());
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> unready_selected;
+  unready_selected.reserve(selected.size());
+  for (const geo::Tile_id& id : selected)
+  {
+    if (gpu_exact.find(id) == gpu_exact.end())
+      unready_selected.insert(id);
+  }
+
+  std::vector<geo::Tile_id>                           descendants;
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> covered_by_desc;
+  collect_ready_descendants_(selected_set, unready_selected, gpu_exact, descendants, covered_by_desc);
+  
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> fallback;
   for (const geo::Tile_id& id : selected)
   {
-    if (gpu_ready.find(id) == gpu_ready.end())
+    if (gpu_ready.find(id) != gpu_ready.end())
+      continue;
+    else if (covered_by_desc.find(id) != covered_by_desc.end())
+      continue;
+    else
     {
       geo::Tile_id a = id;
       while (a.z > 0)
@@ -736,31 +836,39 @@ std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>& selected
   }
 
   std::vector<geo::Tile_id> out;
-  out.reserve(selected.size());
+  out.reserve(selected.size() + descendants.size());
   for (const geo::Tile_id& id : selected)
   {
     if (gpu_ready.find(id) == gpu_ready.end())
       continue;
-
-    geo::Tile_id a       = id;
-    bool         covered = false;
-    while (a.z > 0)
-    {
-      a = geo::parent_tile(a);
-      if (fallback.find(a) != fallback.end())
-      {
-        covered = true;
-        break;
-      }
-    }
-    if (covered)
+    else if (gpu_exact.find(id) == gpu_exact.end() && covered_by_desc.find(id) != covered_by_desc.end())
       continue;
     else
-      out.push_back(id);
+    {
+      geo::Tile_id a       = id;
+      bool         covered = false;
+      while (a.z > 0)
+      {
+        a = geo::parent_tile(a);
+        if (fallback.find(a) != fallback.end())
+        {
+          covered = true;
+          break;
+        }
+      }
+      if (covered)
+        continue;
+      else
+        out.push_back(id);
+    }
   }
 
   for (const geo::Tile_id& a : fallback)
     out.push_back(a);
+
+  for (const geo::Tile_id& d : descendants)
+    out.push_back(d);
+
   return out;
 }
 
@@ -1047,10 +1155,9 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
   m_imagery.cpu_jobs().poll();
   apply_pending_stitches_(budget);
 
+  build_draw_list_();
   if (!m_lock_tile_set)
     evict_invisible_();
-
-  build_draw_list_();
 
   m_stats.tiles_loading = loading;
   m_stats.tiles_ready   = ready;
@@ -3073,15 +3180,28 @@ bool Globe_renderer::gpu_tile_ready_to_draw_(const Gpu_tile& t, const geo::Tile_
 void Globe_renderer::build_draw_list_()
 {
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready;
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> exact;
   ready.reserve(m_gpu_tiles.size());
+  exact.reserve(m_gpu_tiles.size());
   for (const auto& kv : m_gpu_tiles)
   {
     if (!gpu_tile_ready_to_draw_(kv.second, kv.first))
       continue;
     else
+    {
       ready.insert(kv.first);
+      // Exact = this tile's own pixels, and heights when elevation is on. A fallback
+      // parent mesh (borrowed ancestor texture and/or sea-level grid) must not hide
+      // finer GPU children that are already drawable.
+      if (!kv.second.has_exact_imagery)
+        continue;
+      else if (m_apply_elevation && !kv.second.has_elevation)
+        continue;
+      else
+        exact.insert(kv.first);
+    }
   }
-  m_draw = gpu_draw_ids(m_visible, ready);
+  m_draw = gpu_draw_ids(m_visible, ready, exact);
 }
 
 void Globe_renderer::evict_invisible_()
@@ -3096,28 +3216,14 @@ void Globe_renderer::evict_invisible_()
       it->second.last_used = s_use_stamp;
   }
 
-  // Selected children may not have a drawable GPU mesh yet (rebuild cap, or sea-level while a
-  // parent still covers). Keep ancestor meshes so draw can fall back and LRU does not drop them.
-  for (const geo::Tile_id& id : m_visible)
+  // m_draw includes ancestor fallbacks and exact descendants of selected tiles that are
+  // not exact yet. Pin those GPU meshes so zoom-out / rotate does not LRU-drop them.
+  for (const geo::Tile_id& id : m_draw)
   {
-    auto git = m_gpu_tiles.find(id);
-    if (git != m_gpu_tiles.end() && gpu_tile_ready_to_draw_(git->second, id))
-      continue;
-
-    geo::Tile_id a = id;
-    while (a.z > 0)
-    {
-      a = geo::parent_tile(a);
-      keep.insert(a);
-      auto pit = m_gpu_tiles.find(a);
-      if (pit == m_gpu_tiles.end())
-        continue;
-      else
-      {
-        pit->second.last_used = s_use_stamp;
-        break;
-      }
-    }
+    keep.insert(id);
+    auto it = m_gpu_tiles.find(id);
+    if (it != m_gpu_tiles.end())
+      it->second.last_used = s_use_stamp;
   }
 
   // Keep recently used GPU tiles around the view so panning does not rebuild them every frame.

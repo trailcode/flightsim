@@ -94,7 +94,7 @@ GPU and ImGui work stay on the thread that calls `Http_client::poll()` (the rend
 | Select        | [tile_selector.md](tile_selector.md) + [tile_obb.md](tile_obb.md)                                                 | Horizon -> frustum (height-range OBB) -> imagery SSE on horizontal footprint |
 | Fetch / cache | [tile_cache.md](tile_cache.md) + [tile_store.md](tile_store.md) + [http_client.md](http_client.md) | RAM, then disk (SQLite / Cache Storage; skipped when **Disk cache** is off), then HTTP; Esri no-data JPEG -> Failed |
 | Decode / mesh | [job_cpu.md](job_cpu.md) + [decoder_imagery.md](decoder_imagery.md) + [mesh_terrain.md](mesh_terrain.md) + [lerc_decoder.md](lerc_decoder.md) | JPEG/LERC decode, ECEF mesh, line indices, and neighbor normal stitch on CPU workers; render thread uploads under `max_gpu_uploads_per_frame` |
-| GPU           | [globe_renderer.md](globe_renderer.md)                                                                            | Upload, sRGB-aware textures, draw, near/far from OBBs                 |
+| GPU           | [globe_renderer.md](globe_renderer.md)                                                                            | Upload, sRGB-aware textures, draw (selected, ancestor or descendant fallback), near/far from OBBs |
 
 ## Coordinate systems
 

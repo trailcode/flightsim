@@ -12,7 +12,7 @@ Pointer for AI coding assistants. Details live in [agents/README.md](agents/READ
 
 - [agents/conventions/ascii-source.md](agents/conventions/ascii-source.md) for `src/` and `tests/`
 - [agents/conventions/file-naming.md](agents/conventions/file-naming.md) for `src/` / `tests/` stems (`kind_detail`)
-- [docs/code_style.md](docs/code_style.md) for C++ style (control flow: improbable `if`, usual path in `else`)
+- [docs/code_style.md](docs/code_style.md) for C++ style (improbable `if` / usual `else`; skip/`continue` in `else` not in `if`)
 
 ## When needed
 

@@ -400,6 +400,104 @@ TEST(Globe, GpuDrawIdsPartialChildrenKeepParent)
   EXPECT_EQ(draw[0], p);
 }
 
+TEST(Globe, GpuDrawIdsUsesDescendantsWhenParentMissing)
+{
+  const geo::Tile_id p{1, 0, 0};
+  const geo::Tile_id c0{2, 0, 0};
+  const geo::Tile_id c1{2, 0, 1};
+  const geo::Tile_id c2{2, 1, 0};
+  const geo::Tile_id c3{2, 1, 1};
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{c0, c1, c2, c3};
+  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({p}, ready);
+  ASSERT_EQ(draw.size(), 4u);
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> got(draw.begin(), draw.end());
+  EXPECT_EQ(got.count(c0), 1u);
+  EXPECT_EQ(got.count(c1), 1u);
+  EXPECT_EQ(got.count(c2), 1u);
+  EXPECT_EQ(got.count(c3), 1u);
+}
+
+TEST(Globe, GpuDrawIdsExactChildrenBeatFallbackParent)
+{
+  const geo::Tile_id p{1, 0, 0};
+  const geo::Tile_id c0{2, 0, 0};
+  const geo::Tile_id c1{2, 0, 1};
+  const geo::Tile_id c2{2, 1, 0};
+  const geo::Tile_id c3{2, 1, 1};
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{p, c0, c1, c2, c3};
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> exact{c0, c1, c2, c3};
+  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({p}, ready, exact);
+  ASSERT_EQ(draw.size(), 4u);
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> got(draw.begin(), draw.end());
+  EXPECT_EQ(got.count(p), 0u);
+  EXPECT_EQ(got.count(c0), 1u);
+  EXPECT_EQ(got.count(c1), 1u);
+  EXPECT_EQ(got.count(c2), 1u);
+  EXPECT_EQ(got.count(c3), 1u);
+}
+
+TEST(Globe, GpuDrawIdsExactParentOmitsChildren)
+{
+  const geo::Tile_id p{1, 0, 0};
+  const geo::Tile_id c0{2, 0, 0};
+  const geo::Tile_id c1{2, 0, 1};
+  const geo::Tile_id c2{2, 1, 0};
+  const geo::Tile_id c3{2, 1, 1};
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{p, c0, c1, c2, c3};
+  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({p}, ready, ready);
+  ASSERT_EQ(draw.size(), 1u);
+  EXPECT_EQ(draw[0], p);
+}
+
+TEST(Globe, GpuDrawIdsPrefersCoarserDescendant)
+{
+  const geo::Tile_id p{1, 0, 0};
+  const geo::Tile_id c0{2, 0, 0};
+  const geo::Tile_id g00{3, 0, 0};
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{c0, g00};
+  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({p}, ready);
+  ASSERT_EQ(draw.size(), 1u);
+  EXPECT_EQ(draw[0], c0);
+}
+
+TEST(Globe, GpuDrawIdsPartialDescendantsSkipAncestor)
+{
+  const geo::Tile_id gp{0, 0, 0};
+  const geo::Tile_id p{1, 0, 0};
+  const geo::Tile_id c0{2, 0, 0};
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{gp, c0};
+  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({p}, ready);
+  ASSERT_EQ(draw.size(), 1u);
+  EXPECT_EQ(draw[0], c0);
+}
+
+TEST(Globe, GpuDrawIdsGrandchildrenWhenChildrenMissing)
+{
+  const geo::Tile_id p{1, 0, 0};
+  const geo::Tile_id g00{3, 0, 0};
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{g00};
+  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({p}, ready);
+  ASSERT_EQ(draw.size(), 1u);
+  EXPECT_EQ(draw[0], g00);
+}
+
+TEST(Globe, GpuDrawIdsAncestorWhenNoDescendants)
+{
+  const geo::Tile_id gp{0, 0, 0};
+  const geo::Tile_id p{1, 0, 0};
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{gp};
+  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({p}, ready);
+  ASSERT_EQ(draw.size(), 1u);
+  EXPECT_EQ(draw[0], gp);
+}
+
 TEST(Globe, LodMultiplierIncreasesRefinement)
 {
   camera::Globe_camera cam;
