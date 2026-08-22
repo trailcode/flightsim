@@ -48,10 +48,18 @@ struct Globe_stats
   tiles::Tile_layer_tally cache_elevation_frame;
 };
 
-// Draw set for a selected list: GPU-ready selected tiles, plus ancestor meshes that cover holes.
-// If an ancestor is used as fallback, its selected descendants are omitted so meshes do not overlap.
+// Draw set for a selected list: GPU-ready selected tiles, ancestor meshes that cover holes,
+// and ready descendant meshes when a coarser selected tile is not exact yet.
+// `gpu_exact` is the subset of `gpu_ready` that has this tile's own imagery (and elevation
+// when used). The two-set overload treats every ready id as exact.
+// A fallback ancestor suppresses its selected descendants so meshes do not overlap.
+// Exact descendants of a non-exact selected tile are preferred over that tile's fallback mesh
+// and over a coarser ancestor.
 std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>& selected,
                                        const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& gpu_ready);
+std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>& selected,
+                                       const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& gpu_ready,
+                                       const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& gpu_exact);
 
 // Streams ArcGIS World Imagery onto ECEF tile meshes with Esri Terrain3D elevation.
 constexpr int c_min_gpu_uploads_per_frame     = 1;
