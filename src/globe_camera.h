@@ -21,6 +21,8 @@ class Globe_camera
   void set_distance(double distance);
   void set_range(double distance) { set_distance(distance); }
   void set_view_lat_lon(double lat_rad, double lon_rad);
+  // Snap eye/target/up (replay). Ends pan/tilt/zoom; clamps eye outside the globe.
+  void set_pose(const glm::dvec3& eye, const glm::dvec3& target, const glm::dvec3& up);
 
   double distance() const { return glm::length(m_eye); }
   // Approximate altitude above the sphere (meters); used for imagery LOD.

@@ -10,6 +10,7 @@
 #include <glm/glm.hpp>
 
 #include <cstdint>
+#include <deque>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -92,7 +93,16 @@ class Globe_renderer
   void set_lod_multiplier(float m) { m_lod_multiplier = m; }
   void set_apply_elevation(bool enabled) { m_apply_elevation = enabled; }
   void set_disk_cache_enabled(bool enabled) { m_imagery.set_disk_cache_enabled(enabled); }
+  void set_disk_cache_max_bytes(std::uint64_t n) { m_imagery.set_disk_cache_max_bytes(n); }
+  void begin_request_log() { m_imagery.begin_request_log(); }
+  void end_request_log() { m_imagery.end_request_log(); }
+  bool request_log_enabled() const { return m_imagery.request_log_enabled(); }
+  const std::vector<std::string>& request_log() const { return m_imagery.request_log(); }
+  void start_disk_ensure(std::vector<std::string> urls) { m_imagery.start_disk_ensure(std::move(urls)); }
+  void stop_disk_ensure() { m_imagery.stop_disk_ensure(); }
+  tiles::Disk_ensure_stats disk_ensure_stats() const { return m_imagery.disk_ensure_stats(); }
   void set_tally_totals_enabled(bool enabled) { m_imagery.set_tally_totals_enabled(enabled); }
+  void clear_tally() { m_imagery.clear_tally(); }
   void set_elevation_lod_multiplier(float m) { m_elevation_lod_multiplier = m; }
   void set_sun_offset_deg(float deg) { m_sun_offset_deg = deg; }
   void set_sky_enabled(bool enabled) { m_sky_enabled = enabled; }
@@ -127,6 +137,7 @@ class Globe_renderer
   float    lod_multiplier() const { return m_lod_multiplier; }
   bool     apply_elevation() const { return m_apply_elevation; }
   bool     disk_cache_enabled() const { return m_imagery.disk_cache_enabled(); }
+  std::uint64_t disk_cache_max_bytes() const { return m_imagery.disk_cache_max_bytes(); }
   bool     tally_totals_enabled() const { return m_imagery.tally_totals_enabled(); }
   float    elevation_lod_multiplier() const { return m_elevation_lod_multiplier; }
   float    sun_offset_deg() const { return m_sun_offset_deg; }
@@ -172,7 +183,8 @@ class Globe_renderer
     std::uint64_t   last_used = 0;
     int             pending_mesh_res = 0;
     geo::Tile_id    pending_elev_src{};
-    std::uint64_t   pending_mesh_job = 0;
+    std::uint64_t   pending_mesh_job   = 0;
+    std::uint64_t   pending_stitch_job = 0;
     tiles::Mesh_terrain cpu_mesh;
     std::uint64_t       mesh_gen    = 0;
     std::uint64_t       normals_sig = 0;
@@ -190,16 +202,30 @@ class Globe_renderer
     tiles::Mesh_terrain  mesh;
   };
 
+  struct Cpu_stitch
+  {
+    std::uint64_t                    job_id   = 0;
+    geo::Tile_id                     id{};
+    std::uint64_t                    mesh_gen = 0;
+    std::uint64_t                    sig      = 0;
+    tiles::Mesh_terrain              mesh;
+    std::vector<tiles::Mesh_terrain> neighbors;
+  };
+
   void        release_gpu_tile_(Gpu_tile& t);
-  void        write_tile_mesh_(Gpu_tile& gpu, const tiles::Mesh_terrain& mesh, int mesh_res);
+  void        write_tile_mesh_(Gpu_tile& gpu, tiles::Mesh_terrain&& mesh, int mesh_res);
   void        upload_tile_vertices_(Gpu_tile& gpu);
-  void        stitch_tile_normals_();
+  void        queue_stitch_jobs_();
+  void        submit_cpu_stitch_(Gpu_tile& gpu, std::uint64_t sig, std::vector<tiles::Mesh_terrain> neighbors);
+  bool        apply_cpu_stitch_(Cpu_stitch&& job);
+  void        apply_pending_meshes_(int& budget);
+  void        apply_pending_stitches_(int& budget);
   void        submit_cpu_mesh_(Gpu_tile& gpu, const geo::Tile_id& id, const tiles::Tile_render_source& elev_src,
                                const tiles::Elevation_tile* elev_ptr, const geo::Tile_uv_rect& elev_uv, int mesh_res);
-  void        apply_cpu_mesh_(Cpu_mesh&& job);
+  bool        apply_cpu_mesh_(Cpu_mesh&& job);
   void        bind_elevation_cache_(Gpu_tile& gpu, bool has_elev, const geo::Tile_id& source, const geo::Tile_id& request,
                                     bool exact);
-  void        rebuild_tile_(const geo::Tile_id& id);
+  bool        rebuild_tile_(const geo::Tile_id& id);
   bool        create_pipeline_(std::string& error);
   bool        create_obb_debug_pipelines_(std::string& error);
   bool        create_earth_sphere_pipeline_(std::string& error);
@@ -312,6 +338,8 @@ class Globe_renderer
   bool m_pending_frustum_capture  = false;
   glm::dvec3 m_lock_frustum_corners[8]{}; // ECEF at lock time
   std::uint64_t m_mesh_job_seq = 1;
+  std::deque<Cpu_mesh>                                m_pending_meshes;
+  std::deque<Cpu_stitch>                              m_pending_stitches;
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> m_obb_elev_pins;
   std::vector<geo::Tile_id>                           m_obb_atlas_ids;
 };

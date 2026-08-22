@@ -124,6 +124,31 @@ void Tile_store::shutdown()
 #endif
 }
 
+void Tile_store::set_max_bytes(std::uint64_t n)
+{
+  if (n < c_tile_store_min_bytes)
+    n = c_tile_store_min_bytes;
+  else if (n > c_tile_store_cap_bytes)
+    n = c_tile_store_cap_bytes;
+
+  m_max_bytes.store(n, std::memory_order_relaxed);
+  if (m_shutdown)
+    return;
+
+#if !defined(__EMSCRIPTEN__)
+  {
+    std::lock_guard<std::mutex> lock(m_work_mutex);
+    m_shrink_pending = true;
+  }
+  m_cv.notify_one();
+#endif
+}
+
+std::uint64_t Tile_store::max_bytes() const
+{
+  return m_max_bytes.load(std::memory_order_relaxed);
+}
+
 std::uint64_t Tile_store::get(const std::string& url, Tile_store_callback callback)
 {
   if (m_shutdown)
@@ -397,8 +422,21 @@ bool sqlite_get_(Sqlite_conn& c, const std::string& url, std::vector<std::uint8_
   return true;
 }
 
-void sqlite_put_(Sqlite_conn& c, const std::string& url, const std::vector<std::uint8_t>& body, std::uint64_t& bytes,
-                 int& entries)
+void sqlite_evict_to_fit_(Sqlite_conn& c, std::uint64_t cap, std::uint64_t incoming, std::uint64_t& bytes, int& entries)
+{
+  if (!c.evict)
+    return;
+
+  while (bytes + incoming > cap)
+  {
+    sqlite3_reset(c.evict);
+    if (!sqlite_step_delete_(c.evict, bytes, entries))
+      break;
+  }
+}
+
+void sqlite_put_(Sqlite_conn& c, const std::string& url, const std::vector<std::uint8_t>& body, std::uint64_t cap,
+                 std::uint64_t& bytes, int& entries)
 {
   if (!c.db || !c.del || !c.evict || !c.insert || body.empty())
     return;
@@ -407,13 +445,7 @@ void sqlite_put_(Sqlite_conn& c, const std::string& url, const std::vector<std::
   sqlite3_bind_text(c.del, 1, url.c_str(), static_cast<int>(url.size()), SQLITE_TRANSIENT);
   sqlite_step_delete_(c.del, bytes, entries);
 
-  const std::uint64_t incoming = body.size();
-  while (bytes + incoming > c_tile_store_max_bytes)
-  {
-    sqlite3_reset(c.evict);
-    if (!sqlite_step_delete_(c.evict, bytes, entries))
-      break;
-  }
+  sqlite_evict_to_fit_(c, cap, body.size(), bytes, entries);
 
   sqlite3_reset(c.insert);
   sqlite3_bind_text(c.insert, 1, url.c_str(), static_cast<int>(url.size()), SQLITE_TRANSIENT);
@@ -423,7 +455,7 @@ void sqlite_put_(Sqlite_conn& c, const std::string& url, const std::vector<std::
   if (sqlite3_step(c.insert) != SQLITE_DONE)
     return;
 
-  bytes += incoming;
+  bytes += static_cast<std::uint64_t>(body.size());
   ++entries;
 }
 
@@ -496,7 +528,7 @@ void Tile_store::worker_main_()
       bytes   = m_bytes;
       entries = m_entries;
     }
-    sqlite_put_(conn, item.url, item.body, bytes, entries);
+    sqlite_put_(conn, item.url, item.body, m_max_bytes.load(std::memory_order_relaxed), bytes, entries);
     {
       std::lock_guard<std::mutex> lock(m_mutex);
       m_bytes   = bytes;
@@ -511,12 +543,18 @@ void Tile_store::worker_main_()
     Put_item coalesced;
     bool     do_get         = false;
     bool     do_put         = false;
+    bool     do_shrink      = false;
     bool     have_coalesced = false;
     {
       std::unique_lock<std::mutex> lock(m_work_mutex);
-      m_cv.wait(lock, [this]() { return m_worker_stop || !m_gets.empty() || !m_puts.empty(); });
+      m_cv.wait(lock, [this]() { return m_worker_stop || !m_gets.empty() || !m_puts.empty() || m_shrink_pending; });
       if (m_worker_stop && m_gets.empty() && m_puts.empty())
         break;
+      if (m_shrink_pending)
+      {
+        m_shrink_pending = false;
+        do_shrink        = true;
+      }
       if (!m_gets.empty())
       {
         get    = std::move(m_gets.front());
@@ -540,8 +578,23 @@ void Tile_store::worker_main_()
         m_puts.pop_front();
         do_put = true;
       }
-      else
-        continue;
+    }
+
+    if (do_shrink)
+    {
+      std::uint64_t bytes   = 0;
+      int           entries = 0;
+      {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        bytes   = m_bytes;
+        entries = m_entries;
+      }
+      sqlite_evict_to_fit_(conn, m_max_bytes.load(std::memory_order_relaxed), 0, bytes, entries);
+      {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_bytes   = bytes;
+        m_entries = entries;
+      }
     }
 
     if (do_get)

@@ -39,6 +39,7 @@ Module notes live under `src/doc/` (IDE folder `src\doc`; see root `CMakeLists.t
 | [src/doc/architecture.md](../../src/doc/architecture.md)       | Cross-cutting pipeline / module map (`arch`)                       |
 | [src/doc/main.md](../../src/doc/main.md)                       | `src/main.cpp`                                                     |
 | [src/doc/globe_camera.md](../../src/doc/globe_camera.md)       | `src/globe_camera.*`                                               |
+| [src/doc/camera_path.md](../../src/doc/camera_path.md)         | `src/camera_path.*`                                                |
 | [src/doc/geo.md](../../src/doc/geo.md)                         | `src/constants.h`, `ecef.h`, `web_mercator.h`                      |
 | [src/doc/globe_renderer.md](../../src/doc/globe_renderer.md)   | `src/globe_renderer.*`                                             |
 | [src/doc/tile_selector.md](../../src/doc/tile_selector.md)     | `src/tile_selector.*`                                              |
@@ -48,6 +49,7 @@ Module notes live under `src/doc/` (IDE folder `src\doc`; see root `CMakeLists.t
 | [src/doc/http_client.md](../../src/doc/http_client.md)         | `src/http_client.*`                                                |
 | [src/doc/tile_store.md](../../src/doc/tile_store.md)           | `src/tile_store.*`                                                 |
 | [src/doc/tile_cache.md](../../src/doc/tile_cache.md)           | `src/tile_cache.*`                                                 |
+| [src/doc/tile_manifest.md](../../src/doc/tile_manifest.md)     | `src/tile_manifest.*`                                              |
 | [src/doc/decoder_imagery.md](../../src/doc/decoder_imagery.md) | `src/decoder_imagery.*`                                            |
 | [src/doc/mesh_terrain.md](../../src/doc/mesh_terrain.md)       | `src/mesh_terrain.*`                                               |
 | [src/doc/lerc_decoder.md](../../src/doc/lerc_decoder.md)       | `src/lerc_decoder.*`                                               |

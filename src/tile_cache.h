@@ -4,19 +4,17 @@
 #include "basemap_config.h"
 #include "http_client.h"
 #include "tile_store.h"
+#include "tile_manifest.h"
 #include "lerc_decoder.h"
 #include "decoder_imagery.h"
 #include "job_cpu.h"
 
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <string>
 #include <unordered_map>
-#include <vector>
-
-#include <cstdint>
-#include <string>
-#include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace tiles
@@ -118,9 +116,12 @@ class Tile_cache
   // Existing store files are left in place. Default true.
   void               set_disk_cache_enabled(bool enabled) { m_disk_cache_enabled = enabled; }
   bool               disk_cache_enabled() const { return m_disk_cache_enabled; }
-  // When true, accumulate session RAM/disk hit-miss. Toggling resets the totals. Default false.
+  void               set_disk_cache_max_bytes(std::uint64_t n) { m_store.set_max_bytes(n); }
+  std::uint64_t      disk_cache_max_bytes() const { return m_store.max_bytes(); }
+  // When true, accumulate session RAM/disk hit-miss. Toggling resets the totals. Default true.
   void               set_tally_totals_enabled(bool enabled);
   bool               tally_totals_enabled() const { return m_tally_totals; }
+  void               clear_tally();
   // Sets the selectable basemap list (see data/basemaps.json). Index 0 becomes current.
   void               set_basemap_catalog(std::vector<Basemap_def> catalog);
   // Switches the imagery source by catalog index; drops cached Imagery entries so stale-provider
@@ -139,6 +140,14 @@ class Tile_cache
   bool               peek_elevation_height_range(const geo::Tile_id& imagery_id, double& out_min_m, double& out_max_m,
                                                  geo::Tile_id& out_source);
   void               request(const Tile_key& key);
+  void               begin_request_log();
+  void               end_request_log();
+  bool               request_log_enabled() const { return m_request_log_enabled; }
+  const std::vector<std::string>& request_log() const { return m_request_log; }
+  // Fetch missing URLs into the disk store (no RAM decode). Replaces any in-flight ensure.
+  void               start_disk_ensure(std::vector<std::string> urls);
+  void               stop_disk_ensure();
+  Disk_ensure_stats  disk_ensure_stats() const;
   // Keep an entry out of LRU eviction while GPU tiles still sample it (elevation grids).
   void               pin(const Tile_key& key);
   void               unpin(const Tile_key& key);
@@ -157,6 +166,11 @@ class Tile_cache
   static std::string elevation_url(const geo::Tile_id& id);
 
  private:
+  void       note_request_url_(const Tile_key& key);
+  void       pump_disk_ensure_();
+  void       on_ensure_store_(std::uint64_t gen, std::string url, Tile_store_result result);
+  void       on_ensure_http_(std::uint64_t gen, std::string url, Http_response resp);
+  void       finish_ensure_item_(bool ok);
   void       touch_(Tile_data& data);
   void       evict_();
   void       cancel_loads_(Tile_data& data);
@@ -177,7 +191,7 @@ class Tile_cache
   Tile_store                                             m_store;
   std::size_t                                            m_capacity;
   bool                                                   m_disk_cache_enabled = true;
-  bool                                                   m_tally_totals       = false;
+  bool                                                   m_tally_totals       = true;
   std::uint64_t                                          m_frame              = 1;
   std::vector<Basemap_def>                               m_catalog;
   int                                                    m_basemap_index = 0;
@@ -185,6 +199,16 @@ class Tile_cache
   Job_cpu                                                m_jobs{c_default_cpu_workers};
   Tile_layer_tally                                       m_tally[2];
   Tile_layer_tally                                       m_tally_frame[2];
+  bool                                                   m_request_log_enabled = false;
+  std::vector<std::string>                               m_request_log;
+  std::unordered_set<std::string>                        m_request_log_seen;
+  std::uint64_t                                          m_ensure_gen      = 1;
+  bool                                                   m_ensure_active   = false;
+  int                                                    m_ensure_total    = 0;
+  int                                                    m_ensure_done     = 0;
+  int                                                    m_ensure_failed   = 0;
+  int                                                    m_ensure_inflight = 0;
+  std::deque<std::string>                                m_ensure_queue;
 };
 
 // Esri WorldElevation3D/Terrain3D advertised LODs are 0..16. Requesting finer z 404s;

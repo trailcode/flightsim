@@ -32,6 +32,19 @@ void Globe_camera::set_view_lat_lon(double lat_rad, double lon_rad)
   end_zoom();
 }
 
+void Globe_camera::set_pose(const glm::dvec3& eye, const glm::dvec3& target, const glm::dvec3& up)
+{
+  m_eye    = eye;
+  m_target = target;
+  m_up     = up;
+  clamp_eye_outside_globe_();
+  orthonormalize_up_();
+  m_arcball_active    = false;
+  m_arcball_has_pivot = false;
+  m_tilt_active       = false;
+  end_zoom();
+}
+
 double Globe_camera::range() const
 {
   return std::max(1.0, glm::length(m_eye) - geo::c_earth_radius);

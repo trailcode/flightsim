@@ -3,10 +3,14 @@
 // Emscripten HiDPI: see third_party/imgui/PATCHES.md (imgui#7519).
 
 #include "globe_camera.h"
+#include "camera_path.h"
 #include "constants.h"
 #include "globe_renderer.h"
 #include "basemap_config.h"
 #include "config_download.h"
+#include "tile_store.h"
+#include "tile_manifest.h"
+#include "prefs_cache.h"
 
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
@@ -17,6 +21,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <GLFW/glfw3.h>
@@ -37,6 +42,81 @@
 #include <emscripten.h>
 #include <emscripten/html5.h>
 #include "emscripten/emscripten_mainloop_stub.h"
+
+namespace
+{
+std::string g_cam_path_load_text;
+bool        g_cam_path_load_ready = false;
+std::string g_tile_manifest_load_text;
+bool        g_tile_manifest_load_ready = false;
+} // namespace
+
+EM_JS(void, flightsim_camera_path_download, (const char* name, const char* text), {
+  const n    = UTF8ToString(name);
+  const t    = UTF8ToString(text);
+  const blob = new Blob([t], {type: "text/plain"});
+  const a    = document.createElement("a");
+  a.href     = URL.createObjectURL(blob);
+  a.download = n;
+  a.click();
+  URL.revokeObjectURL(a.href);
+});
+
+EM_JS(void, flightsim_camera_path_pick_file, (), {
+  const input    = document.createElement("input");
+  input.type     = "file";
+  input.accept   = ".txt,text/plain";
+  input.onchange = function(e) {
+    const f = e.target.files[0];
+    if (!f)
+      return;
+    const r  = new FileReader();
+    r.onload = function() {
+      const s = r.result ? String(r.result) : "";
+      const n = lengthBytesUTF8(s) + 1;
+      const p = _malloc(n);
+      stringToUTF8(s, p, n);
+      Module._flightsim_camera_path_on_file(p);
+      _free(p);
+    };
+    r.readAsText(f);
+  };
+  input.click();
+});
+
+EM_JS(void, flightsim_tile_manifest_pick_file, (), {
+  const input    = document.createElement("input");
+  input.type     = "file";
+  input.accept   = ".txt,text/plain";
+  input.onchange = function(e) {
+    const f = e.target.files[0];
+    if (!f)
+      return;
+    const r  = new FileReader();
+    r.onload = function() {
+      const s = r.result ? String(r.result) : "";
+      const n = lengthBytesUTF8(s) + 1;
+      const p = _malloc(n);
+      stringToUTF8(s, p, n);
+      Module._flightsim_tile_manifest_on_file(p);
+      _free(p);
+    };
+    r.readAsText(f);
+  };
+  input.click();
+});
+
+extern "C" EMSCRIPTEN_KEEPALIVE void flightsim_camera_path_on_file(const char* text)
+{
+  g_cam_path_load_text  = text ? text : "";
+  g_cam_path_load_ready = true;
+}
+
+extern "C" EMSCRIPTEN_KEEPALIVE void flightsim_tile_manifest_on_file(const char* text)
+{
+  g_tile_manifest_load_text  = text ? text : "";
+  g_tile_manifest_load_ready = true;
+}
 #endif
 
 #if defined(_WIN32) && !defined(__EMSCRIPTEN__)
@@ -60,6 +140,7 @@ void glfw_error_callback_(int error, const char* description);
 void resize_surface_(int width, int height);
 bool init_wgpu_(GLFWwindow* window);
 void imgui_prop_row_(const char* name, const char* value, const char* tip);
+void save_request_log_(globe::Globe_renderer& renderer, std::string& status);
 std::vector<tiles::Basemap_def> load_basemaps_or_default_();
 bool pick_surface_(camera::Globe_camera& cam, globe::Globe_renderer& renderer, double x, double y, double vw, double vh,
                    glm::dvec3& hit);
@@ -216,13 +297,15 @@ int main(int argc, char** argv)
   renderer.set_basemap_catalog(load_basemaps_or_default_());
 
   camera::Globe_camera camera;
+  camera::Camera_path  cam_path;
+  std::string          cam_path_status;
 
   bool   show_demo         = false;
   bool   show_flightsim    = true;
   bool   show_camera       = true;
   bool   show_stats        = true;
   bool   show_cache        = true;
-  bool   hide_ram          = false;
+  bool   hide_ram          = true;
   bool   arrow_keys_pan    = true;
   float  keyboard_speed    = 0.65f;
   bool   arcball_dragging  = false;
@@ -230,6 +313,32 @@ int main(int argc, char** argv)
   bool   zoom_dragging     = false;
   ImVec2 arcball_prev{0.0f, 0.0f};
   ImVec2 tilt_prev{0.0f, 0.0f};
+
+  {
+    tiles::Cache_prefs prefs;
+    std::string        err;
+    if (tiles::cache_prefs_load(prefs, err))
+    {
+      hide_ram = prefs.hide_ram;
+      renderer.set_tally_totals_enabled(prefs.totals);
+      renderer.set_disk_cache_enabled(prefs.disk);
+      renderer.set_disk_cache_max_bytes(prefs.disk_bytes);
+      renderer.set_max_concurrent_downloads(prefs.workers);
+      renderer.set_max_gpu_uploads_per_frame(prefs.gpu_uploads);
+    }
+  }
+
+  auto save_cache_prefs_ = [&]() {
+    tiles::Cache_prefs p;
+    p.totals      = renderer.tally_totals_enabled();
+    p.hide_ram    = hide_ram;
+    p.disk        = renderer.disk_cache_enabled();
+    p.disk_bytes  = renderer.disk_cache_max_bytes();
+    p.workers     = renderer.max_concurrent_downloads();
+    p.gpu_uploads = renderer.max_gpu_uploads_per_frame();
+    std::string err;
+    tiles::cache_prefs_save(p, err);
+  };
 
 #ifdef __EMSCRIPTEN__
   EMSCRIPTEN_MAINLOOP_BEGIN
@@ -275,6 +384,32 @@ int main(int argc, char** argv)
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
 
+#ifdef __EMSCRIPTEN__
+    if (g_cam_path_load_ready)
+    {
+      g_cam_path_load_ready = false;
+      std::string err;
+      if (cam_path.from_text(g_cam_path_load_text, err))
+        cam_path_status = "Loaded " + std::to_string(cam_path.sample_count()) + " samples";
+      else
+        cam_path_status = err;
+    }
+    if (g_tile_manifest_load_ready)
+    {
+      g_tile_manifest_load_ready = false;
+      tiles::Tile_manifest man;
+      std::string          err;
+      if (man.from_text(g_tile_manifest_load_text, err))
+      {
+        renderer.start_disk_ensure(std::move(man.urls));
+        const tiles::Disk_ensure_stats es = renderer.disk_ensure_stats();
+        cam_path_status                   = "Ensuring " + std::to_string(es.total) + " tiles in disk cache";
+      }
+      else
+        cam_path_status = err;
+    }
+#endif
+
     if (ImGui::BeginMainMenuBar())
     {
       if (ImGui::BeginMenu("View"))
@@ -291,7 +426,7 @@ int main(int argc, char** argv)
     }
 
     // LMB pan (arcball); RMB tilt/spin; scroll or MMB-drag zoom. Mesh pick at press / scroll.
-    if (!io.WantCaptureMouse)
+    if (!io.WantCaptureMouse && !cam_path.replaying())
     {
       const float vw = io.DisplaySize.x > 1.0f ? io.DisplaySize.x : 1.0f;
       const float vh = io.DisplaySize.y > 1.0f ? io.DisplaySize.y : 1.0f;
@@ -418,7 +553,7 @@ int main(int argc, char** argv)
       const bool other_drag = arcball_dragging || tilt_dragging || zoom_dragging;
       float      kx         = 0.0f;
       float      ky         = 0.0f;
-      if (arrow_keys_pan && !keys_busy && !other_drag)
+      if (arrow_keys_pan && !keys_busy && !other_drag && !cam_path.replaying())
       {
         if (ImGui::IsKeyDown(ImGuiKey_LeftArrow))
           kx += 1.0f;
@@ -442,7 +577,8 @@ int main(int argc, char** argv)
     }
 
     // Z/X: roll about Earth-center -> camera (Z = CW, X = CCW looking at Earth).
-    if (!io.WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup))
+    // Angular rate is FPS * Keyboard speed only (not altitude); roll is a screen twist.
+    if (!io.WantTextInput && !ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup) && !cam_path.replaying())
     {
       float roll = 0.0f;
       if (ImGui::IsKeyDown(ImGuiKey_Z))
@@ -451,14 +587,38 @@ int main(int argc, char** argv)
         roll -= 1.0f;
       if (roll != 0.0f)
       {
-        const float  dt        = key_nav_dt_(io);
-        const double alt_scale = key_nav_alt_scale_(camera.range());
+        const float dt = key_nav_dt_(io);
         camera.roll_about_radial(static_cast<double>(roll) * geo::c_pi * 0.5 * static_cast<double>(key_speed) *
-                                 alt_scale * static_cast<double>(dt));
+                                 static_cast<double>(dt));
       }
     }
 
+    {
+      const double now = glfwGetTime();
+      if (cam_path.replaying())
+      {
+        if (arcball_dragging)
+          camera.end_arcball();
+        if (tilt_dragging)
+          camera.end_tilt();
+        if (zoom_dragging)
+          camera.end_zoom();
+        arcball_dragging = false;
+        tilt_dragging    = false;
+        zoom_dragging    = false;
+        cam_path.tick_replay(static_cast<double>(io.DeltaTime), camera);
+      }
+      else if (cam_path.recording())
+        cam_path.tick_record(now, camera);
+    }
+
     renderer.update(camera);
+
+    if (renderer.request_log_enabled() && !cam_path.replaying())
+    {
+      renderer.end_request_log();
+      save_request_log_(renderer, cam_path_status);
+    }
 
     if (show_flightsim)
     {
@@ -601,7 +761,7 @@ int main(int argc, char** argv)
 
     if (show_camera)
     {
-      ImGui::SetNextWindowSize(ImVec2(380, 220), ImGuiCond_FirstUseEver);
+      ImGui::SetNextWindowSize(ImVec2(380, 360), ImGuiCond_FirstUseEver);
       ImGui::Begin("camera", &show_camera);
       ImGui::Text("Eye lat %.4f  lon %.4f", camera.eye_lat() * geo::c_rad_to_deg, camera.eye_lon() * geo::c_rad_to_deg);
       ImGui::Text("Alt %.0f m  tilt %.1f deg", camera.range(), camera.tilt_deg());
@@ -614,8 +774,165 @@ int main(int argc, char** argv)
       ImGui::SliderFloat("Keyboard speed", &keyboard_speed, 0.25f, 4.0f, "%.2f");
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip(
-            "Pan and Z/X roll multiplier (default 0.65). Hold Shift for half speed. Scales with altitude.");
+            "Arrow pan and Z/X roll multiplier (default 0.65). Hold Shift for half speed. "
+            "Pan scales with altitude; Z/X roll is FPS * this value (90 deg/s at 1.0).");
       ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom  Arrows pan  Z/X roll");
+      ImGui::Separator();
+      ImGui::Text("Path");
+      {
+        float interval = static_cast<float>(cam_path.interval_s());
+        if (ImGui::SliderFloat("Sample interval", &interval, static_cast<float>(camera::c_min_camera_path_interval_s),
+                               static_cast<float>(camera::c_max_camera_path_interval_s), "%.2f s"))
+          cam_path.set_interval_s(static_cast<double>(interval));
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("Seconds between recorded camera poses (default 0.20). Replay interpolates between them.");
+
+        if (cam_path.recording())
+        {
+          if (ImGui::Button("Stop record"))
+            cam_path.stop_record();
+        }
+        else if (ImGui::Button("Record"))
+          cam_path.start_record(glfwGetTime(), camera);
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("Capture eye/target/up on this interval. Starts a new take.");
+
+        ImGui::SameLine();
+        if (cam_path.replaying())
+        {
+          if (ImGui::Button("Stop replay"))
+            cam_path.stop_replay();
+        }
+        else
+        {
+          if (cam_path.sample_count() < 1)
+            ImGui::BeginDisabled();
+          if (ImGui::Button("Replay"))
+          {
+            cam_path.start_replay();
+            renderer.begin_request_log();
+          }
+          if (cam_path.sample_count() < 1)
+            ImGui::EndDisabled();
+        }
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+          ImGui::SetTooltip("Play back the last recording. Requests are logged to camera_path_tiles.txt when it ends.");
+
+        ImGui::SameLine();
+        if (cam_path.sample_count() < 1)
+          ImGui::BeginDisabled();
+        if (ImGui::Button("Save"))
+        {
+          std::string err;
+          if (cam_path.save_file(cam_path.default_file_path(), err))
+          {
+            cam_path_status = "Saved " + std::to_string(cam_path.sample_count()) + " samples";
+#ifdef __EMSCRIPTEN__
+            std::string text;
+            cam_path.to_text(text);
+            flightsim_camera_path_download("camera_path.txt", text.c_str());
+            cam_path_status += " (download)";
+#endif
+          }
+          else
+            cam_path_status = err;
+        }
+        if (cam_path.sample_count() < 1)
+          ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        {
+#ifdef __EMSCRIPTEN__
+          ImGui::SetTooltip("Download camera_path.txt.");
+#else
+          ImGui::SetTooltip("Write %%LOCALAPPDATA%%\\flightsim\\camera_path.txt");
+#endif
+        }
+
+        ImGui::SameLine();
+        if (ImGui::Button("Load"))
+        {
+#ifdef __EMSCRIPTEN__
+          flightsim_camera_path_pick_file();
+          cam_path_status = "Pick a camera_path.txt file";
+#else
+          std::string err;
+          if (cam_path.load_file(cam_path.default_file_path(), err))
+            cam_path_status = "Loaded " + std::to_string(cam_path.sample_count()) + " samples";
+          else
+            cam_path_status = err;
+#endif
+        }
+        if (ImGui::IsItemHovered())
+        {
+#ifdef __EMSCRIPTEN__
+          ImGui::SetTooltip("Open a previously saved camera_path.txt.");
+#else
+          ImGui::SetTooltip("Read %%LOCALAPPDATA%%\\flightsim\\camera_path.txt");
+#endif
+        }
+
+        ImGui::SameLine();
+        if (ImGui::Button("Load tiles"))
+        {
+#ifdef __EMSCRIPTEN__
+          flightsim_tile_manifest_pick_file();
+          cam_path_status = "Pick a camera_path_tiles.txt file";
+#else
+          tiles::Tile_manifest man;
+          std::string          err;
+          if (man.load_file(man.default_file_path(), err))
+          {
+            renderer.start_disk_ensure(std::move(man.urls));
+            const tiles::Disk_ensure_stats es = renderer.disk_ensure_stats();
+            cam_path_status                   = "Ensuring " + std::to_string(es.total) + " tiles in disk cache";
+          }
+          else
+            cam_path_status = err;
+#endif
+        }
+        if (ImGui::IsItemHovered())
+        {
+#ifdef __EMSCRIPTEN__
+          ImGui::SetTooltip("Pick a tile log and fetch missing bodies into Cache Storage.");
+#else
+          ImGui::SetTooltip(
+              "Read %%LOCALAPPDATA%%\\flightsim\\camera_path_tiles.txt and fetch missing bodies into the SQLite cache.");
+#endif
+        }
+
+        ImGui::SameLine();
+        if (cam_path.sample_count() < 1)
+          ImGui::BeginDisabled();
+        if (ImGui::Button("Clear"))
+        {
+          cam_path.clear();
+          cam_path_status = "Cleared";
+        }
+        if (cam_path.sample_count() < 1)
+          ImGui::EndDisabled();
+
+        if (cam_path.recording())
+          ImGui::Text("Recording  %d samples  %.1f s", cam_path.sample_count(), cam_path.duration_s());
+        else if (cam_path.replaying())
+          ImGui::Text("Replaying  %.1f / %.1f s  (%d samples)", cam_path.play_t(), cam_path.duration_s(),
+                      cam_path.sample_count());
+        else
+          ImGui::Text("%d samples  %.1f s", cam_path.sample_count(), cam_path.duration_s());
+
+        if (renderer.request_log_enabled())
+          ImGui::Text("Logging tiles  %d unique", static_cast<int>(renderer.request_log().size()));
+
+        {
+          const tiles::Disk_ensure_stats es = renderer.disk_ensure_stats();
+          if (es.active)
+            ImGui::Text("Disk ensure  %d / %d  (%d failed)", es.done + es.failed, es.total, es.failed);
+          else if (es.total > 0)
+            ImGui::Text("Disk ensure done  %d ok  %d failed", es.done, es.failed);
+        }
+
+        if (!cam_path_status.empty())
+          ImGui::TextWrapped("%s", cam_path_status.c_str());
+      }
       ImGui::End();
     }
 
@@ -727,22 +1044,35 @@ int main(int argc, char** argv)
     {
       bool totals = renderer.tally_totals_enabled();
       if (ImGui::Checkbox("Total", &totals))
+      {
         renderer.set_tally_totals_enabled(totals);
+        save_cache_prefs_();
+      }
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip(
             "When on, accumulate RAM and disk hit/miss from the moment the box is checked. "
             "Unchecking stops tracking and clears the totals.");
 
       ImGui::SameLine();
-      ImGui::Checkbox("Hide RAM", &hide_ram);
+      if (ImGui::Checkbox("Hide RAM", &hide_ram))
+        save_cache_prefs_();
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Hide RAM working-set and RAM hit/miss rows. Disk stats stay visible.");
+
+      ImGui::SameLine();
+      if (ImGui::Button("Clear hits"))
+        renderer.clear_tally();
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Zero RAM and disk hit/miss counters (this frame and Total).");
     }
 
     {
       bool disk = renderer.disk_cache_enabled();
       if (ImGui::Checkbox("Disk cache", &disk))
+      {
         renderer.set_disk_cache_enabled(disk);
+        save_cache_prefs_();
+      }
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip(
             "When off, tiles load from RAM or the network only (no SQLite / Cache Storage reads or writes). "
@@ -757,10 +1087,32 @@ int main(int argc, char** argv)
     }
 
     {
+      double gb = tiles::tile_store_bytes_to_gb(renderer.disk_cache_max_bytes());
+#if defined(__EMSCRIPTEN__)
+      ImGui::BeginDisabled();
+#endif
+      ImGui::InputDouble("Disk cache size", &gb, 0.1, 1.0, "%.2f GB");
+      if (ImGui::IsItemDeactivatedAfterEdit() || (ImGui::IsItemEdited() && !ImGui::IsItemActive()))
+      {
+        renderer.set_disk_cache_max_bytes(tiles::tile_store_gb_to_bytes(gb));
+        save_cache_prefs_();
+      }
+      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip(
+            "SQLite LRU cap in GB (1024^3 bytes). Default 2. Range 0.05-64. Lowering drops oldest tiles. "
+            "WASM uses the browser origin quota.");
+#if defined(__EMSCRIPTEN__)
+      ImGui::EndDisabled();
+#endif
+    }
+
+    {
       int workers = static_cast<int>(renderer.max_concurrent_downloads());
       if (ImGui::SliderInt("Worker threads", &workers, static_cast<int>(tiles::c_min_concurrent_tile_downloads),
                            static_cast<int>(tiles::c_max_concurrent_tile_downloads)))
         renderer.set_max_concurrent_downloads(static_cast<unsigned>(workers));
+      if (ImGui::IsItemDeactivatedAfterEdit())
+        save_cache_prefs_();
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Simultaneous tile downloads (native threads / WASM Web Workers).");
     }
@@ -770,9 +1122,12 @@ int main(int argc, char** argv)
       if (ImGui::SliderInt("GPU uploads / frame", &uploads, globe::c_min_gpu_uploads_per_frame,
                            globe::c_max_gpu_uploads_per_frame))
         renderer.set_max_gpu_uploads_per_frame(uploads);
+      if (ImGui::IsItemDeactivatedAfterEdit())
+        save_cache_prefs_();
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip(
-            "Max new or upgraded GPU tiles (mesh/texture) per frame. Lower keeps FPS steadier; higher fills holes faster.");
+            "Max GPU buffer/texture writes per frame (new tiles, mesh apply, normal stitch). Lower keeps FPS "
+            "steadier; higher fills holes faster.");
     }
 
     if (ImGui::Button("Clear tiles"))
@@ -854,6 +1209,7 @@ int main(int argc, char** argv)
   EMSCRIPTEN_MAINLOOP_END;
 #endif
 
+  save_cache_prefs_();
   renderer.shutdown();
   ImGui_ImplWGPU_Shutdown();
   ImGui_ImplGlfw_Shutdown();
@@ -903,6 +1259,25 @@ namespace
 void glfw_error_callback_(int error, const char* description)
 {
   std::fprintf(stderr, "GLFW Error %d: %s\n", error, description);
+}
+
+void save_request_log_(globe::Globe_renderer& renderer, std::string& status)
+{
+  tiles::Tile_manifest man;
+  man.urls = renderer.request_log();
+  std::string err;
+  if (man.save_file(man.default_file_path(), err))
+  {
+    status = "Logged " + std::to_string(man.urls.size()) + " tile URLs";
+#ifdef __EMSCRIPTEN__
+    std::string text;
+    man.to_text(text);
+    flightsim_camera_path_download("camera_path_tiles.txt", text.c_str());
+    status += " (download)";
+#endif
+  }
+  else
+    status = err;
 }
 
 void imgui_prop_row_(const char* name, const char* value, const char* tip)

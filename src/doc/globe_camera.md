@@ -27,17 +27,18 @@ Constants: `c_default_fovy_rad`, `c_min_camera_altitude_m` (3 m above sea level)
 | ----------------- | ---------------------------------------------- | -------------------------------------------------------------------------- |
 | LMB drag          | `begin_arcball_at` / `arcball` / `end_arcball` | Pick once; rotate about Earth center so the grab tracks the cursor         |
 | Arrow keys (host) | `orbit_about_origin`                           | Optional **Arrow keys pan**; rate = 1/FPS * altitude * **Keyboard speed** (Shift = half) |
-| Z / X (host)      | `roll_about_radial`                            | Earth-center -> eye; same FPS/altitude/speed scaling as arrow pan          |
+| Z / X (host)      | `roll_about_radial`                            | Earth-center -> eye; FPS * **Keyboard speed** (90 deg/s at 1.0; Shift = half). No altitude scale. |
 | RMB drag          | `begin_tilt_at` / `tilt_drag` / `end_tilt`     | Pick once; vertical = tilt about screen R->L; horizontal = spin about pick |
 | Scroll            | `zoom_about`                                   | Scale about mesh/sphere point under cursor (fallback: along eye->target)   |
 | MMB drag          | `begin_zoom_at` / `zoom_drag` / `end_zoom`     | Same pivot; amount from distance to press point                            |
 
 Picking (host `world_ray` -> `pick_terrain` on drawn GPU meshes, else `pick_sea_level`): at LMB press (`begin_arcball_at`), RMB press (`begin_tilt_at`), MMB press (`begin_zoom_at`), and each scroll tick (`zoom_about`). Camera-only `begin_tilt` / `begin_zoom` / `zoom` still use the sea-level sphere. LMB drag then intersects the grab-radius sphere (or a tangent plane if the eye is inside that sphere).
 
-Helpers for UI/stats: `range()` (approx altitude), `tilt_deg()`, `eye_lat` / `eye_lon`, `look_at_lat` / `look_at_lon`.
+Helpers for UI/stats: `range()` (approx altitude), `tilt_deg()`, `eye_lat` / `eye_lon`, `look_at_lat` / `look_at_lon`. `set_pose(eye, target, up)` snaps the view (path replay); ends pan/tilt/zoom and clamps the eye outside the globe.
 
 ## Related
 
 - [main.md](main.md) -- who calls the input APIs
+- [camera_path.md](camera_path.md) -- record / replay
 - [geo.md](geo.md) -- ECEF / geodetic helpers
 - [globe_renderer.md](globe_renderer.md) -- consumes view; supplies near/far for draw

@@ -1,12 +1,12 @@
 # `tiles::Job_cpu`
 
-Developer reference for off-render-thread CPU work: JPEG/LERC decode and terrain mesh builds. Completions (`done`) always run on the thread that calls `poll()`. API: [`job_cpu.h`](../job_cpu.h), [`job_cpu.cpp`](../job_cpu.cpp).
+Developer reference for off-render-thread CPU work: JPEG/LERC decode, terrain mesh builds, and neighbor normal stitch. Completions (`done`) always run on the thread that calls `poll()`. API: [`job_cpu.h`](../job_cpu.h), [`job_cpu.cpp`](../job_cpu.cpp).
 
 Maintainers: update this file when the pool, epoch/cancel, or WASM fallback change (see [agents/conventions/token-lean.md](../../agents/conventions/token-lean.md#developer-docs-in-srcdoc)). Overview: [architecture.md](architecture.md).
 
 ## Why
 
-WebGPU (and ImGui) stay on the render thread. Download workers used to return **bytes only**, so `Globe_renderer::update` decoded JPEG/LERC and built meshes there -- that is the pan/zoom hitch. Those two steps are pure CPU and run here instead. GPU buffer/texture **uploads** still happen in `done` / `update` on the render thread.
+WebGPU (and ImGui) stay on the render thread. Download workers used to return **bytes only**, so `Globe_renderer::update` decoded JPEG/LERC and built meshes there -- that is the pan/zoom hitch. JPEG/LERC decode, terrain mesh builds (including wireframe line indices), and neighbor normal stitch are pure CPU and run here instead. GPU buffer/texture **uploads** still happen in `update` on the render thread, under `max_gpu_uploads_per_frame`. Mesh and stitch `done` callbacks only enqueue; the renderer applies them when budget remains.
 
 ## Platforms
 
@@ -29,5 +29,5 @@ WASM still uses Web Workers for **HTTP** only ([tile-download.md](../../agents/c
 ## Related
 
 - [tile_cache.md](tile_cache.md) -- JPEG/LERC `kick_decode_`
-- [globe_renderer.md](globe_renderer.md) -- mesh `submit_cpu_mesh_`
+- [globe_renderer.md](globe_renderer.md) -- mesh `submit_cpu_mesh_` / stitch `submit_cpu_stitch_`
 - [http_client.md](http_client.md) -- separate pool for GET

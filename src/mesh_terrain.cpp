@@ -228,6 +228,37 @@ void add_neighbor_contact_(Mesh_terrain& mesh, std::vector<glm::dvec3>& acc, con
     }
   }
 }
+
+void fill_mesh_line_indices_(Mesh_terrain& mesh)
+{
+  const int mesh_res = mesh.mesh_res;
+  if (mesh_res < 1)
+    mesh.line_indices.clear();
+  else
+  {
+    const int verts = mesh_res + 1;
+    mesh.line_indices.clear();
+    mesh.line_indices.reserve(static_cast<std::size_t>(verts) * static_cast<std::size_t>(mesh_res) * 4u);
+    for (int j = 0; j <= mesh_res; ++j)
+    {
+      for (int i = 0; i < mesh_res; ++i)
+      {
+        const std::uint32_t a = static_cast<std::uint32_t>(j * verts + i);
+        mesh.line_indices.push_back(a);
+        mesh.line_indices.push_back(a + 1);
+      }
+    }
+    for (int i = 0; i <= mesh_res; ++i)
+    {
+      for (int j = 0; j < mesh_res; ++j)
+      {
+        const std::uint32_t a = static_cast<std::uint32_t>(j * verts + i);
+        mesh.line_indices.push_back(a);
+        mesh.line_indices.push_back(a + static_cast<std::uint32_t>(verts));
+      }
+    }
+  }
+}
 } // namespace
 
 Tile_contact tile_contact(const geo::Tile_id& a, const geo::Tile_id& b)
@@ -469,6 +500,7 @@ Mesh_terrain build_mesh_terrain(const geo::Tile_id& tile, const Elevation_tile* 
     }
 
   apply_smooth_normals(mesh, nullptr, 0);
+  fill_mesh_line_indices_(mesh);
   return mesh;
 }
 

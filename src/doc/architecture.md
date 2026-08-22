@@ -56,6 +56,7 @@ Doc filenames match `src/` stems (same idea as EzyCad `src/doc/`). Flat layout: 
 | ----------------------------------------------- | ---------------------------------------- |
 | [`main.cpp`](../main.cpp)                       | [main.md](main.md)                       |
 | [`globe_camera.*`](../globe_camera.h)           | [globe_camera.md](globe_camera.md)       |
+| [`camera_path.*`](../camera_path.h)             | [camera_path.md](camera_path.md)         |
 | [`constants.h`](../constants.h) / [`ecef.h`](../ecef.h) / [`web_mercator.h`](../web_mercator.h) | [geo.md](geo.md) |
 | [`globe_renderer.*`](../globe_renderer.h)       | [globe_renderer.md](globe_renderer.md)   |
 | [`tile_selector.*`](../tile_selector.h)         | [tile_selector.md](tile_selector.md)     |
@@ -65,6 +66,8 @@ Doc filenames match `src/` stems (same idea as EzyCad `src/doc/`). Flat layout: 
 | [`http_client.*`](../http_client.h)             | [http_client.md](http_client.md)         |
 | [`tile_store.*`](../tile_store.h)               | [tile_store.md](tile_store.md)           |
 | [`tile_cache.*`](../tile_cache.h)               | [tile_cache.md](tile_cache.md)           |
+| [`tile_manifest.*`](../tile_manifest.h)         | [tile_manifest.md](tile_manifest.md)     |
+| [`prefs_cache.*`](../prefs_cache.h)             | [prefs_cache.md](prefs_cache.md)         |
 | [`decoder_imagery.*`](../decoder_imagery.h)     | [decoder_imagery.md](decoder_imagery.md) |
 | [`mesh_terrain.*`](../mesh_terrain.h)           | [mesh_terrain.md](mesh_terrain.md)       |
 | [`lerc_decoder.*`](../lerc_decoder.h)           | [lerc_decoder.md](lerc_decoder.md)       |
@@ -77,12 +80,12 @@ Namespaces (not folders): `camera`, `geo`, `globe`, `tiles`.
 Owned by [`main.cpp`](../main.cpp) (native `while` / Emscripten main-loop stub):
 
 1. **Poll events** -- GLFW; ImGui NewFrame.
-2. **Camera input** -- LMB pan/arcball, RMB tilt/spin, scroll/MMB zoom; optional arrow keys as LMB-direction pan; Z/X roll about Earth-center -> eye (keyboard rates: 1/FPS, altitude, **Keyboard speed**); mesh pick at gesture start (mouse skipped when ImGui wants the mouse).
-3. **ImGui** -- **View** menu toggles **flightsim**, **camera**, **Stats**, **cache**. **flightsim**: basemap, LoD / Elevation LoD, sun, skybox, atmosphere, debug. **camera**: pose, near/far, keyboard pan/roll. **Stats**: FPS, zoom, tile/GPU counts. **cache**: property table, disk cache, workers, GPU uploads.
+2. **Camera input** -- LMB pan/arcball, RMB tilt/spin, scroll/MMB zoom; optional arrow keys as LMB-direction pan; Z/X roll about Earth-center -> eye (arrow rate: 1/FPS, altitude, **Keyboard speed**; Z/X: 1/FPS and speed only); mesh pick at gesture start (mouse skipped when ImGui wants the mouse).
+3. **ImGui** -- **View** menu toggles **flightsim**, **camera**, **Stats**, **cache**. **flightsim**: basemap, LoD / Elevation LoD, sun, skybox, atmosphere, debug. **camera**: pose, near/far, keyboard pan/roll, path record/replay and **Load tiles**. **Stats**: FPS, zoom, tile/GPU counts. **cache**: property table, **Total** / **Hide RAM** (default on), disk cache / size, workers, GPU uploads (persisted, [prefs_cache.md](prefs_cache.md)).
 4. **`Globe_renderer::update(cam)`** -- advance HTTP/cache, select visible tiles, apply CPU-job completions, upload GPU meshes/textures, tighten near/far.
 5. **Begin WebGPU render pass** (clear color + depth) -> **`Globe_renderer::draw`** -> ImGui draw data -> submit (and present on native).
 
-GPU and ImGui work stay on the thread that calls `Http_client::poll()` (the render thread). Download workers fetch bytes; `Job_cpu` workers decode JPEG/LERC and build meshes. Neither touches WebGPU.
+GPU and ImGui work stay on the thread that calls `Http_client::poll()` (the render thread). Download workers fetch bytes; `Job_cpu` workers decode JPEG/LERC, build meshes (including wireframe indices), and stitch neighbor normals. Neither touches WebGPU.
 
 ## Tile streaming pipeline
 
@@ -90,7 +93,7 @@ GPU and ImGui work stay on the thread that calls `Http_client::poll()` (the rend
 | ------------- | ----------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- |
 | Select        | [tile_selector.md](tile_selector.md) + [tile_obb.md](tile_obb.md)                                                 | Horizon -> frustum (height-range OBB) -> imagery SSE on horizontal footprint |
 | Fetch / cache | [tile_cache.md](tile_cache.md) + [tile_store.md](tile_store.md) + [http_client.md](http_client.md) | RAM, then disk (SQLite / Cache Storage; skipped when **Disk cache** is off), then HTTP; Esri no-data JPEG -> Failed |
-| Decode / mesh | [job_cpu.md](job_cpu.md) + [decoder_imagery.md](decoder_imagery.md) + [mesh_terrain.md](mesh_terrain.md) + [lerc_decoder.md](lerc_decoder.md) | JPEG/LERC decode and ECEF mesh on CPU workers; render thread uploads |
+| Decode / mesh | [job_cpu.md](job_cpu.md) + [decoder_imagery.md](decoder_imagery.md) + [mesh_terrain.md](mesh_terrain.md) + [lerc_decoder.md](lerc_decoder.md) | JPEG/LERC decode, ECEF mesh, line indices, and neighbor normal stitch on CPU workers; render thread uploads under `max_gpu_uploads_per_frame` |
 | GPU           | [globe_renderer.md](globe_renderer.md)                                                                            | Upload, sRGB-aware textures, draw, near/far from OBBs                 |
 
 ## Coordinate systems

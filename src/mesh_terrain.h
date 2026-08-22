@@ -21,6 +21,7 @@ struct Mesh_terrain
 {
   std::vector<Mesh_terrain_vertex> vertices; // positions relative to origin_ecef
   std::vector<std::uint32_t>       indices;
+  std::vector<std::uint32_t>       line_indices; // wireframe line list (pairs)
   geo::Tile_id                     tile_id{};
   int                              mesh_res = 0;
   double                           origin_x = 0.0;

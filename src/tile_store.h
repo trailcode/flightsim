@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -17,8 +18,36 @@
 
 namespace tiles
 {
-// Native SQLite cap. WASM uses the browser origin quota (Cache Storage).
-constexpr std::uint64_t c_tile_store_max_bytes = 2ull * 1024ull * 1024ull * 1024ull;
+// Native SQLite LRU cap (binary GB, 1024^3). WASM uses the browser origin quota.
+constexpr std::uint64_t c_tile_store_bytes_per_gb = 1024ull * 1024ull * 1024ull;
+constexpr std::uint64_t c_tile_store_min_bytes    = 1;
+constexpr std::uint64_t c_tile_store_ui_min_bytes = c_tile_store_bytes_per_gb / 20ull; // 0.05 GB
+constexpr std::uint64_t c_tile_store_max_bytes    = 2ull * c_tile_store_bytes_per_gb;  // default
+constexpr std::uint64_t c_tile_store_cap_bytes    = 64ull * c_tile_store_bytes_per_gb;
+
+inline double tile_store_bytes_to_gb(std::uint64_t bytes)
+{
+  return static_cast<double>(bytes) / static_cast<double>(c_tile_store_bytes_per_gb);
+}
+
+inline std::uint64_t tile_store_gb_to_bytes(double gb)
+{
+  if (!(gb > 0.0))
+    return c_tile_store_ui_min_bytes;
+
+  const double scaled = gb * static_cast<double>(c_tile_store_bytes_per_gb);
+  if (scaled >= static_cast<double>(c_tile_store_cap_bytes))
+    return c_tile_store_cap_bytes;
+  else
+  {
+    const auto n = static_cast<std::uint64_t>(scaled + 0.5);
+    if (n < c_tile_store_ui_min_bytes)
+      return c_tile_store_ui_min_bytes;
+    else
+      return n;
+  }
+}
+
 // Max pending native puts. Oldest writes are dropped so the IO thread is not buried
 // behind writeback while visible tiles wait on gets.
 constexpr std::size_t c_tile_store_max_queued_puts = 64;
@@ -57,6 +86,8 @@ class Tile_store
   void          cancel(std::uint64_t request_id);
   void          poll();
   void          shutdown();
+  void          set_max_bytes(std::uint64_t n);
+  std::uint64_t max_bytes() const;
   Tile_store_stats stats() const;
 
 #if defined(__EMSCRIPTEN__)
@@ -89,6 +120,7 @@ class Tile_store
   bool                              m_shutdown = false;
   std::uint64_t                     m_bytes    = 0;
   int                               m_entries  = 0;
+  std::atomic<std::uint64_t>        m_max_bytes{c_tile_store_max_bytes};
 
 #if defined(__EMSCRIPTEN__)
   std::unordered_map<std::uint64_t, Tile_store_callback> m_callbacks;
@@ -107,7 +139,8 @@ class Tile_store
   std::deque<Get_item>     m_gets;
   std::deque<Put_item>     m_puts;
   std::thread              m_thread;
-  bool                     m_worker_stop = false;
+  bool                     m_worker_stop    = false;
+  bool                     m_shrink_pending = false;
 #endif
 };
 } // namespace tiles
