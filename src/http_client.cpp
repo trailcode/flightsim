@@ -26,7 +26,7 @@ std::wstring utf8_to_wide_(const std::string& s)
 {
   if (s.empty())
     return {};
-  const int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
+  const int    n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), nullptr, 0);
   std::wstring out(static_cast<std::size_t>(n), L'\0');
   MultiByteToWideChar(CP_UTF8, 0, s.c_str(), static_cast<int>(s.size()), out.data(), n);
   return out;
@@ -34,7 +34,7 @@ std::wstring utf8_to_wide_(const std::string& s)
 
 Http_response winhttp_get_(const std::string& url)
 {
-  Http_response resp;
+  Http_response  resp;
   URL_COMPONENTS uc{};
   uc.dwStructSize = sizeof(uc);
   wchar_t host[256]{};
@@ -51,8 +51,8 @@ Http_response winhttp_get_(const std::string& url)
     return resp;
   }
 
-  HINTERNET session = WinHttpOpen(L"flightsim/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME,
-                                  WINHTTP_NO_PROXY_BYPASS, 0);
+  HINTERNET session =
+      WinHttpOpen(L"flightsim/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!session)
   {
     resp.error = "WinHttpOpen failed";
@@ -68,9 +68,8 @@ Http_response winhttp_get_(const std::string& url)
     return resp;
   }
 
-  DWORD flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
-  HINTERNET req =
-      WinHttpOpenRequest(conn, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
+  DWORD     flags = (uc.nScheme == INTERNET_SCHEME_HTTPS) ? WINHTTP_FLAG_SECURE : 0;
+  HINTERNET req   = WinHttpOpenRequest(conn, L"GET", path, nullptr, WINHTTP_NO_REFERER, WINHTTP_DEFAULT_ACCEPT_TYPES, flags);
   if (!req)
   {
     resp.error = "WinHttpOpenRequest failed";
@@ -89,7 +88,7 @@ Http_response winhttp_get_(const std::string& url)
     return resp;
   }
 
-  DWORD status = 0;
+  DWORD status      = 0;
   DWORD status_size = sizeof(status);
   WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &status,
                       &status_size, WINHTTP_NO_HEADER_INDEX);
@@ -134,51 +133,50 @@ EM_JS(void, flightsim_http_workers_init, (int n, intptr_t client), {
   // the real page URL here (main-thread `location`) and bake it into the worker's fetch() calls via
   // the `referrer` option so tile servers see a real, valid Referer identifying this app/page.
   const pageReferrer = JSON.stringify(location.href);
-  const code = "self.onmessage=async(e)=>{" +
-               "const{id,url,slot}=e.data;" +
-               "try{" +
-               "const res=await fetch(url,{credentials:'omit',referrer:" + pageReferrer + "});" +
-               "const status=res.status;" +
-               "const buf=await res.arrayBuffer();" +
-               "self.postMessage({id,slot,status,ok:true,buf},[buf]);" +
-               "}catch(err){" +
-               "self.postMessage({id,slot,status:0,ok:false,error:String(err)});" +
-               "}" +
-               "};";
-  const blob = new Blob([code], {type: "application/javascript"});
+  const code         = "self.onmessage=async(e)=>{" + "const{id,url,slot}=e.data;" + "try{" +
+               "const res=await fetch(url,{credentials:'omit',referrer:" + pageReferrer + "});" + "const status=res.status;" +
+               "const buf=await res.arrayBuffer();" + "self.postMessage({id,slot,status,ok:true,buf},[buf]);" + "}catch(err){" +
+               "self.postMessage({id,slot,status:0,ok:false,error:String(err)});" + "}" + "};";
+  const blob = new Blob([code],
+                        {
+                          type:
+                            "application/javascript"
+                        });
   const workerUrl = URL.createObjectURL(blob);
   if (!Module.flightsimHttp)
     Module.flightsimHttp = {};
-  const st = Module.flightsimHttp;
-  st.client = client;
-  st.workerUrl = workerUrl;
-  st.desired = n;
-  st.workers = [];
-  st.free = [];
-  st.results = {};
-  st.onWorkerMessage = function(ev) {
-    const d = ev.data;
-    const slot = d.slot | 0;
-    const status = d.status | 0;
-    const ok = d.ok ? 1 : 0;
-    const id = d.id;
-    st.results[id] = {
-      status: status,
-      ok: ok,
-      bytes: (ok && d.buf) ? new Uint8Array(d.buf) : null
-    };
-    if (slot >= st.desired) {
-      if (st.workers[slot]) {
+  const st           = Module.flightsimHttp;
+  st.client          = client;
+  st.workerUrl       = workerUrl;
+  st.desired         = n;
+  st.workers         = [];
+  st.free            = [];
+  st.results         = {};
+  st.onWorkerMessage = function(ev)
+  {
+    const d        = ev.data;
+    const slot     = d.slot | 0;
+    const status   = d.status | 0;
+    const ok       = d.ok ? 1 : 0;
+    const id       = d.id;
+    st.results[id] = {status : status, ok : ok, bytes : (ok && d.buf) ? new Uint8Array(d.buf) : null};
+    if (slot >= st.desired)
+    {
+      if (st.workers[slot])
+      {
         st.workers[slot].terminate();
         st.workers[slot] = null;
       }
-    } else {
+    }
+    else
+    {
       st.free.push(slot);
     }
     Module._flightsim_http_worker_done(st.client, slot, id, status, ok);
   };
-  for (let i = 0; i < n; ++i) {
-    const w = new Worker(workerUrl);
+  for (let i = 0; i < n; ++i)
+  {
+    const w     = new Worker(workerUrl);
     w.onmessage = st.onWorkerMessage;
     st.workers.push(w);
     st.free.push(i);
@@ -190,20 +188,24 @@ EM_JS(void, flightsim_http_workers_set_count, (int n), {
   if (!st || !st.workerUrl)
     return;
   st.desired = n;
-  for (let i = 0; i < n; ++i) {
-    if (!st.workers[i]) {
-      const w = new Worker(st.workerUrl);
-      w.onmessage = st.onWorkerMessage;
+  for (let i = 0; i < n; ++i)
+  {
+    if (!st.workers[i])
+    {
+      const w       = new Worker(st.workerUrl);
+      w.onmessage   = st.onWorkerMessage;
       st.workers[i] = w;
       st.free.push(i);
     }
   }
   const newFree = [];
-  for (let k = 0; k < st.free.length; ++k) {
+  for (let k = 0; k < st.free.length; ++k)
+  {
     const slot = st.free[k];
     if (slot < n)
       newFree.push(slot);
-    else if (st.workers[slot]) {
+    else if (st.workers[slot])
+    {
       st.workers[slot].terminate();
       st.workers[slot] = null;
     }
@@ -216,7 +218,7 @@ EM_JS(int, flightsim_http_worker_try_start, (double id, const char* url), {
   if (!st || !st.free.length)
     return 0;
   const slot = st.free.pop();
-  st.workers[slot].postMessage({id: id, url: UTF8ToString(url), slot: slot});
+  st.workers[slot].postMessage({id : id, url : UTF8ToString(url), slot : slot});
   return 1;
 });
 
@@ -241,12 +243,13 @@ EM_JS(void, flightsim_http_workers_shutdown, (), {
   const st = Module.flightsimHttp;
   if (!st)
     return;
-  for (let i = 0; i < st.workers.length; ++i) {
+  for (let i = 0; i < st.workers.length; ++i)
+  {
     if (st.workers[i])
       st.workers[i].terminate();
   }
   st.workers = [];
-  st.free = [];
+  st.free    = [];
   st.results = {};
   if (st.workerUrl)
     URL.revokeObjectURL(st.workerUrl);
@@ -256,15 +259,16 @@ EM_JS(void, flightsim_http_workers_shutdown, (), {
 } // namespace
 
 #if defined(__EMSCRIPTEN__)
-extern "C" {
-EMSCRIPTEN_KEEPALIVE
-void flightsim_http_worker_done(intptr_t client_ptr, int slot, double id_d, int status, int ok)
+extern "C"
 {
-  auto* client = reinterpret_cast<Http_client*>(client_ptr);
-  if (!client)
-    return;
-  client->on_worker_done_(slot, static_cast<std::uint64_t>(id_d), status, ok != 0);
-}
+  EMSCRIPTEN_KEEPALIVE
+  void flightsim_http_worker_done(intptr_t client_ptr, int slot, double id_d, int status, int ok)
+  {
+    auto* client = reinterpret_cast<Http_client*>(client_ptr);
+    if (!client)
+      return;
+    client->on_worker_done_(slot, static_cast<std::uint64_t>(id_d), status, ok != 0);
+  }
 }
 #endif
 
@@ -279,10 +283,7 @@ Http_client::Http_client()
 #endif
 }
 
-Http_client::~Http_client()
-{
-  shutdown();
-}
+Http_client::~Http_client() { shutdown(); }
 
 void Http_client::set_max_concurrent_downloads(unsigned n)
 {
@@ -512,9 +513,7 @@ void Http_client::worker_main_(unsigned index)
     Work_item item;
     {
       std::unique_lock<std::mutex> lock(m_work_mutex);
-      m_cv.wait(lock, [this, index]() {
-        return m_worker_stop || (index < m_max_concurrent && !m_work.empty());
-      });
+      m_cv.wait(lock, [this, index]() { return m_worker_stop || (index < m_max_concurrent && !m_work.empty()); });
       if (m_worker_stop && (m_work.empty() || index >= m_max_concurrent))
         return;
       if (index >= m_max_concurrent || m_work.empty())

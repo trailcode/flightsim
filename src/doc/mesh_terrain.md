@@ -31,6 +31,8 @@ Canonical stem is **`mesh_terrain`** (not `terrain_mesh`). See [file-naming.md](
 
 ## Related
 
-- [globe_renderer.md](globe_renderer.md)
-- [geo.md](geo.md)
-- [lerc_decoder.md](lerc_decoder.md)
+| Doc                                    | Notes           |
+| -------------------------------------- | --------------- |
+| [globe_renderer.md](globe_renderer.md) | GPU upload      |
+| [geo.md](geo.md)                       | ECEF / tiles    |
+| [lerc_decoder.md](lerc_decoder.md)     | Height grids    |

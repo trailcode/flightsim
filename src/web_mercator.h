@@ -23,8 +23,8 @@ struct Tile_id_hash
   {
     // Mix z/y/x into a size_t.
     std::size_t h = static_cast<std::size_t>(t.z);
-    h            ^= static_cast<std::size_t>(t.y) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
-    h            ^= static_cast<std::size_t>(t.x) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+    h ^= static_cast<std::size_t>(t.y) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
+    h ^= static_cast<std::size_t>(t.x) + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2);
     return h;
   }
 };
@@ -43,10 +43,7 @@ inline double web_mercator_resolution(int level)
   return c_web_mercator_extent_m / (static_cast<double>(c_web_mercator_tile_size_px) * static_cast<double>(1 << level));
 }
 
-inline int tile_count_at_level(int level)
-{
-  return 1 << level;
-}
+inline int tile_count_at_level(int level) { return 1 << level; }
 
 inline void clamp_tile_id(Tile_id& id)
 {
@@ -85,10 +82,9 @@ inline Tile_id lon_lat_to_tile(double lon_rad, double lat_rad, int z)
   if (lat < -max_lat)
     lat = -max_lat;
 
-  const double n     = static_cast<double>(tile_count_at_level(z));
+  const double n      = static_cast<double>(tile_count_at_level(z));
   const double x_norm = (lon + c_pi) / c_two_pi;
-  const double merc_y =
-      std::log(std::tan(c_pi * 0.25 + lat * 0.5)); // atanh(sin(lat)) form via tan
+  const double merc_y = std::log(std::tan(c_pi * 0.25 + lat * 0.5)); // atanh(sin(lat)) form via tan
   const double y_norm = 0.5 - merc_y / c_two_pi;
 
   id.x = static_cast<int>(std::floor(x_norm * n));
@@ -138,9 +134,9 @@ inline Tile_uv_rect tile_uv_rect_in_ancestor(const Tile_id& descendant, const Ti
   const int cells   = 1 << dz;
   const int local_x = descendant.x - ancestor.x * cells;
   const int local_y = descendant.y - ancestor.y * cells;
-  r.uv_scale = 1.0 / static_cast<double>(cells);
-  r.u_offset = static_cast<double>(local_x) * r.uv_scale;
-  r.v_offset = static_cast<double>(local_y) * r.uv_scale;
+  r.uv_scale        = 1.0 / static_cast<double>(cells);
+  r.u_offset        = static_cast<double>(local_x) * r.uv_scale;
+  r.v_offset        = static_cast<double>(local_y) * r.uv_scale;
   return r;
 }
 

@@ -226,9 +226,9 @@ TEST(Globe, TileObbFitsMeshHeight)
   (void)globe::make_tile_obb(id);
 
   tiles::Elevation_tile elev;
-  elev.width     = 2;
-  elev.height    = 2;
-  elev.heights_m = {0.0f, 0.0f, 2000.0f, 2000.0f};
+  elev.width                     = 2;
+  elev.height                    = 2;
+  elev.heights_m                 = {0.0f, 0.0f, 2000.0f, 2000.0f};
   const tiles::Mesh_terrain mesh = tiles::build_mesh_terrain(id, &elev, 4);
   globe::set_tile_obb_from_mesh(id, mesh);
 
@@ -247,8 +247,7 @@ TEST(Globe, HorizonCullNadirVsFarSide)
 
   // Coarse ancestors of a visible region must never be horizon-culled.
   EXPECT_TRUE(globe::tile_horizon_visible(geo::Tile_id{0, 0, 0}, eye));
-  EXPECT_TRUE(globe::tile_horizon_visible(geo::Tile_id{0, 0, 0},
-                                          glm::dvec3(geo::c_earth_radius + 2000.0, 0.0, 0.0)));
+  EXPECT_TRUE(globe::tile_horizon_visible(geo::Tile_id{0, 0, 0}, glm::dvec3(geo::c_earth_radius + 2000.0, 0.0, 0.0)));
 }
 
 namespace
@@ -256,9 +255,9 @@ namespace
 globe::Tile_select_params make_select_params_(const camera::Globe_camera& cam, int viewport_w, int viewport_h)
 {
   globe::Tile_select_params params{};
-  params.cam        = &cam;
-  params.view_proj  = cam.projection_matrix(static_cast<double>(viewport_w) / static_cast<double>(viewport_h)) *
-                     cam.view_matrix();
+  params.cam = &cam;
+  params.view_proj =
+      cam.projection_matrix(static_cast<double>(viewport_w) / static_cast<double>(viewport_h)) * cam.view_matrix();
   params.viewport_w = viewport_w;
   params.viewport_h = viewport_h;
   return params;
@@ -292,7 +291,7 @@ TEST(Globe, SelectTilesNeverEmptyWhenZoomedIn)
   {
     cam.set_distance(geo::c_earth_radius + alt_m);
 
-    globe::Tile_selector_stats stats{};
+    globe::Tile_selector_stats      stats{};
     const std::vector<geo::Tile_id> tiles = globe::select_tiles(make_select_params_(cam, 1280, 720), &stats);
     EXPECT_FALSE(tiles.empty()) << "alt " << alt_m;
     EXPECT_LE(stats.tile_count, 1024) << "alt " << alt_m;
@@ -322,7 +321,7 @@ TEST(Globe, SelectTilesCloseUpDoesNotJumpToMaxZ)
   params.max_z                     = 22;
   params.max_tiles                 = 1024;
 
-  globe::Tile_selector_stats stats{};
+  globe::Tile_selector_stats      stats{};
   const std::vector<geo::Tile_id> tiles = globe::select_tiles(params, &stats);
   EXPECT_FALSE(tiles.empty());
   EXPECT_GE(stats.tile_count, 16);
@@ -366,7 +365,7 @@ TEST(Globe, GpuDrawIdsUsesAncestorForHoles)
   const geo::Tile_id c3{2, 1, 1};
 
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{p};
-  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({c0, c1, c2, c3}, ready);
+  const std::vector<geo::Tile_id>                     draw = globe::gpu_draw_ids({c0, c1, c2, c3}, ready);
   ASSERT_EQ(draw.size(), 1u);
   EXPECT_EQ(draw[0], p);
 }
@@ -380,7 +379,7 @@ TEST(Globe, GpuDrawIdsReadyChildrenOmitParent)
   const geo::Tile_id c3{2, 1, 1};
 
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{p, c0, c1, c2, c3};
-  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({c0, c1, c2, c3}, ready);
+  const std::vector<geo::Tile_id>                     draw = globe::gpu_draw_ids({c0, c1, c2, c3}, ready);
   ASSERT_EQ(draw.size(), 4u);
   for (const geo::Tile_id& id : draw)
     EXPECT_NE(id, p);
@@ -395,7 +394,7 @@ TEST(Globe, GpuDrawIdsPartialChildrenKeepParent)
   const geo::Tile_id c3{2, 1, 1};
 
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{p, c0};
-  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({c0, c1, c2, c3}, ready);
+  const std::vector<geo::Tile_id>                     draw = globe::gpu_draw_ids({c0, c1, c2, c3}, ready);
   ASSERT_EQ(draw.size(), 1u);
   EXPECT_EQ(draw[0], p);
 }
@@ -409,7 +408,7 @@ TEST(Globe, GpuDrawIdsUsesDescendantsWhenParentMissing)
   const geo::Tile_id c3{2, 1, 1};
 
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{c0, c1, c2, c3};
-  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({p}, ready);
+  const std::vector<geo::Tile_id>                     draw = globe::gpu_draw_ids({p}, ready);
   ASSERT_EQ(draw.size(), 4u);
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> got(draw.begin(), draw.end());
   EXPECT_EQ(got.count(c0), 1u);
@@ -428,7 +427,7 @@ TEST(Globe, GpuDrawIdsExactChildrenBeatFallbackParent)
 
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{p, c0, c1, c2, c3};
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> exact{c0, c1, c2, c3};
-  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({p}, ready, exact);
+  const std::vector<geo::Tile_id>                     draw = globe::gpu_draw_ids({p}, ready, exact);
   ASSERT_EQ(draw.size(), 4u);
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> got(draw.begin(), draw.end());
   EXPECT_EQ(got.count(p), 0u);
@@ -447,7 +446,7 @@ TEST(Globe, GpuDrawIdsExactParentOmitsChildren)
   const geo::Tile_id c3{2, 1, 1};
 
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{p, c0, c1, c2, c3};
-  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({p}, ready, ready);
+  const std::vector<geo::Tile_id>                     draw = globe::gpu_draw_ids({p}, ready, ready);
   ASSERT_EQ(draw.size(), 1u);
   EXPECT_EQ(draw[0], p);
 }
@@ -459,7 +458,7 @@ TEST(Globe, GpuDrawIdsPrefersCoarserDescendant)
   const geo::Tile_id g00{3, 0, 0};
 
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{c0, g00};
-  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({p}, ready);
+  const std::vector<geo::Tile_id>                     draw = globe::gpu_draw_ids({p}, ready);
   ASSERT_EQ(draw.size(), 1u);
   EXPECT_EQ(draw[0], c0);
 }
@@ -471,7 +470,7 @@ TEST(Globe, GpuDrawIdsPartialDescendantsSkipAncestor)
   const geo::Tile_id c0{2, 0, 0};
 
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{gp, c0};
-  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({p}, ready);
+  const std::vector<geo::Tile_id>                     draw = globe::gpu_draw_ids({p}, ready);
   ASSERT_EQ(draw.size(), 1u);
   EXPECT_EQ(draw[0], c0);
 }
@@ -482,7 +481,7 @@ TEST(Globe, GpuDrawIdsGrandchildrenWhenChildrenMissing)
   const geo::Tile_id g00{3, 0, 0};
 
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{g00};
-  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({p}, ready);
+  const std::vector<geo::Tile_id>                     draw = globe::gpu_draw_ids({p}, ready);
   ASSERT_EQ(draw.size(), 1u);
   EXPECT_EQ(draw[0], g00);
 }
@@ -493,7 +492,7 @@ TEST(Globe, GpuDrawIdsAncestorWhenNoDescendants)
   const geo::Tile_id p{1, 0, 0};
 
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{gp};
-  const std::vector<geo::Tile_id> draw = globe::gpu_draw_ids({p}, ready);
+  const std::vector<geo::Tile_id>                     draw = globe::gpu_draw_ids({p}, ready);
   ASSERT_EQ(draw.size(), 1u);
   EXPECT_EQ(draw[0], gp);
 }
@@ -560,7 +559,7 @@ TEST(Tiles, NoDataImageryDetectsEsriPlaceholder)
                                   0xef, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82};
   EXPECT_FALSE(tiles::is_no_data_imagery(red_png, sizeof(red_png)));
 
-  const auto path = std::filesystem::path(__FILE__).parent_path() / "data" / "esri_no_data.jpg";
+  const auto    path = std::filesystem::path(__FILE__).parent_path() / "data" / "esri_no_data.jpg";
   std::ifstream in(path, std::ios::binary);
   ASSERT_TRUE(in.good()) << path.string();
   const std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -639,8 +638,8 @@ TEST(Tiles, CachePinSurvivesEvict)
 
 TEST(Tiles, StorePutGetRoundtrip)
 {
-  tiles::Tile_store store(":memory:");
-  const std::string url = "https://example.invalid/tile/1/2/3";
+  tiles::Tile_store               store(":memory:");
+  const std::string               url = "https://example.invalid/tile/1/2/3";
   const std::vector<std::uint8_t> body{0x4a, 0x46, 0x49, 0x46, 0x00, 0x01, 0x02};
 
   store.put(url, body);
@@ -648,11 +647,13 @@ TEST(Tiles, StorePutGetRoundtrip)
   bool                      done = false;
   bool                      hit  = false;
   std::vector<std::uint8_t> got;
-  store.get(url, [&](tiles::Tile_store_result r) {
-    done = true;
-    hit  = r.hit;
-    got  = std::move(r.body);
-  });
+  store.get(url,
+            [&](tiles::Tile_store_result r)
+            {
+              done = true;
+              hit  = r.hit;
+              got  = std::move(r.body);
+            });
 
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
   while (!done && std::chrono::steady_clock::now() < deadline)
@@ -669,16 +670,18 @@ TEST(Tiles, StorePutGetRoundtrip)
 
 TEST(Tiles, StoreCancelThenGet)
 {
-  tiles::Tile_store store(":memory:");
-  const std::string url = "https://example.invalid/tile/cancel/1";
+  tiles::Tile_store               store(":memory:");
+  const std::string               url = "https://example.invalid/tile/cancel/1";
   const std::vector<std::uint8_t> body{0x01, 0x02, 0x03};
 
-  bool        first_done = false;
-  std::string first_err;
-  const std::uint64_t id = store.get(url, [&](tiles::Tile_store_result r) {
-    first_done = true;
-    first_err  = r.error;
-  });
+  bool                first_done = false;
+  std::string         first_err;
+  const std::uint64_t id = store.get(url,
+                                     [&](tiles::Tile_store_result r)
+                                     {
+                                       first_done = true;
+                                       first_err  = r.error;
+                                     });
   store.cancel(id);
 
   const auto cancel_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
@@ -696,11 +699,13 @@ TEST(Tiles, StoreCancelThenGet)
   bool                      done = false;
   bool                      hit  = false;
   std::vector<std::uint8_t> got;
-  store.get(url, [&](tiles::Tile_store_result r) {
-    done = true;
-    hit  = r.hit;
-    got  = std::move(r.body);
-  });
+  store.get(url,
+            [&](tiles::Tile_store_result r)
+            {
+              done = true;
+              hit  = r.hit;
+              got  = std::move(r.body);
+            });
 
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
   while (!done && std::chrono::steady_clock::now() < deadline)
@@ -717,8 +722,8 @@ TEST(Tiles, StoreCancelThenGet)
 
 TEST(Tiles, StoreGetNotStarvedByPuts)
 {
-  tiles::Tile_store store(":memory:");
-  const std::string url = "https://example.invalid/tile/keep/1";
+  tiles::Tile_store               store(":memory:");
+  const std::string               url = "https://example.invalid/tile/keep/1";
   const std::vector<std::uint8_t> body{0x11, 0x22, 0x33};
 
   store.put(url, body);
@@ -739,11 +744,13 @@ TEST(Tiles, StoreGetNotStarvedByPuts)
   bool                      done = false;
   bool                      hit  = false;
   std::vector<std::uint8_t> got;
-  store.get(url, [&](tiles::Tile_store_result r) {
-    done = true;
-    hit  = r.hit;
-    got  = std::move(r.body);
-  });
+  store.get(url,
+            [&](tiles::Tile_store_result r)
+            {
+              done = true;
+              hit  = r.hit;
+              got  = std::move(r.body);
+            });
 
   const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
   while (!done && std::chrono::steady_clock::now() < deadline)
@@ -840,8 +847,7 @@ TEST(Tiles, ElevationMeshResFollowsZoomGap)
   const geo::Tile_id img{14, 100, 200};
   EXPECT_EQ(tiles::elevation_mesh_res(img, img), tiles::c_elevation_mesh_res_at_match);
   EXPECT_EQ(tiles::elevation_mesh_res(img, geo::parent_tile(img)), tiles::c_elevation_mesh_res_at_match / 2);
-  EXPECT_EQ(tiles::elevation_mesh_res(img, geo::parent_tile(geo::parent_tile(img))),
-            tiles::c_elevation_mesh_res_at_match / 4);
+  EXPECT_EQ(tiles::elevation_mesh_res(img, geo::parent_tile(geo::parent_tile(img))), tiles::c_elevation_mesh_res_at_match / 4);
 
   const geo::Tile_id elev = tiles::elevation_request_id(img, 0.5f);
   EXPECT_EQ(tiles::elevation_mesh_res(img, elev), tiles::c_elevation_mesh_res_at_match / 2);
@@ -863,9 +869,9 @@ TEST(Tiles, MeshTerrainSeaLevelVsConstantHeight)
   }
 
   tiles::Elevation_tile elev;
-  elev.width     = 2;
-  elev.height    = 2;
-  elev.heights_m = {500.0f, 500.0f, 500.0f, 500.0f};
+  elev.width                     = 2;
+  elev.height                    = 2;
+  elev.heights_m                 = {500.0f, 500.0f, 500.0f, 500.0f};
   const tiles::Mesh_terrain high = tiles::build_mesh_terrain(id, &elev, 4);
   ASSERT_EQ(high.vertices.size(), sea.vertices.size());
   for (const tiles::Mesh_terrain_vertex& vtx : high.vertices)
@@ -874,9 +880,9 @@ TEST(Tiles, MeshTerrainSeaLevelVsConstantHeight)
     EXPECT_NEAR(glm::length(p), geo::c_earth_radius + 500.0, 1.0);
   }
 
-  const glm::dvec3 n = glm::normalize(glm::dvec3(high.origin_x, high.origin_y, high.origin_z));
-  const glm::dvec3 o = n * (geo::c_earth_radius + 2.0e5);
-  const glm::dvec3 d = -n;
+  const glm::dvec3 n      = glm::normalize(glm::dvec3(high.origin_x, high.origin_y, high.origin_z));
+  const glm::dvec3 o      = n * (geo::c_earth_radius + 2.0e5);
+  const glm::dvec3 d      = -n;
   double           t_sea  = 0.0;
   double           t_high = 0.0;
   ASSERT_TRUE(tiles::ray_hit_mesh_terrain(sea, o, d, t_sea));
@@ -971,20 +977,20 @@ TEST(Tiles, MeshTerrainSmoothNormals)
   tiles::Mesh_terrain east = tiles::build_mesh_terrain(east_id, nullptr, res);
   ASSERT_EQ(west.vertices.size(), static_cast<std::size_t>((res + 1) * (res + 1)));
 
-  const int mid = res / 2;
-  const int wv  = mid * (res + 1) + res;
+  const int        mid = res / 2;
+  const int        wv  = mid * (res + 1) + res;
   const glm::dvec3 wpos(west.origin_x + west.vertices[wv].px, west.origin_y + west.vertices[wv].py,
                         west.origin_z + west.vertices[wv].pz);
   const glm::dvec3 wn(west.vertices[wv].nx, west.vertices[wv].ny, west.vertices[wv].nz);
   EXPECT_GT(glm::dot(glm::normalize(wn), glm::normalize(wpos)), 0.95);
 
-  const tiles::Mesh_terrain* nbrs[] = {&east};
+  const tiles::Mesh_terrain* nbrs[]  = {&east};
   tiles::Mesh_terrain        west_st = west;
   tiles::apply_smooth_normals(west_st, nbrs, 1);
   const tiles::Mesh_terrain* wptr[] = {&west_st};
   tiles::apply_smooth_normals(east, wptr, 1);
 
-  const int ev = mid * (res + 1);
+  const int        ev = mid * (res + 1);
   const glm::dvec3 wsn(west_st.vertices[wv].nx, west_st.vertices[wv].ny, west_st.vertices[wv].nz);
   const glm::dvec3 esn(east.vertices[ev].nx, east.vertices[ev].ny, east.vertices[ev].nz);
   EXPECT_NEAR(glm::dot(glm::normalize(wsn), glm::normalize(esn)), 1.0, 1e-4);
@@ -1002,21 +1008,21 @@ TEST(Tiles, MeshTerrainSmoothNormalsFollowNeighbors)
   east_e.height    = 3;
   east_e.heights_m = {200.f, 50.f, 0.f, 200.f, 50.f, 0.f, 200.f, 50.f, 0.f};
 
-  const geo::Tile_id west_id{3, 2, 4};
-  const geo::Tile_id east_id{3, 2, 5};
+  const geo::Tile_id  west_id{3, 2, 4};
+  const geo::Tile_id  east_id{3, 2, 5};
   tiles::Mesh_terrain west = tiles::build_mesh_terrain(west_id, &west_e, 2);
   tiles::Mesh_terrain east = tiles::build_mesh_terrain(east_id, &east_e, 2);
 
-  const int wv = 1 * 3 + 2;
-  const glm::dvec3 isolated(west.vertices[wv].nx, west.vertices[wv].ny, west.vertices[wv].nz);
+  const int                  wv = 1 * 3 + 2;
+  const glm::dvec3           isolated(west.vertices[wv].nx, west.vertices[wv].ny, west.vertices[wv].nz);
   const tiles::Mesh_terrain* nbrs[] = {&east};
   tiles::apply_smooth_normals(west, nbrs, 1);
   const glm::dvec3 stitched(west.vertices[wv].nx, west.vertices[wv].ny, west.vertices[wv].nz);
   EXPECT_LT(glm::dot(glm::normalize(isolated), glm::normalize(stitched)), 0.999);
 
-  tiles::Mesh_terrain child  = tiles::build_mesh_terrain({4, 4, 11}, nullptr, 4);
-  tiles::Mesh_terrain parent = tiles::build_mesh_terrain({3, 2, 6}, nullptr, 4);
-  const tiles::Tile_contact c = tiles::tile_contact(child.tile_id, parent.tile_id);
+  tiles::Mesh_terrain       child  = tiles::build_mesh_terrain({4, 4, 11}, nullptr, 4);
+  tiles::Mesh_terrain       parent = tiles::build_mesh_terrain({3, 2, 6}, nullptr, 4);
+  const tiles::Tile_contact c      = tiles::tile_contact(child.tile_id, parent.tile_id);
   ASSERT_TRUE(c.valid);
   const tiles::Mesh_terrain* pnbrs[] = {&parent};
   tiles::apply_smooth_normals(child, pnbrs, 1);
@@ -1026,9 +1032,9 @@ TEST(Tiles, MeshTerrainSmoothNormalsFollowNeighbors)
 
 TEST(Tiles, JobCpuCompletesOnPoll)
 {
-  tiles::Job_cpu     jobs(2);
-  std::atomic<int>   work_n{0};
-  int                done_n = 0;
+  tiles::Job_cpu   jobs(2);
+  std::atomic<int> work_n{0};
+  int              done_n = 0;
   jobs.submit([&]() { work_n.store(7); }, [&]() { done_n = work_n.load(); });
 
   for (int i = 0; i < 200 && done_n == 0; ++i)
@@ -1148,8 +1154,8 @@ TEST(Tiles, CachePrefsRoundtripAndClamp)
   EXPECT_NEAR(tiles::tile_store_bytes_to_gb(loaded.disk_bytes), 1.5, 1e-6);
 
   tiles::Cache_prefs clamped;
-  ASSERT_TRUE(tiles::cache_prefs_from_text(
-      "flightsim-cache-prefs 1\nworkers 99\ngpu_uploads 0\n# skip\nhide_ram 0\n", clamped, err))
+  ASSERT_TRUE(
+      tiles::cache_prefs_from_text("flightsim-cache-prefs 1\nworkers 99\ngpu_uploads 0\n# skip\nhide_ram 0\n", clamped, err))
       << err;
   EXPECT_EQ(clamped.workers, tiles::c_max_concurrent_tile_downloads);
   EXPECT_EQ(clamped.gpu_uploads, globe::c_min_gpu_uploads_per_frame);

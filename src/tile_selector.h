@@ -22,7 +22,7 @@ struct Tile_selector_stats
 
 struct Tile_select_params
 {
-  const camera::Globe_camera* cam        = nullptr;
+  const camera::Globe_camera* cam = nullptr;
   glm::dmat4                  view_proj{1.0};
   int                         viewport_w = 0;
   int                         viewport_h = 0;
@@ -30,9 +30,9 @@ struct Tile_select_params
   int                         max_z      = 18;
   // Refine while imagery SSE (screen px per texel) > maximum_sse / lod_multiplier.
   // maximum_sse=1 -> aim for ~1 screen pixel per texture texel at lod_multiplier=1.
-  double                      maximum_sse    = 1.0;
-  double                      lod_multiplier = 1.0;
-  int                         max_tiles      = 512;
+  double maximum_sse    = 1.0;
+  double lod_multiplier = 1.0;
+  int    max_tiles      = 512;
 };
 
 // BFS quadtree: cull (horizon then frustum), refine by imagery SSE; keep parents when the budget is full.

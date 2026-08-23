@@ -81,6 +81,7 @@ Line lists are generated for every mesh and uploaded even when **Wireframe tiles
 | ---------------------------- | ------------------------------------------------------------------------------------------------------------ |
 | Ray pick                     | Gesture start tests every triangle on `m_draw` with no OBB reject. Spikes on high `mesh_res` + many tiles.   |
 | Atmosphere                   | Fullscreen 8x4 raymarch every frame (`c_atm_shader_wgsl`). GPU-bound when on; LUT is in [atmosphere.md](atmosphere.md). |
+| Clouds                       | Fullscreen nested march when **Clouds** is on (default 16x4). Half-res is in [clouds.md](clouds.md).                 |
 | `cancel_unneeded_downloads`  | Linear scan of the RAM map every frame. Fine at 4096; could track Loading keys instead.                      |
 | `compute_near_far_`          | `make_tile_obb` again for every visible tile (usually a cache hit). Could reuse selection OBBs.              |
 | Draw-call count              | One bind group + draw per tile. Instancing or a mega-mesh is a larger refactor; UBO batching (item 1) first. |
@@ -104,3 +105,4 @@ Do **1 + 2 + 3** together: batch tile uniforms, reuse mesh buffers, drop decoded
 | [mesh_terrain.md](../mesh_terrain.md)                                            | mesh + stitch                         |
 | [tile_selector.md](../tile_selector.md) / [tile_obb.md](../tile_obb.md)          | selection cost                        |
 | [atmosphere.md](atmosphere.md)                                                   | fullscreen raymarch / LUT             |
+| [clouds.md](../clouds.md)                                                        | cloud shell / half-res follow-up      |

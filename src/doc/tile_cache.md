@@ -45,10 +45,14 @@ Esri World Imagery often returns HTTP 200 with a gray JPEG ("Map data not yet av
 
 ## Related
 
-- [http_client.md](http_client.md), [tile_store.md](tile_store.md), [basemap_config.md](basemap_config.md)
-- [tile_manifest.md](tile_manifest.md) -- replay URL log / disk ensure
-- [globe_renderer.md](globe_renderer.md) -- owner; capacity 4096
-- [geo.md](geo.md) -- ancestor UV helpers
-- [job_cpu.md](job_cpu.md) -- decode off the render thread
-- [decoder_imagery.md](decoder_imagery.md) -- bytes -> RGBA on a CPU worker; no-data JPEG detect
-- [lerc_decoder.md](lerc_decoder.md) -- Elevation bytes -> height grid on a CPU worker
+| Doc                                          | Notes                                                      |
+| -------------------------------------------- | ---------------------------------------------------------- |
+| [http_client.md](http_client.md)             | GET                                                        |
+| [tile_store.md](tile_store.md)               | Disk bodies                                                |
+| [basemap_config.md](basemap_config.md)       | Catalog                                                    |
+| [tile_manifest.md](tile_manifest.md)         | Replay URL log / disk ensure                               |
+| [globe_renderer.md](globe_renderer.md)       | Owner; capacity 4096                                       |
+| [geo.md](geo.md)                             | Ancestor UV helpers                                        |
+| [job_cpu.md](job_cpu.md)                     | Decode off the render thread                               |
+| [decoder_imagery.md](decoder_imagery.md)     | Bytes to RGBA on a CPU worker; no-data JPEG detect         |
+| [lerc_decoder.md](lerc_decoder.md)           | Elevation bytes to height grid on a CPU worker             |

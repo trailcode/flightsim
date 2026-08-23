@@ -23,6 +23,8 @@ Broader download/cancel rules: [agents/conventions/tile-download.md](../../agent
 
 ## Related
 
-- [http_client.md](http_client.md)
-- [tile_cache.md](tile_cache.md)
-- [main.md](main.md)
+| Doc                              | Notes   |
+| -------------------------------- | ------- |
+| [http_client.md](http_client.md) | Pool    |
+| [tile_cache.md](tile_cache.md)   | Workers |
+| [main.md](main.md)               | UI      |

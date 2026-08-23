@@ -7,14 +7,11 @@
 
 namespace camera
 {
-Globe_camera::Globe_camera()
-{
-  set_view_lat_lon(20.0 * geo::c_deg_to_rad, -30.0 * geo::c_deg_to_rad);
-}
+Globe_camera::Globe_camera() { set_view_lat_lon(20.0 * geo::c_deg_to_rad, -30.0 * geo::c_deg_to_rad); }
 
 void Globe_camera::set_distance(double distance)
 {
-  const double d = std::clamp(distance, m_min_distance, m_max_distance);
+  const double     d   = std::clamp(distance, m_min_distance, m_max_distance);
   const glm::dvec3 dir = glm::normalize(m_eye);
   m_eye                = dir * d;
   clamp_eye_outside_globe_();
@@ -45,20 +42,11 @@ void Globe_camera::set_pose(const glm::dvec3& eye, const glm::dvec3& target, con
   end_zoom();
 }
 
-double Globe_camera::range() const
-{
-  return std::max(1.0, glm::length(m_eye) - geo::c_earth_radius);
-}
+double Globe_camera::range() const { return std::max(1.0, glm::length(m_eye) - geo::c_earth_radius); }
 
-double Globe_camera::eye_lat() const
-{
-  return geo::ecef_to_geodetic(m_eye).lat_rad;
-}
+double Globe_camera::eye_lat() const { return geo::ecef_to_geodetic(m_eye).lat_rad; }
 
-double Globe_camera::eye_lon() const
-{
-  return geo::ecef_to_geodetic(m_eye).lon_rad;
-}
+double Globe_camera::eye_lon() const { return geo::ecef_to_geodetic(m_eye).lon_rad; }
 
 double Globe_camera::look_at_lat() const
 {
@@ -86,10 +74,7 @@ double Globe_camera::tilt_deg() const
   return std::acos(c) * geo::c_rad_to_deg;
 }
 
-glm::dmat4 Globe_camera::view_matrix() const
-{
-  return glm::lookAt(m_eye, m_target, m_up);
-}
+glm::dmat4 Globe_camera::view_matrix() const { return glm::lookAt(m_eye, m_target, m_up); }
 
 glm::dmat4 Globe_camera::projection_matrix(double aspect) const
 {
@@ -192,14 +177,14 @@ bool Globe_camera::pick_globe_or_horizon_(const glm::dvec3& origin, const glm::d
   if (pick_globe_(origin, dir, hit_out))
     return true;
 
-  const double R = geo::c_earth_radius;
+  const double R      = geo::c_earth_radius;
   glm::dvec3   anchor = m_target;
   if (glm::length(anchor) < R * 0.1)
     anchor = m_eye;
   const double al = glm::length(anchor);
   if (al < 1e-12)
     return false;
-  anchor                 = (anchor / al) * R;
+  anchor                  = (anchor / al) * R;
   const glm::dvec3 normal = anchor / R;
 
   const double denom = glm::dot(normal, dir);
@@ -261,8 +246,7 @@ void Globe_camera::end_arcball()
   m_arcball_has_pivot = false;
 }
 
-void Globe_camera::arcball(double prev_x, double prev_y, double curr_x, double curr_y, double viewport_w,
-                           double viewport_h)
+void Globe_camera::arcball(double prev_x, double prev_y, double curr_x, double curr_y, double viewport_w, double viewport_h)
 {
   // Surface-pick arcball about Earth center:
   // 1. Cast rays through the previous and current cursor positions.
@@ -290,7 +274,7 @@ void Globe_camera::arcball(double prev_x, double prev_y, double curr_x, double c
 
   // Skip only truly degenerate samples. A cos threshold like 0.999999 rejects ~9 km of
   // ground motion -- when zoomed in that drops almost every LMB drag frame.
-  const glm::dvec3 axis = glm::cross(p0, p1);
+  const glm::dvec3 axis  = glm::cross(p0, p1);
   const double     sin_a = glm::length(axis);
   if (sin_a < 1e-15)
     return;
@@ -368,10 +352,7 @@ void Globe_camera::tilt_drag(double dx_pixels, double dy_pixels, double viewport
   orthonormalize_up_();
 }
 
-void Globe_camera::end_tilt()
-{
-  m_tilt_active = false;
-}
+void Globe_camera::end_tilt() { m_tilt_active = false; }
 
 bool Globe_camera::pick_marker_active() const
 {
@@ -427,10 +408,10 @@ void Globe_camera::zoom_about_pivot_(const glm::dvec3& pivot, double factor)
     const double disc = b * b - a * c;
     if (disc < 0.0)
       return;
-    const double s  = std::sqrt(disc);
-    const double f1 = (-b - s) / a;
-    const double f2 = (-b + s) / a;
-    double       f  = factor;
+    const double s   = std::sqrt(disc);
+    const double f1  = (-b - s) / a;
+    const double f2  = (-b + s) / a;
+    double       f   = factor;
     const bool   ok1 = f1 > 1e-6;
     const bool   ok2 = f2 > 1e-6;
     if (!ok1 && !ok2)
@@ -441,7 +422,7 @@ void Globe_camera::zoom_about_pivot_(const glm::dvec3& pivot, double factor)
       f = f1;
     else
       f = (std::abs(f1 - factor) < std::abs(f2 - factor)) ? f1 : f2;
-    factor = f;
+    factor  = f;
     new_eye = pivot + d * factor;
   }
 
@@ -477,13 +458,13 @@ bool Globe_camera::begin_zoom(double x, double y, double viewport_w, double view
   if (unproject_ray_(x, y, viewport_w, viewport_h, origin, dir) && pick_globe_(origin, dir, hit))
     return begin_zoom_at(x, y, viewport_w, viewport_h, hit);
 
-  m_zoom_active     = true;
-  m_zoom_has_pivot  = false;
-  m_zoom_start_x    = x;
-  m_zoom_start_y    = y;
-  m_zoom_eye0       = m_eye;
-  m_zoom_target0    = m_target;
-  m_zoom_up0        = m_up;
+  m_zoom_active    = true;
+  m_zoom_has_pivot = false;
+  m_zoom_start_x   = x;
+  m_zoom_start_y   = y;
+  m_zoom_eye0      = m_eye;
+  m_zoom_target0   = m_target;
+  m_zoom_up0       = m_up;
   return true;
 }
 
@@ -491,14 +472,14 @@ bool Globe_camera::begin_zoom_at(double x, double y, double viewport_w, double v
 {
   (void)viewport_w;
   (void)viewport_h;
-  m_zoom_active     = true;
-  m_zoom_has_pivot  = true;
-  m_zoom_pivot      = pivot;
-  m_zoom_start_x    = x;
-  m_zoom_start_y    = y;
-  m_zoom_eye0       = m_eye;
-  m_zoom_target0    = m_target;
-  m_zoom_up0        = m_up;
+  m_zoom_active    = true;
+  m_zoom_has_pivot = true;
+  m_zoom_pivot     = pivot;
+  m_zoom_start_x   = x;
+  m_zoom_start_y   = y;
+  m_zoom_eye0      = m_eye;
+  m_zoom_target0   = m_target;
+  m_zoom_up0       = m_up;
   return true;
 }
 

@@ -23,8 +23,8 @@ struct Cached_obb
   double   h_max     = 0.0;
 };
 
-bool              s_unmeshed_height_pad = false;
-tiles::Tile_cache* s_elev_cache          = nullptr;
+bool                                                s_unmeshed_height_pad = false;
+tiles::Tile_cache*                                  s_elev_cache          = nullptr;
 std::unordered_set<geo::Tile_id, geo::Tile_id_hash> s_obb_elev_used;
 
 std::unordered_map<geo::Tile_id, Cached_obb, geo::Tile_id_hash>& obb_cache_()
@@ -50,10 +50,7 @@ void evict_sea_level_obbs_if_full_(std::unordered_map<geo::Tile_id, Cached_obb, 
     cache.clear();
 }
 
-void sample_surface_(double lat, double lon, glm::dvec3& out)
-{
-  out = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, 0.0});
-}
+void sample_surface_(double lat, double lon, glm::dvec3& out) { out = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, 0.0}); }
 
 void init_obb_axes_(const geo::Tile_id& id, Tile_obb& obb)
 {
@@ -74,17 +71,16 @@ void finish_obb_(Tile_obb& obb, glm::dvec3 local_min, glm::dvec3 local_max)
 
   const glm::dvec3 local_center = 0.5 * (local_min + local_max);
   obb.half                      = 0.5 * (local_max - local_min);
-  obb.center                    = obb.center + obb.axis[0] * local_center.x + obb.axis[1] * local_center.y +
-               obb.axis[2] * local_center.z;
+  obb.center = obb.center + obb.axis[0] * local_center.x + obb.axis[1] * local_center.y + obb.axis[2] * local_center.z;
 
   int ci = 0;
   for (int iz = 0; iz < 2; ++iz)
     for (int iy = 0; iy < 2; ++iy)
       for (int ix = 0; ix < 2; ++ix)
       {
-        const double sx = (ix == 0) ? -obb.half.x : obb.half.x;
-        const double sy = (iy == 0) ? -obb.half.y : obb.half.y;
-        const double sz = (iz == 0) ? -obb.half.z : obb.half.z;
+        const double sx   = (ix == 0) ? -obb.half.x : obb.half.x;
+        const double sy   = (iy == 0) ? -obb.half.y : obb.half.y;
+        const double sz   = (iz == 0) ? -obb.half.z : obb.half.z;
         obb.corners[ci++] = obb.center + obb.axis[0] * sx + obb.axis[1] * sy + obb.axis[2] * sz;
       }
 }
@@ -123,11 +119,11 @@ Tile_obb make_unmeshed_obb_(const geo::Tile_id& id, double h_min, double h_max)
   Tile_obb obb;
   init_obb_axes_(id, obb);
 
-  glm::dvec3 samples[9];
+  glm::dvec3   samples[9];
   const double uvs[9][2] = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}, {0.5, 0.0},
                             {0.5, 1.0}, {0.0, 0.5}, {1.0, 0.5}, {0.5, 0.5}};
-  glm::dvec3 local_min(1e300);
-  glm::dvec3 local_max(-1e300);
+  glm::dvec3   local_min(1e300);
+  glm::dvec3   local_max(-1e300);
   for (int i = 0; i < 9; ++i)
   {
     double lon = 0.0, lat = 0.0;
@@ -176,10 +172,7 @@ void set_unmeshed_obb_height_pad(bool enabled, tiles::Tile_cache* cache)
     s_elev_cache = cache;
 }
 
-void begin_unmeshed_obb_height_frame()
-{
-  s_obb_elev_used.clear();
-}
+void begin_unmeshed_obb_height_frame() { s_obb_elev_used.clear(); }
 
 std::vector<geo::Tile_id> take_unmeshed_obb_elevation_ids()
 {
@@ -277,7 +270,7 @@ bool project_tile_obb_screen(const Tile_obb& obb, const glm::dmat4& view_proj, i
   if (viewport_w < 1 || viewport_h < 1)
     return false;
 
-  bool   any = false;
+  bool   any   = false;
   double min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
 
   for (const glm::dvec3& c : obb.corners)
@@ -328,8 +321,7 @@ double tile_obb_sse_pixels(const Tile_obb& obb, const glm::dmat4& view_proj, int
   return std::max(w, h);
 }
 
-bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm::dmat4& view_proj,
-                          const glm::dvec3& eye_ecef)
+bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm::dmat4& view_proj, const glm::dvec3& eye_ecef)
 {
   // Broadphase: OBB vs frustum side planes (Gribb-Hartmann).
   // glm is column-major: row i is (m[0][i], m[1][i], m[2][i], m[3][i]).
@@ -342,8 +334,7 @@ bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm
   for (const glm::dvec4& plane : planes)
   {
     const glm::dvec3 n(plane.x, plane.y, plane.z);
-    const double     r = obb.half.x * std::abs(glm::dot(n, obb.axis[0])) +
-                     obb.half.y * std::abs(glm::dot(n, obb.axis[1])) +
+    const double     r = obb.half.x * std::abs(glm::dot(n, obb.axis[0])) + obb.half.y * std::abs(glm::dot(n, obb.axis[1])) +
                      obb.half.z * std::abs(glm::dot(n, obb.axis[2]));
     const double dist = glm::dot(n, obb.center) + plane.w;
     if (dist < -r)
@@ -372,7 +363,6 @@ bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm
   double           min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
 
   for (int ih = 0; ih < n_h; ++ih)
-  {
     for (const auto& uv : c_uvs)
     {
       double lon = 0.0, lat = 0.0;
@@ -387,9 +377,9 @@ bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm
       const double ndc_y = clip.y * inv_w;
       if (!any_front)
       {
-        min_x     = max_x = ndc_x;
-        min_y     = max_y = ndc_y;
-        any_front = true;
+        min_x = max_x = ndc_x;
+        min_y = max_y = ndc_y;
+        any_front     = true;
       }
       else
       {
@@ -399,13 +389,11 @@ bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm
         max_y = std::max(max_y, ndc_y);
       }
     }
-  }
 
   if (!any_front)
     return horiz_dist <= horiz_r * 2.0;
 
   constexpr double c_margin = 0.15;
-  return max_x >= -1.0 - c_margin && min_x <= 1.0 + c_margin && max_y >= -1.0 - c_margin &&
-         min_y <= 1.0 + c_margin;
+  return max_x >= -1.0 - c_margin && min_x <= 1.0 + c_margin && max_y >= -1.0 - c_margin && min_y <= 1.0 + c_margin;
 }
 } // namespace globe

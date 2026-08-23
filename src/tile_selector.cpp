@@ -13,10 +13,7 @@ namespace globe
 namespace
 {
 // Cesium PerspectiveFrustum.sseDenominator = 2 * tan(0.5 * fovy)
-double sse_denominator_(double fovy_rad)
-{
-  return 2.0 * std::tan(0.5 * std::max(1e-4, fovy_rad));
-}
+double sse_denominator_(double fovy_rad) { return 2.0 * std::tan(0.5 * std::max(1e-4, fovy_rad)); }
 
 double distance_to_obb_(const glm::dvec3& eye, const Tile_obb& obb)
 {
@@ -30,8 +27,7 @@ double distance_to_obb_(const glm::dvec3& eye, const Tile_obb& obb)
 
 bool unmeshed_terrain3d_fallback_(const Tile_obb& obb)
 {
-  return obb.height_min_m <= geo::c_terrain_height_min_m + 0.5 &&
-         obb.height_max_m >= geo::c_terrain_height_max_m - 0.5;
+  return obb.height_min_m <= geo::c_terrain_height_min_m + 0.5 && obb.height_max_m >= geo::c_terrain_height_max_m - 0.5;
 }
 
 // Plan-view origin for imagery SSE: sea-level when the box is the Terrain3D fallback slab
@@ -75,10 +71,10 @@ double imagery_sse_(const Tile_obb& obb, const Tile_select_params& params, const
   const double geometric =
       (meters_per_texel * static_cast<double>(params.viewport_h)) / (dist * sse_denominator_(params.cam->fovy_rad()));
 
-  double min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
-  int    n_proj = 0;
-  bool   ndc_sane = true;
-  const glm::dvec3 origin = sse_origin_(obb);
+  double           min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
+  int              n_proj   = 0;
+  bool             ndc_sane = true;
+  const glm::dvec3 origin   = sse_origin_(obb);
   // Project the horizontal tile rectangle at the SSE origin. OBB up-extent / raised center
   // must not drive imagery SSE / LOD.
   for (int iy = 0; iy < 2; ++iy)

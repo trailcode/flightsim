@@ -31,7 +31,7 @@ bool decode_image_rgba(const std::uint8_t* data, std::size_t size, Image_rgba& o
     return false;
   }
 
-  int w = 0, h = 0, comp = 0;
+  int      w = 0, h = 0, comp = 0;
   stbi_uc* pixels = stbi_load_from_memory(data, static_cast<int>(size), &w, &h, &comp, 4);
   if (!pixels)
   {

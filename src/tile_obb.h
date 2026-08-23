@@ -9,8 +9,8 @@
 namespace tiles
 {
 struct Mesh_terrain;
-class  Tile_cache;
-}
+class Tile_cache;
+} // namespace tiles
 
 namespace globe
 {
@@ -23,15 +23,15 @@ struct Tile_obb
   glm::dvec3 corners[8]{};
   // Geodetic heights used by frustum surface samples (0/0 = sea-level). Unmeshed: ancestor
   // elevation range or Terrain3D fallback. Mesh-fitted: ENU-z of the vertices before recenter.
-  double     height_min_m = 0.0;
-  double     height_max_m = 0.0;
+  double height_min_m = 0.0;
+  double height_max_m = 0.0;
 };
 
 // When enabled, unmeshed boxes extend ENU-Z by a height range (decoded ancestor elevation
 // from `cache`, else Terrain3D min/max). Mesh-fitted boxes are unchanged. Null `cache` is
 // fallback-only. Imagery SSE still uses the horizontal footprint.
-void set_unmeshed_obb_height_pad(bool enabled, tiles::Tile_cache* cache);
-void begin_unmeshed_obb_height_frame();
+void                      set_unmeshed_obb_height_pad(bool enabled, tiles::Tile_cache* cache);
+void                      begin_unmeshed_obb_height_frame();
 std::vector<geo::Tile_id> take_unmeshed_obb_elevation_ids();
 
 // Sea-level / height-padded box until a mesh is published; then the fitted box.
@@ -60,6 +60,5 @@ double tile_obb_sse_pixels(const Tile_obb& obb, const glm::dmat4& view_proj, int
 // Narrowphase: surface samples at height_min/max must overlap the NDC viewport (rejects fat
 // OBBs that poke into the frustum while the surface is off-screen). Close-up uses the
 // horizontal footprint so a tall height pad does not skip narrowphase for distant tiles.
-bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm::dmat4& view_proj,
-                          const glm::dvec3& eye_ecef);
+bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm::dmat4& view_proj, const glm::dvec3& eye_ecef);
 } // namespace globe

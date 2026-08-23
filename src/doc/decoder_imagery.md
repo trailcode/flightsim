@@ -20,5 +20,7 @@ Canonical stem is **`decoder_imagery`** (kind then detail). Prefer this over leg
 
 ## Related
 
-- [tile_cache.md](tile_cache.md)
-- [globe_renderer.md](globe_renderer.md) -- sRGB vs Unorm upload format
+| Doc                                    | Notes                         |
+| -------------------------------------- | ----------------------------- |
+| [tile_cache.md](tile_cache.md)         | Decode job                    |
+| [globe_renderer.md](globe_renderer.md) | sRGB vs Unorm upload format   |

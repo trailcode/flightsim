@@ -29,8 +29,8 @@ float sample_height_(const Elevation_tile* elev, double u, double v)
 
   auto at = [&](int ix, int iy) -> float
   {
-    const float h = elev->heights_m[static_cast<std::size_t>(iy) * static_cast<std::size_t>(elev->width) +
-                                    static_cast<std::size_t>(ix)];
+    const float h =
+        elev->heights_m[static_cast<std::size_t>(iy) * static_cast<std::size_t>(elev->width) + static_cast<std::size_t>(ix)];
     if (h <= elev->no_data + 1.0f)
       return 0.0f;
 
@@ -145,8 +145,7 @@ void add_incident_(const Mesh_terrain& m, const std::vector<std::vector<int>>& i
     add_tri_(m, tri, acc);
 }
 
-void add_edge_segment_(const Mesh_terrain& m, const std::vector<std::vector<int>>& incident, int v0, int v1,
-                       glm::dvec3& acc)
+void add_edge_segment_(const Mesh_terrain& m, const std::vector<std::vector<int>>& incident, int v0, int v1, glm::dvec3& acc)
 {
   if (v0 < 0 || v0 >= static_cast<int>(incident.size()))
     return;
@@ -161,7 +160,7 @@ void add_edge_segment_(const Mesh_terrain& m, const std::vector<std::vector<int>
         has = true;
         break;
       }
-    
+
     if (has)
       add_tri_(m, tri, acc);
   }
@@ -172,11 +171,11 @@ void add_own_triangles_(const Mesh_terrain& m, std::vector<glm::dvec3>& acc)
   const int ntri = static_cast<int>(m.indices.size() / 3);
   for (int t = 0; t < ntri; ++t)
   {
-    const int base = t * 3;
-    const int i0   = static_cast<int>(m.indices[static_cast<std::size_t>(base)]);
-    const int i1   = static_cast<int>(m.indices[static_cast<std::size_t>(base + 1)]);
-    const int i2   = static_cast<int>(m.indices[static_cast<std::size_t>(base + 2)]);
-    const glm::dvec3 fn = tri_normal_(m, i0, i1, i2);
+    const int        base = t * 3;
+    const int        i0   = static_cast<int>(m.indices[static_cast<std::size_t>(base)]);
+    const int        i1   = static_cast<int>(m.indices[static_cast<std::size_t>(base + 1)]);
+    const int        i2   = static_cast<int>(m.indices[static_cast<std::size_t>(base + 2)]);
+    const glm::dvec3 fn   = tri_normal_(m, i0, i1, i2);
     if (i0 >= 0 && i0 < static_cast<int>(acc.size()))
       acc[static_cast<std::size_t>(i0)] += fn;
 
@@ -207,11 +206,11 @@ void add_neighbor_contact_(Mesh_terrain& mesh, std::vector<glm::dvec3>& acc, con
     if (std::abs(a_span) > 1e-12)
       nbr_t = c.b_t0 + (t - c.a_t0) / a_span * (c.b_t1 - c.b_t0);
 
-    const int          our_i = edge_vert_(our_res, c.a_side, k);
-    glm::dvec3&        slot  = acc[static_cast<std::size_t>(our_i)];
-    const double       snap  = 0.51 / static_cast<double>(nbr_res);
-    const int          nk    = static_cast<int>(std::lround(nbr_t * static_cast<double>(nbr_res)));
-    const double       nk_t  = static_cast<double>(nk) / static_cast<double>(nbr_res);
+    const int    our_i = edge_vert_(our_res, c.a_side, k);
+    glm::dvec3&  slot  = acc[static_cast<std::size_t>(our_i)];
+    const double snap  = 0.51 / static_cast<double>(nbr_res);
+    const int    nk    = static_cast<int>(std::lround(nbr_t * static_cast<double>(nbr_res)));
+    const double nk_t  = static_cast<double>(nk) / static_cast<double>(nbr_res);
     if (nk >= 0 && nk <= nbr_res && std::abs(nk_t - nbr_t) <= snap)
       add_incident_(nbr, nbr_inc, edge_vert_(nbr_res, c.b_side, nk), slot);
     else
@@ -275,10 +274,10 @@ Tile_contact tile_contact(const geo::Tile_id& a, const geo::Tile_id& b)
   const Span_ sa    = span_at_(a, z_ref);
   const Span_ sb    = span_at_(b, z_ref);
 
-  const int y0 = std::max(sa.y0, sb.y0);
-  const int y1 = std::min(sa.y1, sb.y1);
-  const int x0 = std::max(sa.x0, sb.x0);
-  const int x1 = std::min(sa.x1, sb.x1);
+  const int  y0   = std::max(sa.y0, sb.y0);
+  const int  y1   = std::min(sa.y1, sb.y1);
+  const int  x0   = std::max(sa.x0, sb.x0);
+  const int  x1   = std::min(sa.x1, sb.x1);
   const bool y_ov = y1 > y0;
   const bool x_ov = x1 > x0;
   if (x_ov && y_ov)
@@ -462,13 +461,13 @@ Mesh_terrain build_mesh_terrain(const geo::Tile_id& tile, const Elevation_tile* 
     const double v = static_cast<double>(j) / static_cast<double>(mesh_res);
     for (int i = 0; i < verts; ++i)
     {
-      const double u = static_cast<double>(i) / static_cast<double>(mesh_res);
+      const double u   = static_cast<double>(i) / static_cast<double>(mesh_res);
       double       lon = 0.0, lat = 0.0;
       geo::tile_uv_to_lon_lat(tile, u, v, lon, lat);
-      const double eu   = elev_uv.u_offset + u * elev_uv.uv_scale;
-      const double ev   = elev_uv.v_offset + v * elev_uv.uv_scale;
-      const float  h    = sample_height_(elevation, eu, ev);
-      const auto   ecef = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, static_cast<double>(h)});
+      const double         eu   = elev_uv.u_offset + u * elev_uv.uv_scale;
+      const double         ev   = elev_uv.v_offset + v * elev_uv.uv_scale;
+      const float          h    = sample_height_(elevation, eu, ev);
+      const auto           ecef = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, static_cast<double>(h)});
       Mesh_terrain_vertex& vtx =
           mesh.vertices[static_cast<std::size_t>(j) * static_cast<std::size_t>(verts) + static_cast<std::size_t>(i)];
       vtx.px = static_cast<float>(ecef.x - mesh.origin_x);
@@ -506,17 +505,17 @@ Mesh_terrain build_mesh_terrain(const geo::Tile_id& tile, const Elevation_tile* 
 
 namespace
 {
-bool ray_triangle_(const glm::dvec3& o, const glm::dvec3& d, const glm::dvec3& v0, const glm::dvec3& v1,
-                   const glm::dvec3& v2, double& t_out)
+bool ray_triangle_(const glm::dvec3& o, const glm::dvec3& d, const glm::dvec3& v0, const glm::dvec3& v1, const glm::dvec3& v2,
+                   double& t_out)
 {
-  const glm::dvec3 e1  = v1 - v0;
-  const glm::dvec3 e2  = v2 - v0;
+  const glm::dvec3 e1   = v1 - v0;
+  const glm::dvec3 e2   = v2 - v0;
   const glm::dvec3 pvec = glm::cross(d, e2);
   const double     det  = glm::dot(e1, pvec);
   if (std::abs(det) < 1e-18)
     return false;
 
-  const double     inv = 1.0 / det;
+  const double     inv  = 1.0 / det;
   const glm::dvec3 tvec = o - v0;
   const double     u    = inv * glm::dot(tvec, pvec);
   if (u < 0.0 || u > 1.0)
@@ -551,9 +550,9 @@ bool ray_hit_mesh_terrain(const Mesh_terrain& mesh, const glm::dvec3& origin, co
     const std::uint32_t ic = mesh.indices[i + 2];
     if (ia >= mesh.vertices.size() || ib >= mesh.vertices.size() || ic >= mesh.vertices.size())
       continue;
-    const Mesh_terrain_vertex& a = mesh.vertices[ia];
-    const Mesh_terrain_vertex& b = mesh.vertices[ib];
-    const Mesh_terrain_vertex& c = mesh.vertices[ic];
+    const Mesh_terrain_vertex& a  = mesh.vertices[ia];
+    const Mesh_terrain_vertex& b  = mesh.vertices[ib];
+    const Mesh_terrain_vertex& c  = mesh.vertices[ic];
     const glm::dvec3           v0 = org + glm::dvec3(a.px, a.py, a.pz);
     const glm::dvec3           v1 = org + glm::dvec3(b.px, b.py, b.pz);
     const glm::dvec3           v2 = org + glm::dvec3(c.px, c.py, c.pz);

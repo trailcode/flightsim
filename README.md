@@ -18,6 +18,7 @@ Streams ArcGIS **World Imagery** onto a spherical Earth (WGS84 mean radius) with
 - **Sun offset** (0-360 deg) is the directional light's azimuth relative to the camera longitude (0 = sun behind the camera). Terrain shading uses smooth vertex normals averaged across neighboring tiles.
 - **Skybox** (on by default) fades a NASA Deep Star Maps 2020 cubemap (`data/starmap/`) in from 80 km to the Karman line at 100 km (credit NASA/GSFC SVS, Gaia DR2 ESA/Gaia/DPAC).
 - **Atmosphere** (on by default) raymarches that 100 km shell: a scattering sky when the camera is inside, and a blue limb halo from orbit.
+- **Clouds** (off by default) raymarches a 1-8 km spherical shell with beer-lambert lighting and 2D coverage noise. GPU-heavy; knobs are on the **clouds** pane (**View**).
 
 ## Cache
 
@@ -33,10 +34,11 @@ The ImGui **cache** pane uses a property table for RAM working set (entries / re
 
 ## Panels
 
-- **flightsim**: basemap, LoD, lighting, and debug. **Wireframe tiles** draws each mesh as a grid.
+- **flightsim**: basemap, LoD, lighting, sky, atmosphere, and debug. **Wireframe tiles** draws each mesh as a grid.
+- **clouds**: enable the shell, base/top, coverage, density, steps, wind, and scale. **View** shows or hides it.
 - **camera**: pose, near/far, keyboard controls, and a camera **path**. **Record** samples eye/target/up on an adjustable interval (default 0.2 s). **Save** / **Load** a path file (`%LOCALAPPDATA%\flightsim\camera_path.txt` on native; download / file picker on WASM). **Replay** interpolates between samples and logs every requested tile URL to `camera_path_tiles.txt` (same folder). **Load tiles** downloads any missing bodies into the disk cache.
 - **Stats**: FPS, zoom, and tile/GPU counts.
-- **View** shows or hides **flightsim**, **camera**, **Stats**, and **cache**.
+- **View** shows or hides **flightsim**, **camera**, **Stats**, **cache**, and **clouds**.
 
 Camera uses surface-pick arcball, tilt/spin, and cursor-anchored zoom (see [Controls](#controls)).
 

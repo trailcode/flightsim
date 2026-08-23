@@ -34,7 +34,9 @@ Imagery and elevation URLs use XYZ with this Y convention. Meshes sample lon/lat
 
 ## Related
 
-- [globe_camera.md](globe_camera.md)
-- [tile_obb.md](tile_obb.md)
-- [tile_cache.md](tile_cache.md) -- UV remapping via `tile_uv_rect_in_ancestor`
-- [mesh_terrain.md](mesh_terrain.md)
+| Doc                                | Notes                                          |
+| ---------------------------------- | ---------------------------------------------- |
+| [globe_camera.md](globe_camera.md) | Eye ECEF                                       |
+| [tile_obb.md](tile_obb.md)         | Tile boxes                                     |
+| [tile_cache.md](tile_cache.md)     | UV remapping via `tile_uv_rect_in_ancestor`    |
+| [mesh_terrain.md](mesh_terrain.md) | ECEF verts                                     |

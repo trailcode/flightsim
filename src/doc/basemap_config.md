@@ -36,6 +36,8 @@ Parser is a small hand-rolled JSON reader for this schema only (root object with
 
 ## Related
 
-- [main.md](main.md)
-- [tile_cache.md](tile_cache.md)
-- [http_client.md](http_client.md)
+| Doc                              | Notes     |
+| -------------------------------- | --------- |
+| [main.md](main.md)               | Catalog   |
+| [tile_cache.md](tile_cache.md)   | URLs      |
+| [http_client.md](http_client.md) | GET       |

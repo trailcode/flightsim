@@ -17,8 +17,7 @@ constexpr const char* c_elevation_base =
     "https://elevation3d.arcgis.com/arcgis/rest/services/WorldElevation3D/Terrain3D/ImageServer/tile";
 } // namespace
 
-bool elevation_uv_height_range(const Elevation_tile& elev, const geo::Tile_uv_rect& uv, double& out_min_m,
-                               double& out_max_m)
+bool elevation_uv_height_range(const Elevation_tile& elev, const geo::Tile_uv_rect& uv, double& out_min_m, double& out_max_m)
 {
   if (elev.width < 1 || elev.height < 1)
     return false;
@@ -70,8 +69,7 @@ bool elevation_uv_height_range(const Elevation_tile& elev, const geo::Tile_uv_re
   {
     for (int x = x0; x <= x1; ++x)
     {
-      const float s = elev.heights_m[static_cast<std::size_t>(y) * static_cast<std::size_t>(w) +
-                                     static_cast<std::size_t>(x)];
+      const float s = elev.heights_m[static_cast<std::size_t>(y) * static_cast<std::size_t>(w) + static_cast<std::size_t>(x)];
       if (!std::isfinite(s) || s == elev.no_data)
         continue;
 
@@ -138,9 +136,9 @@ int elevation_mesh_res(const geo::Tile_id& imagery_id, const geo::Tile_id& eleva
 }
 
 Tile_cache::Tile_cache(Http_client& http, std::size_t capacity, std::string store_path)
-  : m_http(http)
-  , m_store(std::move(store_path))
-  , m_capacity(capacity == 0 ? 1 : capacity)
+    : m_http(http)
+    , m_store(std::move(store_path))
+    , m_capacity(capacity == 0 ? 1 : capacity)
 {
 }
 
@@ -217,10 +215,7 @@ std::string Tile_cache::elevation_url(const geo::Tile_id& id)
   return buf;
 }
 
-void Tile_cache::touch_(Tile_data& data)
-{
-  data.last_used = m_frame;
-}
+void Tile_cache::touch_(Tile_data& data) { data.last_used = m_frame; }
 
 void Tile_cache::pin(const Tile_key& key)
 {
@@ -242,10 +237,7 @@ void Tile_cache::unpin(const Tile_key& key)
     --it->second.pin_count;
 }
 
-bool Tile_cache::contains(const Tile_key& key) const
-{
-  return m_map.find(key) != m_map.end();
-}
+bool Tile_cache::contains(const Tile_key& key) const { return m_map.find(key) != m_map.end(); }
 
 int Tile_cache::pin_count(const Tile_key& key) const
 {
@@ -312,8 +304,7 @@ void Tile_cache::request(const Tile_key& key)
   auto it = m_map.find(key);
   if (it != m_map.end())
   {
-    const bool stalled =
-        it->second.status == Tile_status::Loading && it->second.store_id == 0 && it->second.http_id == 0;
+    const bool stalled = it->second.status == Tile_status::Loading && it->second.store_id == 0 && it->second.http_id == 0;
     if (!stalled && it->second.status != Tile_status::Missing)
     {
       if (it->second.status == Tile_status::Ready && it->second.last_used != m_frame)
@@ -343,10 +334,8 @@ void Tile_cache::request(const Tile_key& key)
     start_http_(key, it->second);
   else
   {
-    const std::string url =
-        (key.layer == Tile_layer::Imagery) ? imagery_url(key.id) : elevation_url(key.id);
-    it->second.store_id =
-        m_store.get(url, [this, key](Tile_store_result result) { on_store_(key, std::move(result)); });
+    const std::string url = (key.layer == Tile_layer::Imagery) ? imagery_url(key.id) : elevation_url(key.id);
+    it->second.store_id   = m_store.get(url, [this, key](Tile_store_result result) { on_store_(key, std::move(result)); });
   }
 }
 
@@ -355,8 +344,7 @@ void Tile_cache::note_request_url_(const Tile_key& key)
   if (!m_request_log_enabled)
     return;
 
-  const std::string url =
-      (key.layer == Tile_layer::Imagery) ? imagery_url(key.id) : elevation_url(key.id);
+  const std::string url = (key.layer == Tile_layer::Imagery) ? imagery_url(key.id) : elevation_url(key.id);
   if (url.empty())
     return;
 
@@ -371,10 +359,7 @@ void Tile_cache::begin_request_log()
   m_request_log_enabled = true;
 }
 
-void Tile_cache::end_request_log()
-{
-  m_request_log_enabled = false;
-}
+void Tile_cache::end_request_log() { m_request_log_enabled = false; }
 
 void Tile_cache::stop_disk_ensure()
 {
@@ -601,9 +586,8 @@ bool Tile_cache::peek_elevation_height_range(const geo::Tile_id& imagery_id, dou
 
 void Tile_cache::start_http_(const Tile_key& key, Tile_data& data)
 {
-  const std::string url =
-      (key.layer == Tile_layer::Imagery) ? imagery_url(key.id) : elevation_url(key.id);
-  data.http_id = m_http.get(url, [this, key](Http_response resp) { on_http_(key, std::move(resp)); });
+  const std::string url = (key.layer == Tile_layer::Imagery) ? imagery_url(key.id) : elevation_url(key.id);
+  data.http_id          = m_http.get(url, [this, key](Http_response resp) { on_http_(key, std::move(resp)); });
 }
 
 void Tile_cache::apply_ready_bytes_(const Tile_key& key, Tile_data& data, std::vector<std::uint8_t> body, bool persist)
@@ -704,15 +688,9 @@ void Tile_cache::poll()
   m_jobs.poll();
 }
 
-bool Tile_cache::imagery_decoded_(const Tile_data& d) const
-{
-  return !d.decoded_img.rgba.empty();
-}
+bool Tile_cache::imagery_decoded_(const Tile_data& d) const { return !d.decoded_img.rgba.empty(); }
 
-bool Tile_cache::elevation_decoded_(const Tile_data& d) const
-{
-  return d.decoded_elev && !d.decoded_elev->heights_m.empty();
-}
+bool Tile_cache::elevation_decoded_(const Tile_data& d) const { return d.decoded_elev && !d.decoded_elev->heights_m.empty(); }
 
 void Tile_cache::kick_decode_(const Tile_key& key)
 {
@@ -728,9 +706,9 @@ void Tile_cache::kick_decode_(const Tile_key& key)
 
     d.img_decode_pending = true;
     ++d.decode_gen;
-    const std::uint64_t gen = d.decode_gen;
-    auto                bytes = d.bytes;
-    auto                out   = std::make_shared<Image_rgba>();
+    const std::uint64_t gen    = d.decode_gen;
+    auto                bytes  = d.bytes;
+    auto                out    = std::make_shared<Image_rgba>();
     auto                failed = std::make_shared<bool>(false);
 
     m_jobs.submit(
@@ -765,9 +743,9 @@ void Tile_cache::kick_decode_(const Tile_key& key)
 
     d.elev_decode_pending = true;
     ++d.decode_gen;
-    const std::uint64_t gen = d.decode_gen;
-    auto                bytes = d.bytes;
-    auto                out   = std::make_shared<Elevation_tile>();
+    const std::uint64_t gen    = d.decode_gen;
+    auto                bytes  = d.bytes;
+    auto                out    = std::make_shared<Elevation_tile>();
     auto                failed = std::make_shared<bool>(false);
 
     m_jobs.submit(
@@ -845,12 +823,12 @@ Tile_cache_stats Tile_cache::stats() const
     }
   }
   const Tile_store_stats st = m_store.stats();
-  s.store_bytes      = st.bytes;
-  s.store_entries    = st.entries;
-  s.imagery          = m_tally[0];
-  s.elevation        = m_tally[1];
-  s.imagery_frame    = m_tally_frame[0];
-  s.elevation_frame  = m_tally_frame[1];
+  s.store_bytes             = st.bytes;
+  s.store_entries           = st.entries;
+  s.imagery                 = m_tally[0];
+  s.elevation               = m_tally[1];
+  s.imagery_frame           = m_tally_frame[0];
+  s.elevation_frame         = m_tally_frame[1];
   return s;
 }
 

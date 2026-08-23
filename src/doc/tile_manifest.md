@@ -18,7 +18,9 @@ Header `flightsim-tile-manifest 1`, then one tile-body URL per line (`#` comment
 
 ## Related
 
-- [camera_path.md](camera_path.md) -- replay that produces the log
-- [tile_cache.md](tile_cache.md) -- `request` / ensure
-- [tile_store.md](tile_store.md) -- URL-keyed bodies
-- [main.md](main.md) -- ImGui buttons
+| Doc                                  | Notes                           |
+| ------------------------------------ | ------------------------------- |
+| [camera_path.md](camera_path.md)     | Replay that produces the log    |
+| [tile_cache.md](tile_cache.md)       | `request` / ensure              |
+| [tile_store.md](tile_store.md)       | URL-keyed bodies                |
+| [main.md](main.md)                   | ImGui buttons                   |

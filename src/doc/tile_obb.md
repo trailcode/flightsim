@@ -36,7 +36,9 @@ Maintainers: update this file when OBB construction or cull/SSE math change (see
 
 ## Related
 
-- [tile_selector.md](tile_selector.md)
-- [globe_renderer.md](globe_renderer.md) -- enables pad, prefetches a coarse Elevation atlas, pins grids used for unmeshed heights
-- [tile_cache.md](tile_cache.md) -- `peek_elevation_height_range` / `elevation_uv_height_range`
-- [geo.md](geo.md)
+| Doc                                    | Notes                                                                              |
+| -------------------------------------- | ---------------------------------------------------------------------------------- |
+| [tile_selector.md](tile_selector.md)   | Cull and SSE caller                                                                |
+| [globe_renderer.md](globe_renderer.md) | Pad, Elevation atlas prefetch, pins for unmeshed heights                           |
+| [tile_cache.md](tile_cache.md)         | `peek_elevation_height_range` / `elevation_uv_height_range`                        |
+| [geo.md](geo.md)                       | Sphere / ECEF helpers                                                              |

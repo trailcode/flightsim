@@ -54,7 +54,7 @@ constexpr std::size_t c_tile_store_max_queued_puts = 64;
 
 struct Tile_store_result
 {
-  bool                      hit         = false;
+  bool                      hit = false;
   std::vector<std::uint8_t> body;
   std::string               error;
   std::uint64_t             request_id = 0;
@@ -81,13 +81,13 @@ class Tile_store
   Tile_store(const Tile_store&)            = delete;
   Tile_store& operator=(const Tile_store&) = delete;
 
-  std::uint64_t get(const std::string& url, Tile_store_callback callback);
-  void          put(const std::string& url, const std::vector<std::uint8_t>& body);
-  void          cancel(std::uint64_t request_id);
-  void          poll();
-  void          shutdown();
-  void          set_max_bytes(std::uint64_t n);
-  std::uint64_t max_bytes() const;
+  std::uint64_t    get(const std::string& url, Tile_store_callback callback);
+  void             put(const std::string& url, const std::vector<std::uint8_t>& body);
+  void             cancel(std::uint64_t request_id);
+  void             poll();
+  void             shutdown();
+  void             set_max_bytes(std::uint64_t n);
+  std::uint64_t    max_bytes() const;
   Tile_store_stats stats() const;
 
 #if defined(__EMSCRIPTEN__)
@@ -97,8 +97,8 @@ class Tile_store
  private:
   struct Pending
   {
-    std::uint64_t      id = 0;
-    Tile_store_result  result;
+    std::uint64_t       id = 0;
+    Tile_store_result   result;
     Tile_store_callback callback;
   };
 
@@ -133,14 +133,14 @@ class Tile_store
 
   void worker_main_();
 
-  std::string              m_path;
-  std::mutex               m_work_mutex;
-  std::condition_variable  m_cv;
-  std::deque<Get_item>     m_gets;
-  std::deque<Put_item>     m_puts;
-  std::thread              m_thread;
-  bool                     m_worker_stop    = false;
-  bool                     m_shrink_pending = false;
+  std::string             m_path;
+  std::mutex              m_work_mutex;
+  std::condition_variable m_cv;
+  std::deque<Get_item>    m_gets;
+  std::deque<Put_item>    m_puts;
+  std::thread             m_thread;
+  bool                    m_worker_stop    = false;
+  bool                    m_shrink_pending = false;
 #endif
 };
 } // namespace tiles

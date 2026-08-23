@@ -32,9 +32,8 @@ EM_JS(char*, flightsim_cache_prefs_ls_get, (), {
   return p;
 });
 
-EM_JS(void, flightsim_cache_prefs_ls_set, (const char* text), {
-  localStorage.setItem("flightsim-cache-prefs", UTF8ToString(text));
-});
+EM_JS(void, flightsim_cache_prefs_ls_set, (const char* text),
+      { localStorage.setItem("flightsim-cache-prefs", UTF8ToString(text)); });
 #endif
 
 namespace tiles
@@ -100,8 +99,8 @@ bool cache_prefs_from_text(const std::string& text, Cache_prefs& p, std::string&
     if (line.empty() || line[0] == '#')
       continue;
 
-    int    iv  = 0;
-    double dv  = 0.0;
+    int    iv = 0;
+    double dv = 0.0;
     if (std::sscanf(line.c_str(), "totals %d", &iv) == 1)
       next.totals = iv != 0;
     else if (std::sscanf(line.c_str(), "hide_ram %d", &iv) == 1)
@@ -127,8 +126,8 @@ std::string cache_prefs_default_path()
 #if defined(__EMSCRIPTEN__)
   return "localStorage:flightsim-cache-prefs";
 #else
-  wchar_t appdata[MAX_PATH]{};
-  const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
+  wchar_t               appdata[MAX_PATH]{};
+  const DWORD           n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
   std::filesystem::path dir;
   if (n == 0 || n >= MAX_PATH)
     dir = std::filesystem::temp_directory_path() / "flightsim";
