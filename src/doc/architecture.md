@@ -81,9 +81,9 @@ Owned by [`main.cpp`](../main.cpp) (native `while` / Emscripten main-loop stub):
 
 1. **Poll events** -- GLFW; ImGui NewFrame.
 2. **Camera input** -- LMB pan/arcball, RMB tilt/spin, scroll/MMB zoom; optional arrow keys as LMB-direction pan; Z/X roll about Earth-center -> eye (arrow rate: 1/FPS, altitude, **Keyboard speed**; Z/X: 1/FPS and speed only); mesh pick at gesture start (mouse skipped when ImGui wants the mouse).
-3. **ImGui** -- **View** menu toggles **flightsim**, **camera**, **Stats**, **cache**. **flightsim**: basemap, LoD / Elevation LoD, sun, skybox, atmosphere, debug. **camera**: pose, near/far, keyboard pan/roll, path record/replay and **Load tiles**. **Stats**: FPS, zoom, tile/GPU counts. **cache**: property table, **Total** / **Hide RAM** (default on), disk cache / size, workers, GPU uploads (persisted, [prefs_cache.md](prefs_cache.md)).
+3. **ImGui** -- **View** menu toggles **flightsim**, **camera**, **Stats**, **cache**. **flightsim**: basemap, LoD / Elevation LoD, sun, skybox, atmosphere, clouds, debug. **camera**: pose, near/far, keyboard pan/roll, path record/replay and **Load tiles**. **Stats**: FPS, zoom, tile/GPU counts. **cache**: property table, **Total** / **Hide RAM** (default on), disk cache / size, workers, GPU uploads (persisted, [prefs_cache.md](prefs_cache.md)).
 4. **`Globe_renderer::update(cam)`** -- advance HTTP/cache, select visible tiles, apply CPU-job completions, upload GPU meshes/textures, tighten near/far.
-5. **Begin WebGPU render pass** (clear color + depth) -> **`Globe_renderer::draw`** -> ImGui draw data -> submit (and present on native).
+5. **Begin WebGPU render pass** (clear color + depth) -> **`Globe_renderer::draw`**. If **Clouds** is on: end pass, second pass (`draw_clouds`, sample depth, no depth attach), third pass for ImGui. Else ImGui in the first pass. Then submit (and present on native).
 
 GPU and ImGui work stay on the thread that calls `Http_client::poll()` (the render thread). Download workers fetch bytes; `Job_cpu` workers decode JPEG/LERC, build meshes (including wireframe indices), and stitch neighbor normals. Neither touches WebGPU.
 

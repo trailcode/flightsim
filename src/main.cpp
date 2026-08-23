@@ -219,7 +219,7 @@ int main(int argc, char** argv)
   init_info.Device             = g_device;
   init_info.NumFramesInFlight  = 3;
   init_info.RenderTargetFormat = g_surface_config.format;
-  init_info.DepthStencilFormat = WGPUTextureFormat_Depth24Plus;
+  init_info.DepthStencilFormat = globe::Globe_renderer::depth_attachment_format();
   ImGui_ImplWGPU_Init(&init_info);
 
   // Same typeface as WASM (DroidSans). Size is logical px; FontScaleDpi handles HiDPI.
@@ -709,6 +709,53 @@ int main(int argc, char** argv)
 
         ImGui::Text("%s Karman shell",
                     globe::Globe_renderer::camera_inside_atmosphere(camera.range()) ? "Inside" : "Outside");
+
+        bool clouds = renderer.clouds_enabled();
+        if (ImGui::Checkbox("Clouds", &clouds))
+          renderer.set_clouds_enabled(clouds);
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip(
+              "Raymarched cloud shell (default 1-8 km). Beer-Lambert lighting, 2D coverage noise. Off by default "
+              "(GPU cost).");
+
+        if (!clouds)
+          ImGui::BeginDisabled();
+        {
+          float base_km = renderer.cloud_base_m() * 0.001f;
+          float top_km  = renderer.cloud_top_m() * 0.001f;
+          if (ImGui::SliderFloat("Cloud base", &base_km, 0.2f, 20.0f, "%.1f km"))
+            renderer.set_cloud_base_m(base_km * 1000.0f);
+          if (ImGui::SliderFloat("Cloud top", &top_km, 0.4f, 25.0f, "%.1f km"))
+            renderer.set_cloud_top_m(top_km * 1000.0f);
+
+          float cover = renderer.cloud_coverage();
+          if (ImGui::SliderFloat("Cloud coverage", &cover, 0.0f, 0.95f, "%.2f"))
+            renderer.set_cloud_coverage(cover);
+          if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("Density threshold. Lower = more overcast.");
+
+          float dens = renderer.cloud_density();
+          if (ImGui::SliderFloat("Cloud density", &dens, 0.0f, 4.0f, "%.2f"))
+            renderer.set_cloud_density(dens);
+
+          int vsteps = renderer.cloud_view_steps();
+          if (ImGui::SliderInt("Cloud view steps", &vsteps, 4, globe::c_cloud_max_view_steps))
+            renderer.set_cloud_view_steps(vsteps);
+          int lsteps = renderer.cloud_light_steps();
+          if (ImGui::SliderInt("Cloud light steps", &lsteps, 1, globe::c_cloud_max_light_steps))
+            renderer.set_cloud_light_steps(lsteps);
+
+          float wind = renderer.cloud_wind();
+          if (ImGui::SliderFloat("Cloud wind", &wind, 0.0f, 2.0f, "%.2f"))
+            renderer.set_cloud_wind(wind);
+          float scale = renderer.cloud_scale();
+          if (ImGui::SliderFloat("Cloud scale", &scale, 1.0f, 32.0f, "%.1f"))
+            renderer.set_cloud_scale(scale);
+          if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("How many times the coverage texture wraps around the equator.");
+        }
+        if (!clouds)
+          ImGui::EndDisabled();
       }
 
       ImGui::Separator();
@@ -1183,6 +1230,33 @@ int main(int argc, char** argv)
 
     const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
     renderer.draw(pass, camera, aspect);
+
+    if (renderer.clouds_enabled())
+    {
+      wgpuRenderPassEncoderEnd(pass);
+      wgpuRenderPassEncoderRelease(pass);
+
+      color_attachments.loadOp  = WGPULoadOp_Load;
+      color_attachments.storeOp = WGPUStoreOp_Store;
+
+      WGPURenderPassDescriptor cloud_pass_desc = {};
+      cloud_pass_desc.colorAttachmentCount     = 1;
+      cloud_pass_desc.colorAttachments         = &color_attachments;
+
+      pass = wgpuCommandEncoderBeginRenderPass(encoder, &cloud_pass_desc);
+      renderer.draw_clouds(pass, camera, aspect, glfwGetTime());
+      wgpuRenderPassEncoderEnd(pass);
+      wgpuRenderPassEncoderRelease(pass);
+
+      depth_attachment.depthLoadOp  = WGPULoadOp_Load;
+      depth_attachment.depthStoreOp = WGPUStoreOp_Store;
+
+      WGPURenderPassDescriptor ui_pass_desc = {};
+      ui_pass_desc.colorAttachmentCount     = 1;
+      ui_pass_desc.colorAttachments         = &color_attachments;
+      ui_pass_desc.depthStencilAttachment   = renderer.depth_view() ? &depth_attachment : nullptr;
+      pass                                 = wgpuCommandEncoderBeginRenderPass(encoder, &ui_pass_desc);
+    }
 
     ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), pass);
     wgpuRenderPassEncoderEnd(pass);

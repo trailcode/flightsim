@@ -85,6 +85,14 @@ constexpr double c_karman_line_m = 100000.0;
 // Stars fade in over this last slice of the Karman shell.
 constexpr double c_sky_star_fade_start_m = 80000.0;
 
+// Cloud shell defaults (WGS84 mean radius + these heights). First-pass patchy stratus.
+constexpr float c_cloud_default_base_m     = 1000.0f;
+constexpr float c_cloud_default_top_m      = 8000.0f;
+constexpr int   c_cloud_max_view_steps     = 24;
+constexpr int   c_cloud_max_light_steps    = 6;
+constexpr int   c_cloud_default_view_steps = 16;
+constexpr int   c_cloud_default_light_steps = 4;
+
 class Globe_renderer
 {
  public:
@@ -115,6 +123,15 @@ class Globe_renderer
   void set_sun_offset_deg(float deg) { m_sun_offset_deg = deg; }
   void set_sky_enabled(bool enabled) { m_sky_enabled = enabled; }
   void set_atm_enabled(bool enabled) { m_atm_enabled = enabled; }
+  void set_clouds_enabled(bool enabled) { m_clouds_enabled = enabled; }
+  void set_cloud_base_m(float m);
+  void set_cloud_top_m(float m);
+  void set_cloud_coverage(float t);
+  void set_cloud_density(float m);
+  void set_cloud_view_steps(int n);
+  void set_cloud_light_steps(int n);
+  void set_cloud_wind(float w);
+  void set_cloud_scale(float s);
   void set_sky_theme_a(int theme);
   void set_sky_theme_b(int theme);
   void set_sky_blend(float t);
@@ -124,6 +141,8 @@ class Globe_renderer
   // Same altitude mix as sky_space_factor; cubemap weight when the NASA faces loaded.
   static float       sky_starmap_factor(double alt_m);
   static bool        camera_inside_atmosphere(double alt_m);
+  // Depth buffer format: sampleable so the cloud pass can occlude against terrain.
+  static WGPUTextureFormat depth_attachment_format();
   void set_debug_wireframe(bool enabled) { m_debug_wireframe = enabled; }
   void set_max_concurrent_downloads(unsigned n) { m_http.set_max_concurrent_downloads(n); }
   void set_max_gpu_uploads_per_frame(int n);
@@ -151,6 +170,15 @@ class Globe_renderer
   float    sun_offset_deg() const { return m_sun_offset_deg; }
   bool     sky_enabled() const { return m_sky_enabled; }
   bool     atm_enabled() const { return m_atm_enabled; }
+  bool     clouds_enabled() const { return m_clouds_enabled; }
+  float    cloud_base_m() const { return m_cloud_base_m; }
+  float    cloud_top_m() const { return m_cloud_top_m; }
+  float    cloud_coverage() const { return m_cloud_coverage; }
+  float    cloud_density() const { return m_cloud_density; }
+  int      cloud_view_steps() const { return m_cloud_view_steps; }
+  int      cloud_light_steps() const { return m_cloud_light_steps; }
+  float    cloud_wind() const { return m_cloud_wind; }
+  float    cloud_scale() const { return m_cloud_scale; }
   int      sky_theme_a() const { return m_sky_theme_a; }
   int      sky_theme_b() const { return m_sky_theme_b; }
   float    sky_blend() const { return m_sky_blend; }
@@ -158,6 +186,8 @@ class Globe_renderer
 
   void update(const camera::Globe_camera& cam);
   void draw(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
+  // Second pass: sample depth, raymarch the cloud shell, premultiplied blend. No depth attach.
+  void draw_clouds(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect, double time);
   bool pick_terrain(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out) const;
 
   bool               ensure_depth(int width, int height);
@@ -239,6 +269,9 @@ class Globe_renderer
   bool        create_earth_sphere_pipeline_(std::string& error);
   bool        create_sky_pipeline_(std::string& error);
   bool        create_atm_pipeline_(std::string& error);
+  bool        create_cloud_pipeline_(std::string& error);
+  bool        rebuild_cloud_bind_group_();
+  void        release_cloud_bind_group_();
   WGPUTexture create_placeholder_texture_();
   void        evict_invisible_();
   void        build_draw_list_();
@@ -296,6 +329,13 @@ class Globe_renderer
   WGPUBindGroupLayout m_atm_bind_group_layout{nullptr};
   WGPUBuffer          m_atm_uniform_buffer{nullptr};
   WGPUBindGroup       m_atm_bind_group{nullptr};
+  WGPURenderPipeline  m_cloud_pipeline{nullptr};
+  WGPUBindGroupLayout m_cloud_bind_group_layout{nullptr};
+  WGPUBuffer          m_cloud_uniform_buffer{nullptr};
+  WGPUBindGroup       m_cloud_bind_group{nullptr};
+  WGPUSampler         m_cloud_noise_samp{nullptr};
+  WGPUTexture         m_cloud_noise_tex{nullptr};
+  WGPUTextureView     m_cloud_noise_view{nullptr};
   WGPUSampler         m_sky_sampler{nullptr};
   WGPUTexture         m_sky_starmap_tex{nullptr};
   WGPUTextureView     m_sky_starmap_view{nullptr};
@@ -309,6 +349,7 @@ class Globe_renderer
 
   WGPUTexture     m_depth_tex{nullptr};
   WGPUTextureView m_depth_view{nullptr};
+  WGPUTextureView m_depth_sample_view{nullptr};
   int             m_depth_w = 0;
   int             m_depth_h = 0;
   int             m_viewport_w = 0;
@@ -333,6 +374,15 @@ class Globe_renderer
   float       m_sun_offset_deg            = 0.0f;
   bool        m_sky_enabled               = true;
   bool        m_atm_enabled               = true;
+  bool        m_clouds_enabled            = false;
+  float       m_cloud_base_m              = c_cloud_default_base_m;
+  float       m_cloud_top_m               = c_cloud_default_top_m;
+  float       m_cloud_coverage            = 0.42f;
+  float       m_cloud_density             = 1.0f;
+  int         m_cloud_view_steps          = c_cloud_default_view_steps;
+  int         m_cloud_light_steps         = c_cloud_default_light_steps;
+  float       m_cloud_wind                = 0.12f;
+  float       m_cloud_scale               = 16.0f;
   int         m_sky_theme_a               = static_cast<int>(Sky_theme::Day);
   int         m_sky_theme_b               = static_cast<int>(Sky_theme::Dusk);
   float       m_sky_blend                 = 0.0f;

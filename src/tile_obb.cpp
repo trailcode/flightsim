@@ -372,7 +372,6 @@ bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm
   double           min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
 
   for (int ih = 0; ih < n_h; ++ih)
-  {
     for (const auto& uv : c_uvs)
     {
       double lon = 0.0, lat = 0.0;
@@ -399,7 +398,6 @@ bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm
         max_y = std::max(max_y, ndc_y);
       }
     }
-  }
 
   if (!any_front)
     return horiz_dist <= horiz_r * 2.0;

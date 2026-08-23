@@ -69,6 +69,23 @@ struct Atm_uniforms
   float params[4];     // x = scale height, y = sun intensity, z = inside shell, w unused
 };
 
+struct Cloud_uniforms
+{
+  float inv_vp[16];
+  float planet_rte[4]; // xyz = planet center in RTE, w = planet radius
+  float sun_dir[4];    // xyz ECEF/RTE, w unused
+  float shell[4];      // x = r_base, y = r_top, z unused, w unused
+  float density[4];    // x = coverage threshold, y = density mul, z = absorb/m view, w = absorb/m sun
+  float phase[4];      // HG g1, g2, offset, scale
+  float params[4];     // x = view steps, y = light steps, z = darkness, w = time
+  float wind[4];       // x = wind uv/s, y unused, z = lon/lat noise scale, w unused
+};
+
+constexpr WGPUTextureFormat c_globe_depth_format = WGPUTextureFormat_Depth32Float;
+constexpr int               c_cloud_noise_n      = 256;
+
+static_assert(sizeof(Cloud_uniforms) % 16 == 0, "Cloud_uniforms must be 16-byte aligned");
+
 struct Sky_theme_params
 {
   glm::vec3 zenith;
@@ -389,6 +406,224 @@ fn fs_main(in : VertexOutput) -> @location(0) vec4f {
 }
 )";
 
+// Spherical cloud shell: Clouds-URP / Lague beer-lambert + dual HG, ECEF radii instead of an AABB.
+const char* c_cloud_shader_wgsl = R"(
+struct Uniforms {
+  inv_vp : mat4x4f,
+  planet_rte : vec4f,
+  sun_dir : vec4f,
+  shell : vec4f,
+  density : vec4f,
+  phase : vec4f,
+  params : vec4f,
+  wind : vec4f,
+};
+
+@group(0) @binding(0) var<uniform> uniforms : Uniforms;
+@group(0) @binding(1) var noise_samp : sampler;
+@group(0) @binding(2) var noise_tex : texture_2d<f32>;
+@group(0) @binding(3) var depth_tex : texture_depth_2d;
+
+struct VertexOutput {
+  @builtin(position) position : vec4f,
+  @location(0) ndc : vec2f,
+};
+
+fn ray_sphere(orig : vec3f, dir : vec3f, center : vec3f, radius : f32) -> vec2f {
+  let oc = orig - center;
+  let b = dot(oc, dir);
+  let c = dot(oc, oc) - radius * radius;
+  let disc = b * b - c;
+  if (disc < 0.0) {
+    return vec2f(-1.0e9, -1.0e9);
+  }
+  let s = sqrt(disc);
+  return vec2f(-b - s, -b + s);
+}
+
+fn ign(p : vec2f) -> f32 {
+  return fract(52.9829189 * fract(dot(p, vec2f(0.06711056, 0.00583715))));
+}
+
+fn hg(a : f32, g : f32) -> f32 {
+  let g2 = g * g;
+  let d = max(1.0 + g2 - 2.0 * g * a, 1.0e-4);
+  return (1.0 - g2) / (12.56637 * pow(d, 1.5));
+}
+
+fn phase_fn(a : f32) -> f32 {
+  let p = uniforms.phase;
+  let blend = 0.5;
+  let hg_blend = hg(a, p.x) * (1.0 - blend) + hg(a, -p.y) * blend;
+  return p.z + hg_blend * p.w;
+}
+
+fn sample_density(p : vec3f) -> f32 {
+  let planet = uniforms.planet_rte.xyz;
+  let r_in = uniforms.shell.x;
+  let r_out = uniforms.shell.y;
+  let rel = p - planet;
+  let r = length(rel);
+  if (r < r_in || r > r_out) {
+    return 0.0;
+  }
+  let ht = saturate((r - r_in) / max(r_out - r_in, 1.0));
+  let vert = smoothstep(0.0, 0.18, ht) * (1.0 - smoothstep(0.62, 1.0, ht));
+  let n = rel / max(r, 1.0);
+  let lon = atan2(n.y, n.x);
+  let lat = asin(clamp(n.z, -1.0, 1.0));
+  let scale = max(uniforms.wind.z, 0.25);
+  var uv = vec2f(lon * 0.15915494 + 0.5, lat * 0.31830989 + 0.5);
+  uv = vec2f(uv.x * scale, uv.y * scale * 0.5) + vec2f(uniforms.params.w * uniforms.wind.x, 0.0);
+  let cover = textureSampleLevel(noise_tex, noise_samp, uv, 0.0).r;
+  let cover2 = textureSampleLevel(noise_tex, noise_samp, uv * 3.17 + vec2f(0.21, 0.13), 0.0).r;
+  let mixed = cover * mix(1.0, cover2, 0.5);
+  let gap = max(1.0 - uniforms.density.x, 0.05);
+  let d0 = saturate((mixed - uniforms.density.x) / gap);
+  return d0 * d0 * uniforms.density.y * vert;
+}
+
+fn lightmarch(p : vec3f, sun : vec3f, planet : vec3f, r_in : f32, r_out : f32, nlight : i32) -> f32 {
+  let dark = uniforms.params.z;
+  let pl = ray_sphere(p, sun, planet, uniforms.planet_rte.w);
+  if (pl.y >= 0.0 && pl.x > 0.0) {
+    return dark;
+  }
+  let hit = ray_sphere(p, sun, planet, r_out);
+  var dst = max(hit.y, 0.0);
+  let inner = ray_sphere(p, sun, planet, r_in);
+  if (inner.x > 0.0) {
+    dst = min(dst, inner.x);
+  }
+  let steps = max(nlight, 1);
+  let step = dst / f32(steps);
+  var od = 0.0;
+  var pos = p;
+  for (var i = 0; i < 6; i++) {
+    if (i >= steps) {
+      break;
+    }
+    pos += sun * step;
+    od += sample_density(pos) * step;
+  }
+  let tr = exp(-od * uniforms.density.w);
+  return dark + tr * (1.0 - dark);
+}
+
+fn shell_slab(dir : vec3f, planet : vec3f, r_in : f32, r_out : f32) -> vec2f {
+  let outer = ray_sphere(vec3f(0.0), dir, planet, r_out);
+  if (outer.y < 0.0) {
+    return vec2f(1.0, 0.0);
+  }
+  let inner = ray_sphere(vec3f(0.0), dir, planet, r_in);
+  let cam_r = length(planet);
+  var t0 = max(outer.x, 0.0);
+  var t1 = outer.y;
+  if (cam_r < r_in) {
+    if (inner.y < 0.0) {
+      return vec2f(1.0, 0.0);
+    }
+    t0 = max(inner.y, 0.0);
+    t1 = outer.y;
+  } else if (cam_r < r_out) {
+    t0 = 0.0;
+    t1 = outer.y;
+    if (inner.y >= 0.0 && inner.x > 0.0) {
+      t1 = min(t1, inner.x);
+    }
+  } else {
+    t0 = max(outer.x, 0.0);
+    t1 = outer.y;
+    if (inner.y >= 0.0 && inner.x > t0) {
+      t1 = min(t1, inner.x);
+    }
+  }
+  return vec2f(t0, t1);
+}
+
+@vertex
+fn vs_main(@builtin(vertex_index) i : u32) -> VertexOutput {
+  var pos = vec2f(-1.0, -1.0);
+  if (i == 1u) {
+    pos = vec2f(3.0, -1.0);
+  } else if (i == 2u) {
+    pos = vec2f(-1.0, 3.0);
+  }
+  var out : VertexOutput;
+  out.position = vec4f(pos, 0.0, 1.0);
+  out.ndc = pos;
+  return out;
+}
+
+@fragment
+fn fs_main(in : VertexOutput) -> @location(0) vec4f {
+  let clip = vec4f(in.ndc, 1.0, 1.0);
+  let wpos = uniforms.inv_vp * clip;
+  var rd = wpos.xyz;
+  if (abs(wpos.w) > 1e-8) {
+    rd = wpos.xyz / wpos.w;
+  }
+  rd = normalize(rd);
+
+  let planet = uniforms.planet_rte.xyz;
+  let r_in = uniforms.shell.x;
+  let r_out = uniforms.shell.y;
+  let slab = shell_slab(rd, planet, r_in, r_out);
+  var t0 = slab.x;
+  var t1 = slab.y;
+  if (t1 <= t0 + 1.0) {
+    return vec4f(0.0);
+  }
+
+  let px = vec2i(i32(in.position.x), i32(in.position.y));
+  let depth = textureLoad(depth_tex, px, 0);
+  if (depth < 0.999) {
+    let dclip = vec4f(in.ndc, depth, 1.0);
+    let dw = uniforms.inv_vp * dclip;
+    var dpos = dw.xyz;
+    if (abs(dw.w) > 1e-8) {
+      dpos = dw.xyz / dw.w;
+    }
+    t1 = min(t1, length(dpos));
+  }
+  if (t1 <= t0 + 1.0) {
+    return vec4f(0.0);
+  }
+
+  let nview = i32(uniforms.params.x);
+  let nlight = i32(uniforms.params.y);
+  let step = (t1 - t0) / f32(max(nview, 1));
+  t0 += ign(in.position.xy) * step;
+
+  let sun = normalize(uniforms.sun_dir.xyz);
+  let mu = clamp(dot(rd, sun), -1.0, 1.0);
+  let phase_v = phase_fn(mu);
+
+  var transmittance = 1.0;
+  var light_energy = 0.0;
+  var t = t0;
+  for (var i = 0; i < 24; i++) {
+    if (i >= nview || t >= t1 || transmittance < 0.1) {
+      break;
+    }
+    let p = rd * t;
+    let dens = sample_density(p);
+    if (dens > 0.0) {
+      let lt = lightmarch(p, sun, planet, r_in, r_out, nlight);
+      let od = dens * step * uniforms.density.z;
+      let t_next = transmittance * exp(-od);
+      // (T - T_next) is the absorbed fraction; dens*step in meters blows out to white from orbit.
+      light_energy += (transmittance - t_next) * lt * phase_v;
+      transmittance = t_next;
+    }
+    t += step;
+  }
+
+  let cloud_col = min(vec3f(0.92, 0.95, 1.0) * light_energy, vec3f(1.0));
+  return vec4f(cloud_col, saturate(1.0 - transmittance));
+}
+)";
+
 // OBB corner edge pairs (line list).
 constexpr int c_obb_edge_pairs[24] = {0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7};
 
@@ -463,6 +698,125 @@ void fill_mvp_(float* dst, const glm::dmat4& mvp)
 {
   const glm::mat4 f = glm::mat4(mvp);
   std::memcpy(dst, &f[0][0], sizeof(float) * 16);
+}
+
+std::uint32_t hash_u32_(std::uint32_t x, std::uint32_t y)
+{
+  std::uint32_t h = x * 374761393u + y * 668265263u;
+  h               = (h ^ (h >> 13u)) * 1274126177u;
+  return h;
+}
+
+float hash_wrap_(int x, int y, int period)
+{
+  int px = x % period;
+  int py = y % period;
+  if (px < 0)
+    px += period;
+  if (py < 0)
+    py += period;
+  const std::uint32_t h = hash_u32_(static_cast<std::uint32_t>(px), static_cast<std::uint32_t>(py));
+  return static_cast<float>(h & 0x00FFFFFFu) / static_cast<float>(0x00FFFFFFu);
+}
+
+float fade01_(float t)
+{
+  return t * t * (3.0f - 2.0f * t);
+}
+
+float value_noise_(float x, float y, int period)
+{
+  const int   x0 = static_cast<int>(std::floor(x));
+  const int   y0 = static_cast<int>(std::floor(y));
+  const float tx = fade01_(x - static_cast<float>(x0));
+  const float ty = fade01_(y - static_cast<float>(y0));
+  const float a  = hash_wrap_(x0, y0, period);
+  const float b  = hash_wrap_(x0 + 1, y0, period);
+  const float c  = hash_wrap_(x0, y0 + 1, period);
+  const float d  = hash_wrap_(x0 + 1, y0 + 1, period);
+  const float u  = a + (b - a) * tx;
+  const float v  = c + (d - c) * tx;
+  return u + (v - u) * ty;
+}
+
+float worley_wrap_(float u, float v, int cells)
+{
+  const float gx   = u * static_cast<float>(cells);
+  const float gy   = v * static_cast<float>(cells);
+  const int   ix   = static_cast<int>(std::floor(gx));
+  const int   iy   = static_cast<int>(std::floor(gy));
+  float       best = 8.0f;
+  for (int oy = -1; oy <= 1; ++oy)
+  {
+    for (int ox = -1; ox <= 1; ++ox)
+    {
+      const int   cx = ix + ox;
+      const int   cy = iy + oy;
+      const float fx = hash_wrap_(cx, cy, cells);
+      const float fy = hash_wrap_(cx + 19, cy + 47, cells);
+      const float dx = gx - (static_cast<float>(cx) + fx);
+      const float dy = gy - (static_cast<float>(cy) + fy);
+      const float d  = dx * dx + dy * dy;
+      if (d < best)
+        best = d;
+    }
+  }
+  return std::sqrt(best);
+}
+
+void fill_cloud_noise_(std::vector<std::uint8_t>& out, int n)
+{
+  out.resize(static_cast<std::size_t>(n) * static_cast<std::size_t>(n));
+  const float inv = 1.0f / static_cast<float>(n);
+  for (int y = 0; y < n; ++y)
+  {
+    for (int x = 0; x < n; ++x)
+    {
+      const float uu = (static_cast<float>(x) + 0.5f) * inv;
+      const float vv = (static_cast<float>(y) + 0.5f) * inv;
+      float       vn     = 0.0f;
+      float       amp    = 0.5f;
+      int         period = 4;
+      float       freq   = 4.0f;
+      for (int o = 0; o < 5; ++o)
+      {
+        vn += amp * value_noise_(uu * freq, vv * freq, period);
+        amp *= 0.5f;
+        freq *= 2.0f;
+        period *= 2;
+      }
+      const float w = worley_wrap_(uu, vv, 8);
+      const float c = std::clamp(vn * 0.55f + (1.0f - std::min(w, 1.0f)) * 0.45f, 0.0f, 1.0f);
+      out[static_cast<std::size_t>(y * n + x)] = static_cast<std::uint8_t>(c * 255.0f + 0.5f);
+    }
+  }
+}
+
+WGPUTexture create_cloud_noise_texture_(WGPUDevice device, WGPUQueue queue)
+{
+  std::vector<std::uint8_t> pixels;
+  fill_cloud_noise_(pixels, c_cloud_noise_n);
+
+  WGPUTextureDescriptor td = {};
+  td.usage                 = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+  td.dimension             = WGPUTextureDimension_2D;
+  td.size                  = {static_cast<std::uint32_t>(c_cloud_noise_n), static_cast<std::uint32_t>(c_cloud_noise_n), 1};
+  td.format                = WGPUTextureFormat_R8Unorm;
+  td.mipLevelCount         = 1;
+  td.sampleCount           = 1;
+  WGPUTexture tex          = wgpuDeviceCreateTexture(device, &td);
+  if (!tex)
+    return nullptr;
+
+  WGPUTexelCopyTextureInfo dst = {};
+  dst.texture                  = tex;
+  dst.aspect                   = WGPUTextureAspect_All;
+  WGPUTexelCopyBufferLayout layout = {};
+  layout.bytesPerRow               = static_cast<std::uint32_t>(c_cloud_noise_n);
+  layout.rowsPerImage              = static_cast<std::uint32_t>(c_cloud_noise_n);
+  WGPUExtent3D extent              = {static_cast<std::uint32_t>(c_cloud_noise_n), static_cast<std::uint32_t>(c_cloud_noise_n), 1};
+  wgpuQueueWriteTexture(queue, &dst, pixels.data(), pixels.size(), &layout, &extent);
+  return tex;
 }
 
 // Offset 0: sun at the camera's ECEF longitude (lights the hemisphere you look at).
@@ -884,7 +1238,7 @@ bool Globe_renderer::init(WGPUDevice device, WGPUTextureFormat surface_format, s
   m_surface_format = surface_format;
 
   if (!create_pipeline_(error) || !create_obb_debug_pipelines_(error) || !create_earth_sphere_pipeline_(error) ||
-      !create_sky_pipeline_(error) || !create_atm_pipeline_(error))
+      !create_sky_pipeline_(error) || !create_atm_pipeline_(error) || !create_cloud_pipeline_(error))
   {
     shutdown();
     return false;
@@ -962,6 +1316,94 @@ float Globe_renderer::sky_starmap_factor(double alt_m)
 bool Globe_renderer::camera_inside_atmosphere(double alt_m)
 {
   return alt_m < c_karman_line_m;
+}
+
+WGPUTextureFormat Globe_renderer::depth_attachment_format()
+{
+  return c_globe_depth_format;
+}
+
+void Globe_renderer::set_cloud_base_m(float m)
+{
+  if (m < 200.0f)
+    m_cloud_base_m = 200.0f;
+  else if (m > 20000.0f)
+    m_cloud_base_m = 20000.0f;
+  else
+    m_cloud_base_m = m;
+  if (m_cloud_top_m < m_cloud_base_m + 200.0f)
+    m_cloud_top_m = m_cloud_base_m + 200.0f;
+}
+
+void Globe_renderer::set_cloud_top_m(float m)
+{
+  const float lo = m_cloud_base_m + 200.0f;
+  if (m < lo)
+    m_cloud_top_m = lo;
+  else if (m > 25000.0f)
+    m_cloud_top_m = 25000.0f;
+  else
+    m_cloud_top_m = m;
+}
+
+void Globe_renderer::set_cloud_coverage(float t)
+{
+  if (t < 0.0f)
+    m_cloud_coverage = 0.0f;
+  else if (t > 0.95f)
+    m_cloud_coverage = 0.95f;
+  else
+    m_cloud_coverage = t;
+}
+
+void Globe_renderer::set_cloud_density(float m)
+{
+  if (m < 0.0f)
+    m_cloud_density = 0.0f;
+  else if (m > 4.0f)
+    m_cloud_density = 4.0f;
+  else
+    m_cloud_density = m;
+}
+
+void Globe_renderer::set_cloud_view_steps(int n)
+{
+  if (n < 4)
+    m_cloud_view_steps = 4;
+  else if (n > c_cloud_max_view_steps)
+    m_cloud_view_steps = c_cloud_max_view_steps;
+  else
+    m_cloud_view_steps = n;
+}
+
+void Globe_renderer::set_cloud_light_steps(int n)
+{
+  if (n < 1)
+    m_cloud_light_steps = 1;
+  else if (n > c_cloud_max_light_steps)
+    m_cloud_light_steps = c_cloud_max_light_steps;
+  else
+    m_cloud_light_steps = n;
+}
+
+void Globe_renderer::set_cloud_wind(float w)
+{
+  if (w < 0.0f)
+    m_cloud_wind = 0.0f;
+  else if (w > 2.0f)
+    m_cloud_wind = 2.0f;
+  else
+    m_cloud_wind = w;
+}
+
+void Globe_renderer::set_cloud_scale(float s)
+{
+  if (s < 1.0f)
+    m_cloud_scale = 1.0f;
+  else if (s > 32.0f)
+    m_cloud_scale = 32.0f;
+  else
+    m_cloud_scale = s;
 }
 
 void Globe_renderer::set_basemap(int index)
@@ -1488,6 +1930,37 @@ void Globe_renderer::shutdown()
     wgpuRenderPipelineRelease(m_atm_pipeline);
     m_atm_pipeline = nullptr;
   }
+  release_cloud_bind_group_();
+  if (m_cloud_uniform_buffer)
+  {
+    wgpuBufferRelease(m_cloud_uniform_buffer);
+    m_cloud_uniform_buffer = nullptr;
+  }
+  if (m_cloud_bind_group_layout)
+  {
+    wgpuBindGroupLayoutRelease(m_cloud_bind_group_layout);
+    m_cloud_bind_group_layout = nullptr;
+  }
+  if (m_cloud_pipeline)
+  {
+    wgpuRenderPipelineRelease(m_cloud_pipeline);
+    m_cloud_pipeline = nullptr;
+  }
+  if (m_cloud_noise_view)
+  {
+    wgpuTextureViewRelease(m_cloud_noise_view);
+    m_cloud_noise_view = nullptr;
+  }
+  if (m_cloud_noise_tex)
+  {
+    wgpuTextureRelease(m_cloud_noise_tex);
+    m_cloud_noise_tex = nullptr;
+  }
+  if (m_cloud_noise_samp)
+  {
+    wgpuSamplerRelease(m_cloud_noise_samp);
+    m_cloud_noise_samp = nullptr;
+  }
   if (m_obb_bind_group)
   {
     wgpuBindGroupRelease(m_obb_bind_group);
@@ -1560,6 +2033,11 @@ void Globe_renderer::shutdown()
     wgpuBindGroupLayoutRelease(m_obb_bind_group_layout);
     m_obb_bind_group_layout = nullptr;
   }
+  if (m_depth_sample_view)
+  {
+    wgpuTextureViewRelease(m_depth_sample_view);
+    m_depth_sample_view = nullptr;
+  }
   if (m_depth_view)
   {
     wgpuTextureViewRelease(m_depth_view);
@@ -1628,10 +2106,16 @@ bool Globe_renderer::ensure_depth(int width, int height)
   if (m_depth_tex && m_depth_w == width && m_depth_h == height)
     return true;
 
+  release_cloud_bind_group_();
   if (m_depth_view)
   {
     wgpuTextureViewRelease(m_depth_view);
     m_depth_view = nullptr;
+  }
+  if (m_depth_sample_view)
+  {
+    wgpuTextureViewRelease(m_depth_sample_view);
+    m_depth_sample_view = nullptr;
   }
   if (m_depth_tex)
   {
@@ -1640,17 +2124,28 @@ bool Globe_renderer::ensure_depth(int width, int height)
   }
 
   WGPUTextureDescriptor td = {};
-  td.usage                 = WGPUTextureUsage_RenderAttachment;
+  td.usage                 = WGPUTextureUsage_RenderAttachment | WGPUTextureUsage_TextureBinding;
   td.dimension             = WGPUTextureDimension_2D;
   td.size                  = {static_cast<std::uint32_t>(width), static_cast<std::uint32_t>(height), 1};
-  td.format                = WGPUTextureFormat_Depth24Plus;
+  td.format                = c_globe_depth_format;
   td.mipLevelCount         = 1;
   td.sampleCount           = 1;
   m_depth_tex              = wgpuDeviceCreateTexture(m_device, &td);
   m_depth_view             = wgpuTextureCreateView(m_depth_tex, nullptr);
-  m_depth_w                = width;
-  m_depth_h                = height;
-  return m_depth_tex && m_depth_view;
+
+  WGPUTextureViewDescriptor sample_vd = {};
+  sample_vd.format                    = c_globe_depth_format;
+  sample_vd.dimension                 = WGPUTextureViewDimension_2D;
+  sample_vd.mipLevelCount             = 1;
+  sample_vd.arrayLayerCount           = 1;
+  sample_vd.aspect                    = WGPUTextureAspect_DepthOnly;
+  if (m_depth_tex)
+    m_depth_sample_view = wgpuTextureCreateView(m_depth_tex, &sample_vd);
+
+  m_depth_w = width;
+  m_depth_h = height;
+  rebuild_cloud_bind_group_();
+  return m_depth_tex && m_depth_view && m_depth_sample_view;
 }
 
 bool Globe_renderer::create_pipeline_(std::string& error)
@@ -1724,7 +2219,7 @@ bool Globe_renderer::create_pipeline_(std::string& error)
   fragment.targets           = &color_target;
 
   WGPUDepthStencilState depth = {};
-  depth.format                = WGPUTextureFormat_Depth24Plus;
+  depth.format                = c_globe_depth_format;
   depth.depthWriteEnabled     = WGPUOptionalBool_True;
   depth.depthCompare          = WGPUCompareFunction_Less;
 
@@ -1824,7 +2319,7 @@ bool Globe_renderer::create_obb_debug_pipelines_(std::string& error)
   auto make_pipe = [&](bool depth_test) -> WGPURenderPipeline
   {
     WGPUDepthStencilState depth = {};
-    depth.format                = WGPUTextureFormat_Depth24Plus;
+    depth.format                = c_globe_depth_format;
     depth.depthWriteEnabled     = WGPUOptionalBool_False;
     depth.depthCompare          = depth_test ? WGPUCompareFunction_Less : WGPUCompareFunction_Always;
 
@@ -1933,7 +2428,7 @@ bool Globe_renderer::create_earth_sphere_pipeline_(std::string& error)
   fragment.targets           = &color_target;
 
   WGPUDepthStencilState depth = {};
-  depth.format                = WGPUTextureFormat_Depth24Plus;
+  depth.format                = c_globe_depth_format;
   depth.depthWriteEnabled     = WGPUOptionalBool_True;
   depth.depthCompare          = WGPUCompareFunction_Less;
 
@@ -2110,7 +2605,7 @@ bool Globe_renderer::create_sky_pipeline_(std::string& error)
   fragment.targets           = &color_target;
 
   WGPUDepthStencilState depth = {};
-  depth.format                = WGPUTextureFormat_Depth24Plus;
+  depth.format                = c_globe_depth_format;
   depth.depthWriteEnabled     = WGPUOptionalBool_False;
   depth.depthCompare          = WGPUCompareFunction_Always;
 
@@ -2231,7 +2726,7 @@ bool Globe_renderer::create_atm_pipeline_(std::string& error)
   fragment.targets           = &color_target;
 
   WGPUDepthStencilState depth = {};
-  depth.format                = WGPUTextureFormat_Depth24Plus;
+  depth.format                = c_globe_depth_format;
   depth.depthWriteEnabled     = WGPUOptionalBool_False;
   depth.depthCompare          = WGPUCompareFunction_LessEqual;
 
@@ -2293,6 +2788,204 @@ void Globe_renderer::draw_atmosphere_(WGPURenderPassEncoder pass, const glm::dma
 
   wgpuRenderPassEncoderSetPipeline(pass, m_atm_pipeline);
   wgpuRenderPassEncoderSetBindGroup(pass, 0, m_atm_bind_group, 0, nullptr);
+  wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+}
+
+void Globe_renderer::release_cloud_bind_group_()
+{
+  if (!m_cloud_bind_group)
+    return;
+  wgpuBindGroupRelease(m_cloud_bind_group);
+  m_cloud_bind_group = nullptr;
+}
+
+bool Globe_renderer::rebuild_cloud_bind_group_()
+{
+  release_cloud_bind_group_();
+  if (!m_cloud_bind_group_layout || !m_cloud_uniform_buffer || !m_cloud_noise_samp || !m_cloud_noise_view ||
+      !m_depth_sample_view)
+    return false;
+
+  WGPUBindGroupEntry bg_entries[4] = {};
+  bg_entries[0].binding            = 0;
+  bg_entries[0].buffer             = m_cloud_uniform_buffer;
+  bg_entries[0].size               = sizeof(Cloud_uniforms);
+  bg_entries[1].binding            = 1;
+  bg_entries[1].sampler            = m_cloud_noise_samp;
+  bg_entries[2].binding            = 2;
+  bg_entries[2].textureView        = m_cloud_noise_view;
+  bg_entries[3].binding            = 3;
+  bg_entries[3].textureView        = m_depth_sample_view;
+
+  WGPUBindGroupDescriptor bg_desc = {};
+  bg_desc.layout                  = m_cloud_bind_group_layout;
+  bg_desc.entryCount              = 4;
+  bg_desc.entries                 = bg_entries;
+  m_cloud_bind_group              = wgpuDeviceCreateBindGroup(m_device, &bg_desc);
+  return m_cloud_bind_group != nullptr;
+}
+
+bool Globe_renderer::create_cloud_pipeline_(std::string& error)
+{
+  WGPUShaderModule shader = create_shader_module_(m_device, c_cloud_shader_wgsl);
+  if (!shader)
+  {
+    error = "Failed to create cloud shader";
+    return false;
+  }
+
+  WGPUSamplerDescriptor samp_desc = {};
+  samp_desc.addressModeU          = WGPUAddressMode_Repeat;
+  samp_desc.addressModeV          = WGPUAddressMode_Repeat;
+  samp_desc.addressModeW          = WGPUAddressMode_Repeat;
+  samp_desc.magFilter             = WGPUFilterMode_Linear;
+  samp_desc.minFilter             = WGPUFilterMode_Linear;
+  samp_desc.mipmapFilter          = WGPUMipmapFilterMode_Nearest;
+  samp_desc.maxAnisotropy         = 1;
+  m_cloud_noise_samp              = wgpuDeviceCreateSampler(m_device, &samp_desc);
+
+  m_cloud_noise_tex = create_cloud_noise_texture_(m_device, m_queue);
+  if (m_cloud_noise_tex)
+    m_cloud_noise_view = wgpuTextureCreateView(m_cloud_noise_tex, nullptr);
+
+  WGPUBufferDescriptor ubo_desc = {};
+  ubo_desc.usage                = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
+  ubo_desc.size                 = sizeof(Cloud_uniforms);
+  m_cloud_uniform_buffer        = wgpuDeviceCreateBuffer(m_device, &ubo_desc);
+
+  WGPUBindGroupLayoutEntry entries[4] = {};
+  entries[0].binding                  = 0;
+  entries[0].visibility               = WGPUShaderStage_Vertex | WGPUShaderStage_Fragment;
+  entries[0].buffer.type              = WGPUBufferBindingType_Uniform;
+  entries[0].buffer.minBindingSize    = sizeof(Cloud_uniforms);
+  entries[1].binding                  = 1;
+  entries[1].visibility               = WGPUShaderStage_Fragment;
+  entries[1].sampler.type             = WGPUSamplerBindingType_Filtering;
+  entries[2].binding                  = 2;
+  entries[2].visibility               = WGPUShaderStage_Fragment;
+  entries[2].texture.sampleType       = WGPUTextureSampleType_Float;
+  entries[2].texture.viewDimension    = WGPUTextureViewDimension_2D;
+  entries[3].binding                  = 3;
+  entries[3].visibility               = WGPUShaderStage_Fragment;
+  entries[3].texture.sampleType       = WGPUTextureSampleType_Depth;
+  entries[3].texture.viewDimension    = WGPUTextureViewDimension_2D;
+
+  WGPUBindGroupLayoutDescriptor bgl_desc = {};
+  bgl_desc.entryCount                    = 4;
+  bgl_desc.entries                       = entries;
+  m_cloud_bind_group_layout              = wgpuDeviceCreateBindGroupLayout(m_device, &bgl_desc);
+
+  WGPUPipelineLayoutDescriptor pll_desc = {};
+  pll_desc.bindGroupLayoutCount         = 1;
+  pll_desc.bindGroupLayouts             = &m_cloud_bind_group_layout;
+  WGPUPipelineLayout pipeline_layout    = wgpuDeviceCreatePipelineLayout(m_device, &pll_desc);
+
+  WGPUBlendComponent blend_color = {};
+  blend_color.operation          = WGPUBlendOperation_Add;
+  blend_color.srcFactor          = WGPUBlendFactor_One;
+  blend_color.dstFactor          = WGPUBlendFactor_OneMinusSrcAlpha;
+
+  WGPUBlendComponent blend_alpha = {};
+  blend_alpha.operation          = WGPUBlendOperation_Add;
+  blend_alpha.srcFactor          = WGPUBlendFactor_One;
+  blend_alpha.dstFactor          = WGPUBlendFactor_OneMinusSrcAlpha;
+
+  WGPUBlendState blend = {};
+  blend.color          = blend_color;
+  blend.alpha          = blend_alpha;
+
+  WGPUColorTargetState color_target = {};
+  color_target.format               = m_surface_format;
+  color_target.blend                = &blend;
+  color_target.writeMask            = WGPUColorWriteMask_All;
+
+  WGPUFragmentState fragment = {};
+  fragment.module            = shader;
+  fragment.entryPoint        = {"fs_main", WGPU_STRLEN};
+  fragment.targetCount       = 1;
+  fragment.targets           = &color_target;
+
+  WGPURenderPipelineDescriptor pipeline_desc = {};
+  pipeline_desc.layout                       = pipeline_layout;
+  pipeline_desc.vertex.module                = shader;
+  pipeline_desc.vertex.entryPoint            = {"vs_main", WGPU_STRLEN};
+  pipeline_desc.vertex.bufferCount           = 0;
+  pipeline_desc.fragment                     = &fragment;
+  pipeline_desc.primitive.topology           = WGPUPrimitiveTopology_TriangleList;
+  pipeline_desc.primitive.frontFace          = WGPUFrontFace_CCW;
+  pipeline_desc.primitive.cullMode           = WGPUCullMode_None;
+  pipeline_desc.multisample.count            = 1;
+  pipeline_desc.multisample.mask             = ~0u;
+
+  m_cloud_pipeline = wgpuDeviceCreateRenderPipeline(m_device, &pipeline_desc);
+
+  wgpuPipelineLayoutRelease(pipeline_layout);
+  wgpuShaderModuleRelease(shader);
+
+  if (!m_cloud_pipeline || !m_cloud_uniform_buffer || !m_cloud_bind_group_layout || !m_cloud_noise_samp ||
+      !m_cloud_noise_tex || !m_cloud_noise_view)
+  {
+    error = "Failed to create cloud pipeline";
+    return false;
+  }
+  return true;
+}
+
+void Globe_renderer::draw_clouds(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect, double time)
+{
+  if (!m_clouds_enabled || !m_cloud_pipeline || !m_cloud_uniform_buffer || !pass)
+    return;
+  if (!m_cloud_bind_group)
+    rebuild_cloud_bind_group_();
+  if (!m_cloud_bind_group)
+    return;
+
+  const glm::dvec3 eye    = cam.eye_ecef();
+  const glm::dvec3 target = cam.target_ecef();
+  const glm::dvec3 up     = cam.up_ecef();
+  const glm::dmat4 view   = glm::lookAt(glm::dvec3(0.0), target - eye, up);
+  const glm::dmat4 proj   = active_projection_(cam, aspect);
+  const glm::dmat4 inv_vp = glm::inverse(proj * view);
+  const glm::dvec3 sun    = sun_dir_ecef_(m_sun_offset_deg, eye);
+  const glm::dvec3 planet = -eye;
+  const double     rp     = geo::c_earth_radius;
+  const double     r_in   = rp + static_cast<double>(m_cloud_base_m);
+  const double     r_out  = rp + static_cast<double>(m_cloud_top_m);
+
+  Cloud_uniforms u{};
+  fill_mvp_(u.inv_vp, inv_vp);
+  u.planet_rte[0] = static_cast<float>(planet.x);
+  u.planet_rte[1] = static_cast<float>(planet.y);
+  u.planet_rte[2] = static_cast<float>(planet.z);
+  u.planet_rte[3] = static_cast<float>(rp);
+  u.sun_dir[0]    = static_cast<float>(sun.x);
+  u.sun_dir[1]    = static_cast<float>(sun.y);
+  u.sun_dir[2]    = static_cast<float>(sun.z);
+  u.sun_dir[3]    = 0.0f;
+  u.shell[0]      = static_cast<float>(r_in);
+  u.shell[1]      = static_cast<float>(r_out);
+  u.shell[2]      = 0.0f;
+  u.shell[3]      = 0.0f;
+  u.density[0]    = m_cloud_coverage;
+  u.density[1]    = m_cloud_density;
+  u.density[2]    = 0.00022f;
+  u.density[3]    = 0.00045f;
+  u.phase[0]      = 0.35f;
+  u.phase[1]      = 0.2f;
+  u.phase[2]      = 0.85f;
+  u.phase[3]      = 0.45f;
+  u.params[0]     = static_cast<float>(m_cloud_view_steps);
+  u.params[1]     = static_cast<float>(m_cloud_light_steps);
+  u.params[2]     = 0.12f;
+  u.params[3]     = static_cast<float>(time);
+  u.wind[0]       = m_cloud_wind * 0.008f;
+  u.wind[1]       = 0.0f;
+  u.wind[2]       = m_cloud_scale;
+  u.wind[3]       = 0.0f;
+  wgpuQueueWriteBuffer(m_queue, m_cloud_uniform_buffer, 0, &u, sizeof(u));
+
+  wgpuRenderPassEncoderSetPipeline(pass, m_cloud_pipeline);
+  wgpuRenderPassEncoderSetBindGroup(pass, 0, m_cloud_bind_group, 0, nullptr);
   wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
 }
 
