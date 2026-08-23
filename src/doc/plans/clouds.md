@@ -1,6 +1,6 @@
 # Plan: Planetary volumetric clouds
 
-First-pass cloud *deck* for the ECEF globe. **Shipped and usable; look is patchy stratus, not a weather system.** Current draw/UI notes: [globe_renderer.md](../globe_renderer.md). This file is the plan (why, what landed, what to do next).
+First-pass cloud *deck* for the ECEF globe. **Shipped and usable; look is patchy stratus, not a weather system.** Current draw/UI notes: [clouds.md](../clouds.md). This file is the plan (why, what landed, what to do next).
 
 ## Goal
 
@@ -32,7 +32,7 @@ Shader (`c_cloud_shader_wgsl` in `globe_renderer.cpp`):
 - Lighting: beer-lambert in-scatter `(T - T_next) * light * phase` (not `density * step_m`, which blows out to opaque white from orbit).
 - Occlusion: `textureLoad` depth; clear depth (`>= 0.999`) means no terrain hit. Sun march returns the darkness floor if the planet occludes the sun.
 
-ImGui (**flightsim**): **Clouds** (default off), base/top km, coverage threshold, density, view/light steps, wind, scale. Knobs: `set_clouds_enabled` and the `set_cloud_*` setters.
+ImGui (**clouds** pane, **View**): **Clouds** (default off), base/top km, coverage, density, view/light steps, wind, scale. Knobs: `set_clouds_enabled` and the `set_cloud_*` setters.
 
 Sun direction is the existing **Sun offset**.
 
@@ -43,7 +43,7 @@ Sun direction is the existing **Sun offset**.
 | Constants / API        | `src/globe_renderer.h`                              |
 | WGSL + pipeline + draw | `src/globe_renderer.cpp` (`create_cloud_pipeline_`) |
 | Two-pass host          | `src/main.cpp`                                      |
-| Current-behavior note  | [globe_renderer.md](../globe_renderer.md)           |
+| Current-behavior note  | [clouds.md](../clouds.md)                           |
 
 ## Known gaps
 
@@ -63,5 +63,4 @@ Sun direction is the existing **Sun offset**.
 
 ## References
 
-- Lague, Coding Adventure: Clouds.
-- Hillaire, Physically Based Sky, Atmosphere and Clouds (beyond this first pass).
+See [clouds.md](../clouds.md#credits).

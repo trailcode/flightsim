@@ -27,7 +27,7 @@ Per frame:
 
 1. Poll GLFW; acquire surface texture; ImGui NewFrame.
 2. If ImGui does not want the mouse and a camera path is not replaying: drive camera (LMB pan/arcball, RMB tilt/spin, scroll/MMB zoom). Pan, tilt, and zoom pick elevated tile meshes at gesture start (sea-level sphere fallback). A yellow 7px Phong sphere marks the grab while RMB tilt or MMB zoom dragging. **Arrow keys pan** (on by default) maps Up/Down/Left/Right to `orbit_about_origin` (Earth-center; no screen pick). Arrows are ignored while typing or a popup is open. **Z** / **X** call `roll_about_radial` (Earth-center -> eye). Keyboard pan uses smoothed `1/FPS`, `camera.range()` (1.0 at 1000 km, clamped), and **Keyboard speed** (default 0.65; **Shift** halves it). Z/X roll uses the same FPS and speed, not altitude (90 deg/s at speed 1.0).
-3. ImGui **flightsim** (basemap, LoD / elevation / sun / sky / atmosphere / clouds / debug; **View** toggles visibility). **camera** (eye lat/lon, alt/tilt, near/far, **Arrow keys pan**, **Keyboard speed**, path **Record** / **Replay** / **Save** / **Load** / **Load tiles**). **Stats** (FPS, zoom, tiles drawn/cull, GPU mesh res). **cache** (RAM working set, Rasters/Elevation hit-miss, **Total**, **Hide RAM**, **Clear hits**, **Disk cache**, **Disk cache size**, workers, **GPU uploads / frame**, Clear tiles; knobs persist). Attribution stays on **flightsim**.
+3. ImGui **flightsim** (basemap, LoD / elevation / sun / sky / atmosphere / debug; **View** toggles visibility). **clouds** (shell on/off, base/top, coverage, density, steps, wind, scale). **camera** (eye lat/lon, alt/tilt, near/far, **Arrow keys pan**, **Keyboard speed**, path **Record** / **Replay** / **Save** / **Load** / **Load tiles**). **Stats** (FPS, zoom, tiles drawn/cull, GPU mesh res). **cache** (RAM working set, Rasters/Elevation hit-miss, **Total**, **Hide RAM**, **Clear hits**, **Disk cache**, **Disk cache size**, workers, **GPU uploads / frame**, Clear tiles; knobs persist). Attribution stays on **flightsim**.
 4. Camera path tick (sample while recording, or interpolate pose while replaying) then `renderer.update(camera)`.
 5. Begin color+depth pass -> `renderer.draw`. If **Clouds**: end pass, `draw_clouds` (load color, sample depth), then ImGui in a load pass; else ImGui in the first pass. Submit; `wgpuSurfacePresent` on native only.
 
@@ -43,6 +43,7 @@ Per frame:
 - [camera_path.md](camera_path.md) -- record / replay
 - [tile_manifest.md](tile_manifest.md) -- replay tile URL log / **Load tiles**
 - [globe_renderer.md](globe_renderer.md) -- update/draw
-- [plans/clouds.md](plans/clouds.md) -- cloud shell pass split
+- [clouds.md](clouds.md) -- cloud shell, **clouds** pane, credits
+- [plans/clouds.md](plans/clouds.md) -- cloud shell next pass
 - [prefs_cache.md](prefs_cache.md) -- cache pane persist
 - [basemap_config.md](basemap_config.md) -- catalog load

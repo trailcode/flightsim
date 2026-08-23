@@ -305,6 +305,7 @@ int main(int argc, char** argv)
   bool   show_camera       = true;
   bool   show_stats        = true;
   bool   show_cache        = true;
+  bool   show_clouds       = true;
   bool   hide_ram          = true;
   bool   arrow_keys_pan    = true;
   float  keyboard_speed    = 0.65f;
@@ -418,6 +419,7 @@ int main(int argc, char** argv)
         ImGui::MenuItem("camera", nullptr, &show_camera);
         ImGui::MenuItem("Stats", nullptr, &show_stats);
         ImGui::MenuItem("cache", nullptr, &show_cache);
+        ImGui::MenuItem("clouds", nullptr, &show_clouds);
         ImGui::Separator();
         ImGui::MenuItem("ImGui Demo", nullptr, &show_demo);
         ImGui::EndMenu();
@@ -709,53 +711,6 @@ int main(int argc, char** argv)
 
         ImGui::Text("%s Karman shell",
                     globe::Globe_renderer::camera_inside_atmosphere(camera.range()) ? "Inside" : "Outside");
-
-        bool clouds = renderer.clouds_enabled();
-        if (ImGui::Checkbox("Clouds", &clouds))
-          renderer.set_clouds_enabled(clouds);
-        if (ImGui::IsItemHovered())
-          ImGui::SetTooltip(
-              "Raymarched cloud shell (default 1-8 km). Beer-Lambert lighting, 2D coverage noise. Off by default "
-              "(GPU cost).");
-
-        if (!clouds)
-          ImGui::BeginDisabled();
-        {
-          float base_km = renderer.cloud_base_m() * 0.001f;
-          float top_km  = renderer.cloud_top_m() * 0.001f;
-          if (ImGui::SliderFloat("Cloud base", &base_km, 0.2f, 20.0f, "%.1f km"))
-            renderer.set_cloud_base_m(base_km * 1000.0f);
-          if (ImGui::SliderFloat("Cloud top", &top_km, 0.4f, 25.0f, "%.1f km"))
-            renderer.set_cloud_top_m(top_km * 1000.0f);
-
-          float cover = renderer.cloud_coverage();
-          if (ImGui::SliderFloat("Cloud coverage", &cover, 0.0f, 0.95f, "%.2f"))
-            renderer.set_cloud_coverage(cover);
-          if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("Density threshold. Lower = more overcast.");
-
-          float dens = renderer.cloud_density();
-          if (ImGui::SliderFloat("Cloud density", &dens, 0.0f, 4.0f, "%.2f"))
-            renderer.set_cloud_density(dens);
-
-          int vsteps = renderer.cloud_view_steps();
-          if (ImGui::SliderInt("Cloud view steps", &vsteps, 4, globe::c_cloud_max_view_steps))
-            renderer.set_cloud_view_steps(vsteps);
-          int lsteps = renderer.cloud_light_steps();
-          if (ImGui::SliderInt("Cloud light steps", &lsteps, 1, globe::c_cloud_max_light_steps))
-            renderer.set_cloud_light_steps(lsteps);
-
-          float wind = renderer.cloud_wind();
-          if (ImGui::SliderFloat("Cloud wind", &wind, 0.0f, 2.0f, "%.2f"))
-            renderer.set_cloud_wind(wind);
-          float scale = renderer.cloud_scale();
-          if (ImGui::SliderFloat("Cloud scale", &scale, 1.0f, 32.0f, "%.1f"))
-            renderer.set_cloud_scale(scale);
-          if (ImGui::IsItemHovered())
-            ImGui::SetTooltip("How many times the coverage texture wraps around the equator.");
-        }
-        if (!clouds)
-          ImGui::EndDisabled();
       }
 
       ImGui::Separator();
@@ -803,6 +758,66 @@ int main(int argc, char** argv)
                               "servers may 403-block this basemap here. Try another basemap in a browser.");
 #endif
       }
+      ImGui::End();
+    }
+
+    if (show_clouds)
+    {
+      ImGui::SetNextWindowSize(ImVec2(340, 420), ImGuiCond_FirstUseEver);
+      ImGui::Begin("clouds", &show_clouds);
+
+      bool clouds = renderer.clouds_enabled();
+      if (ImGui::Checkbox("Clouds", &clouds))
+        renderer.set_clouds_enabled(clouds);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip(
+            "Raymarched spherical shell (default 1-8 km). Beer-Lambert lighting, 2D coverage noise. Off by default "
+            "(GPU cost).");
+
+      if (!clouds)
+        ImGui::BeginDisabled();
+
+      float base_km = renderer.cloud_base_m() * 0.001f;
+      float top_km  = renderer.cloud_top_m() * 0.001f;
+      if (ImGui::SliderFloat("Base", &base_km, 0.2f, 20.0f, "%.1f km"))
+        renderer.set_cloud_base_m(base_km * 1000.0f);
+      if (ImGui::SliderFloat("Top", &top_km, 0.4f, 25.0f, "%.1f km"))
+        renderer.set_cloud_top_m(top_km * 1000.0f);
+
+      float cover = renderer.cloud_coverage();
+      if (ImGui::SliderFloat("Coverage", &cover, 0.0f, 0.95f, "%.2f"))
+        renderer.set_cloud_coverage(cover);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Density threshold. Lower = more overcast.");
+
+      float dens = renderer.cloud_density();
+      if (ImGui::SliderFloat("Density", &dens, 0.0f, 4.0f, "%.2f"))
+        renderer.set_cloud_density(dens);
+
+      int vsteps = renderer.cloud_view_steps();
+      if (ImGui::SliderInt("View steps", &vsteps, 4, globe::c_cloud_max_view_steps))
+        renderer.set_cloud_view_steps(vsteps);
+      int lsteps = renderer.cloud_light_steps();
+      if (ImGui::SliderInt("Light steps", &lsteps, 1, globe::c_cloud_max_light_steps))
+        renderer.set_cloud_light_steps(lsteps);
+
+      float wind = renderer.cloud_wind();
+      if (ImGui::SliderFloat("Wind", &wind, 0.0f, 2.0f, "%.2f"))
+        renderer.set_cloud_wind(wind);
+      float scale = renderer.cloud_scale();
+      if (ImGui::SliderFloat("Scale", &scale, 1.0f, 32.0f, "%.1f"))
+        renderer.set_cloud_scale(scale);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("How many times the coverage texture wraps around the equator.");
+
+      if (!clouds)
+        ImGui::EndDisabled();
+
+      ImGui::Separator();
+      ImGui::TextWrapped(
+          "Credits: Henyey & Greenstein (phase); Andrew Schneider / Guerrilla (Nubis, Horizon Zero Dawn); "
+          "Sebastien Hillaire (Frostbite sky/clouds); Sebastian Lague (Coding Adventure: Clouds). "
+          "Spherical shell, not a Unity AABB. See src/doc/clouds.md.");
       ImGui::End();
     }
 

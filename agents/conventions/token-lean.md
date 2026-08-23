@@ -42,6 +42,7 @@ Module notes live under `src/doc/` (IDE folder `src\doc`; see root `CMakeLists.t
 | [src/doc/camera_path.md](../../src/doc/camera_path.md)         | `src/camera_path.*`                                                |
 | [src/doc/geo.md](../../src/doc/geo.md)                         | `src/constants.h`, `ecef.h`, `web_mercator.h`                      |
 | [src/doc/globe_renderer.md](../../src/doc/globe_renderer.md)   | `src/globe_renderer.*`                                             |
+| [src/doc/clouds.md](../../src/doc/clouds.md)                   | Cloud shell / `draw_clouds` / **clouds** pane                      |
 | [src/doc/tile_selector.md](../../src/doc/tile_selector.md)     | `src/tile_selector.*`                                              |
 | [src/doc/tile_obb.md](../../src/doc/tile_obb.md)               | `src/tile_obb.*`                                                   |
 | [src/doc/basemap_config.md](../../src/doc/basemap_config.md)   | `src/basemap_config.*`, `data/basemaps.json`                       |

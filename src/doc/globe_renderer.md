@@ -70,7 +70,7 @@ Cache pane knobs (**Total**, **Hide RAM**, **Disk cache**, **Disk cache size**, 
 
 **Atmosphere** (default on): raymarched Karman shell (WGS84 mean radius + 100 km). Same idea as O'Neil (GPU Gems 2): camera inside the shell gets a scattering sky; camera outside gets the blue limb on rays that miss the planet. Density is `exp(-h / 8.5 km)`. The sun-offset light also shadows the night side. A mesh halo is not used -- from orbit the 100 km shell is thinner than a coarse sphere's facets.
 
-**Clouds** (default off): raymarched spherical shell between **Cloud base** and **Cloud top** (default 1-8 km). Coverage is a wrapping 256^2 R8 noise generated at init (lon/lat UV, pole pinch; default **Cloud scale** 16). Lighting is beer-lambert in-scatter `(T - T_next) * light * phase` with a nested sun march and dual Henyey-Greenstein (Clouds-URP / Lague, not a local AABB). Terrain occlusion uses the sampled depth buffer; sky pixels (clear depth) march the full shell slab. Composites on top of the Karman atmosphere, not inside its integral. Default 16 view x 4 light steps (GPU-heavy; keep off or lower steps on WASM).
+**Clouds** (default off): see [clouds.md](clouds.md) (shell, lighting, **clouds** pane, credits). GPU-heavy; keep off or lower steps on WASM.
 
 Credit: NASA/GSFC SVS; Gaia DR2 ESA/Gaia/DPAC. Source: https://svs.gsfc.nasa.gov/4851/
 
@@ -81,5 +81,6 @@ Tile OBBs start as sea-level footprints with ENU-Z padded by a height range (dec
 - [tile_selector.md](tile_selector.md), [tile_obb.md](tile_obb.md)
 - [tile_cache.md](tile_cache.md), [tile_manifest.md](tile_manifest.md), [decoder_imagery.md](decoder_imagery.md), [mesh_terrain.md](mesh_terrain.md), [lerc_decoder.md](lerc_decoder.md)
 - [main.md](main.md)
+- Clouds (current behavior, credits): [clouds.md](clouds.md)
 - Future atmosphere work: [plans/atmosphere.md](plans/atmosphere.md)
-- Cloud shell (first pass / next): [plans/clouds.md](plans/clouds.md)
+- Cloud shell next pass: [plans/clouds.md](plans/clouds.md)
