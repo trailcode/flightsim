@@ -27,20 +27,24 @@ namespace
 EM_JS(void, flightsim_store_get, (double id, const char* url, intptr_t store), {
   const u = UTF8ToString(url);
   (async function() {
-    try {
+    try
+    {
       const cache = await caches.open("flightsim-tiles");
-      const res = await cache.match(u);
-      if (!res) {
+      const res   = await   cache.match(u);
+      if (!res)
+      {
         Module._flightsim_store_get_done(store, id, 0);
         return;
       }
-      const buf = await res.arrayBuffer();
+      const buf   = await res.arrayBuffer();
       const bytes = new Uint8Array(buf);
       if (!Module.flightsimStore)
-        Module.flightsimStore = {results: {}};
+        Module.flightsimStore = {results : {}};
       Module.flightsimStore.results[id] = bytes;
       Module._flightsim_store_get_done(store, id, 1);
-    } catch (err) {
+    }
+    catch (err)
+    {
       Module._flightsim_store_get_done(store, id, 0);
     }
   })();
@@ -64,13 +68,16 @@ EM_JS(void, flightsim_store_result_copy_and_clear, (double id, uint8_t* dst), {
 });
 
 EM_JS(void, flightsim_store_put, (const char* url, const uint8_t* ptr, int n), {
-  const u = UTF8ToString(url);
+  const u    = UTF8ToString(url);
   const copy = HEAPU8.slice(ptr, ptr + n);
   (async function() {
-    try {
+    try
+    {
       const cache = await caches.open("flightsim-tiles");
-      await cache.put(u, new Response(copy, {status: 200, headers: {"Content-Type": "application/octet-stream"}}));
-    } catch (err) {
+      await cache.put(u, new Response(copy, {status : 200, headers : {"Content-Type" : "application/octet-stream"}}));
+    }
+    catch (err)
+    {
     }
   })();
 });
@@ -78,15 +85,16 @@ EM_JS(void, flightsim_store_put, (const char* url, const uint8_t* ptr, int n), {
 } // namespace
 
 #if defined(__EMSCRIPTEN__)
-extern "C" {
-EMSCRIPTEN_KEEPALIVE
-void flightsim_store_get_done(intptr_t store_ptr, double id_d, int hit)
+extern "C"
 {
-  auto* store = reinterpret_cast<Tile_store*>(store_ptr);
-  if (!store)
-    return;
-  store->on_get_done_(static_cast<std::uint64_t>(id_d), hit != 0);
-}
+  EMSCRIPTEN_KEEPALIVE
+  void flightsim_store_get_done(intptr_t store_ptr, double id_d, int hit)
+  {
+    auto* store = reinterpret_cast<Tile_store*>(store_ptr);
+    if (!store)
+      return;
+    store->on_get_done_(static_cast<std::uint64_t>(id_d), hit != 0);
+  }
 }
 #endif
 
@@ -95,15 +103,12 @@ Tile_store::Tile_store(std::string path)
 #if defined(__EMSCRIPTEN__)
   (void)path;
 #else
-  m_path = std::move(path);
+  m_path   = std::move(path);
   m_thread = std::thread([this]() { worker_main_(); });
 #endif
 }
 
-Tile_store::~Tile_store()
-{
-  shutdown();
-}
+Tile_store::~Tile_store() { shutdown(); }
 
 void Tile_store::shutdown()
 {
@@ -144,10 +149,7 @@ void Tile_store::set_max_bytes(std::uint64_t n)
 #endif
 }
 
-std::uint64_t Tile_store::max_bytes() const
-{
-  return m_max_bytes.load(std::memory_order_relaxed);
-}
+std::uint64_t Tile_store::max_bytes() const { return m_max_bytes.load(std::memory_order_relaxed); }
 
 std::uint64_t Tile_store::get(const std::string& url, Tile_store_callback callback)
 {
@@ -327,8 +329,8 @@ namespace
 {
 std::string default_store_path_()
 {
-  wchar_t appdata[MAX_PATH]{};
-  const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
+  wchar_t               appdata[MAX_PATH]{};
+  const DWORD           n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
   std::filesystem::path dir;
   if (n == 0 || n >= MAX_PATH)
     dir = std::filesystem::temp_directory_path() / "flightsim";
@@ -344,8 +346,8 @@ std::string default_store_path_()
 void sqlite_refresh_stats_(sqlite3* db, std::uint64_t& bytes, int& entries)
 {
   sqlite3_stmt* stmt = nullptr;
-  bytes   = 0;
-  entries = 0;
+  bytes              = 0;
+  entries            = 0;
   if (sqlite3_prepare_v2(db, "SELECT COALESCE(SUM(nbytes),0), COUNT(*) FROM tiles;", -1, &stmt, nullptr) != SQLITE_OK)
     return;
   if (sqlite3_step(stmt) == SQLITE_ROW)
@@ -483,14 +485,13 @@ bool sqlite_conn_open_(const std::string& path, Sqlite_conn& c)
                nullptr, nullptr, nullptr);
   sqlite3_exec(c.db, "CREATE INDEX IF NOT EXISTS tiles_lru ON tiles(last_used);", nullptr, nullptr, nullptr);
 
-  const int rc_get = sqlite3_prepare_v2(c.db, "SELECT body FROM tiles WHERE url=?1;", -1, &c.get, nullptr);
-  const int rc_del =
-      sqlite3_prepare_v2(c.db, "DELETE FROM tiles WHERE url=?1 RETURNING nbytes;", -1, &c.del, nullptr);
+  const int rc_get   = sqlite3_prepare_v2(c.db, "SELECT body FROM tiles WHERE url=?1;", -1, &c.get, nullptr);
+  const int rc_del   = sqlite3_prepare_v2(c.db, "DELETE FROM tiles WHERE url=?1 RETURNING nbytes;", -1, &c.del, nullptr);
   const int rc_evict = sqlite3_prepare_v2(
       c.db, "DELETE FROM tiles WHERE url=(SELECT url FROM tiles ORDER BY last_used ASC LIMIT 1) RETURNING nbytes;", -1,
       &c.evict, nullptr);
-  const int rc_ins = sqlite3_prepare_v2(
-      c.db, "INSERT INTO tiles(url, body, last_used, nbytes) VALUES(?1,?2,?3,?4);", -1, &c.insert, nullptr);
+  const int rc_ins =
+      sqlite3_prepare_v2(c.db, "INSERT INTO tiles(url, body, last_used, nbytes) VALUES(?1,?2,?3,?4);", -1, &c.insert, nullptr);
   if (rc_get != SQLITE_OK || rc_del != SQLITE_OK || rc_evict != SQLITE_OK || rc_ins != SQLITE_OK)
   {
     sqlite_conn_close_(c);
@@ -557,7 +558,7 @@ void Tile_store::worker_main_()
       }
       if (!m_gets.empty())
       {
-        get    = std::move(m_gets.front());
+        get = std::move(m_gets.front());
         m_gets.pop_front();
         do_get = true;
         for (auto it = m_puts.begin(); it != m_puts.end();)
@@ -574,7 +575,7 @@ void Tile_store::worker_main_()
       }
       else if (!m_puts.empty())
       {
-        put    = std::move(m_puts.front());
+        put = std::move(m_puts.front());
         m_puts.pop_front();
         do_put = true;
       }

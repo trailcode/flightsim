@@ -24,12 +24,12 @@ struct Json_value
     Object
   };
 
-  Type                                             type = Type::Null;
-  bool                                              b    = false;
-  double                                            num  = 0.0;
-  std::string                                       str;
-  std::vector<Json_value>                           arr;
-  std::vector<std::pair<std::string, Json_value>>   obj;
+  Type                                            type = Type::Null;
+  bool                                            b    = false;
+  double                                          num  = 0.0;
+  std::string                                     str;
+  std::vector<Json_value>                         arr;
+  std::vector<std::pair<std::string, Json_value>> obj;
 
   const Json_value* find(const std::string& key) const
   {
@@ -44,7 +44,7 @@ class Json_parser
 {
  public:
   explicit Json_parser(const std::string& text)
-    : m_text(text)
+      : m_text(text)
   {
   }
 
@@ -82,13 +82,19 @@ class Json_parser
     }
     switch (m_text[m_pos])
     {
-    case '{': return parse_object_(out, error);
-    case '[': return parse_array_(out, error);
-    case '"': return parse_string_(out, error);
+    case '{':
+      return parse_object_(out, error);
+    case '[':
+      return parse_array_(out, error);
+    case '"':
+      return parse_string_(out, error);
     case 't':
-    case 'f': return parse_bool_(out, error);
-    case 'n': return parse_null_(out, error);
-    default: return parse_number_(out, error);
+    case 'f':
+      return parse_bool_(out, error);
+    case 'n':
+      return parse_null_(out, error);
+    default:
+      return parse_number_(out, error);
     }
   }
 
@@ -168,13 +174,27 @@ class Json_parser
       const char esc = m_text[m_pos++];
       switch (esc)
       {
-      case 'n': s += '\n'; break;
-      case 't': s += '\t'; break;
-      case 'r': s += '\r'; break;
-      case '"': s += '"'; break;
-      case '\\': s += '\\'; break;
-      case '/': s += '/'; break;
-      default: s += esc; break;
+      case 'n':
+        s += '\n';
+        break;
+      case 't':
+        s += '\t';
+        break;
+      case 'r':
+        s += '\r';
+        break;
+      case '"':
+        s += '"';
+        break;
+      case '\\':
+        s += '\\';
+        break;
+      case '/':
+        s += '/';
+        break;
+      default:
+        s += esc;
+        break;
       }
     }
     if (at_end_())
@@ -222,14 +242,13 @@ class Json_parser
 
   bool parse_number_(Json_value& out, std::string& error)
   {
-    out                      = {};
-    out.type                 = Json_value::Type::Number;
+    out                     = {};
+    out.type                = Json_value::Type::Number;
     const std::size_t start = m_pos;
     if (peek_() == '-')
       ++m_pos;
-    while (!at_end_() &&
-           (std::isdigit(static_cast<unsigned char>(m_text[m_pos])) || m_text[m_pos] == '.' || m_text[m_pos] == 'e' ||
-            m_text[m_pos] == 'E' || m_text[m_pos] == '+' || m_text[m_pos] == '-'))
+    while (!at_end_() && (std::isdigit(static_cast<unsigned char>(m_text[m_pos])) || m_text[m_pos] == '.' ||
+                          m_text[m_pos] == 'e' || m_text[m_pos] == 'E' || m_text[m_pos] == '+' || m_text[m_pos] == '-'))
       ++m_pos;
     if (m_pos == start)
     {
@@ -309,7 +328,7 @@ bool load_basemap_config(const std::string& path, std::vector<Basemap_def>& out,
 
 std::string expand_tile_url(const std::string& url_template, int z, int x, int y)
 {
-  std::string result = url_template;
+  std::string result      = url_template;
   auto        replace_all = [&](const std::string& token, const std::string& value)
   {
     std::size_t pos = 0;

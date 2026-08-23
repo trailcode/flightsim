@@ -40,7 +40,7 @@ class Camera_path
   // Advances playhead by dt_s. Returns false when the path ends (stays on last sample).
   bool tick_replay(double dt_s, Globe_camera& cam);
 
-  bool sample_at(double t, glm::dvec3& eye, glm::dvec3& target, glm::dvec3& up) const;
+  bool   sample_at(double t, glm::dvec3& eye, glm::dvec3& target, glm::dvec3& up) const;
   double duration_s() const;
   int    sample_count() const { return static_cast<int>(m_samples.size()); }
   double play_t() const { return m_play_t; }
@@ -55,11 +55,11 @@ class Camera_path
   void push_sample_(double t, const Globe_camera& cam);
 
   std::vector<Path_sample> m_samples;
-  double                   m_interval_s        = c_default_camera_path_interval_s;
-  bool                     m_recording         = false;
-  bool                     m_replaying         = false;
-  double                   m_record_origin_s   = 0.0;
-  double                   m_last_sample_s     = 0.0;
-  double                   m_play_t            = 0.0;
+  double                   m_interval_s      = c_default_camera_path_interval_s;
+  bool                     m_recording       = false;
+  bool                     m_replaying       = false;
+  double                   m_record_origin_s = 0.0;
+  double                   m_last_sample_s   = 0.0;
+  double                   m_play_t          = 0.0;
 };
 } // namespace camera

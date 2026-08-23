@@ -48,7 +48,7 @@ bool Tile_manifest::from_text(const std::string& text, std::string& error)
     return false;
   }
 
-  std::vector<std::string>     next;
+  std::vector<std::string>        next;
   std::unordered_set<std::string> seen;
   while (std::getline(is, line))
   {
@@ -75,8 +75,8 @@ std::string Tile_manifest::default_file_path() const
 #if defined(__EMSCRIPTEN__)
   return "/tmp/camera_path_tiles.txt";
 #else
-  wchar_t     appdata[MAX_PATH];
-  const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
+  wchar_t               appdata[MAX_PATH];
+  const DWORD           n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
   std::filesystem::path dir;
   if (n == 0 || n >= MAX_PATH)
     dir = std::filesystem::temp_directory_path() / "flightsim";

@@ -54,11 +54,11 @@ struct Pick_uniforms
 struct Sky_uniforms
 {
   float inv_vp[16];
-  float sun_dir[4];  // xyz ECEF, w = sun disk cosine
-  float radial[4];   // xyz = normalize(eye), w unused
-  float zenith[4];   // rgb, w = star amount
-  float horizon[4];  // rgb, w = sun bloom
-  float ground[4];   // rgb, w unused
+  float sun_dir[4]; // xyz ECEF, w = sun disk cosine
+  float radial[4];  // xyz = normalize(eye), w unused
+  float zenith[4];  // rgb, w = star amount
+  float horizon[4]; // rgb, w = sun bloom
+  float ground[4];  // rgb, w unused
 };
 
 struct Atm_uniforms
@@ -628,14 +628,14 @@ fn fs_main(in : VertexOutput) -> @location(0) vec4f {
 constexpr int c_obb_edge_pairs[24] = {0, 1, 2, 3, 4, 5, 6, 7, 0, 2, 1, 3, 4, 6, 5, 7, 0, 4, 1, 5, 2, 6, 3, 7};
 
 // Ghost Earth while Lock tile set is enabled (very transparent).
-constexpr float c_lock_earth_alpha     = 0.08f;
-constexpr float  c_pick_marker_alpha = 0.45f;
-constexpr float  c_pick_marker_r     = 0.95f;
-constexpr float  c_pick_marker_g     = 0.82f;
-constexpr float  c_pick_marker_b     = 0.12f;
-constexpr double c_pick_marker_px    = 7.0;
-constexpr int   c_earth_sphere_slices = 64;
-constexpr int   c_earth_sphere_stacks = 32;
+constexpr float  c_lock_earth_alpha    = 0.08f;
+constexpr float  c_pick_marker_alpha   = 0.45f;
+constexpr float  c_pick_marker_r       = 0.95f;
+constexpr float  c_pick_marker_g       = 0.82f;
+constexpr float  c_pick_marker_b       = 0.12f;
+constexpr double c_pick_marker_px      = 7.0;
+constexpr int    c_earth_sphere_slices = 64;
+constexpr int    c_earth_sphere_stacks = 32;
 
 void build_unit_sphere_mesh_(int slices, int stacks, std::vector<Obb_vertex>& verts, std::vector<std::uint32_t>& indices)
 {
@@ -649,8 +649,8 @@ void build_unit_sphere_mesh_(int slices, int stacks, std::vector<Obb_vertex>& ve
   verts.reserve(static_cast<std::size_t>((stacks + 1) * (slices + 1)));
   for (int i = 0; i <= stacks; ++i)
   {
-    const double v     = static_cast<double>(i) / static_cast<double>(stacks);
-    const double lat   = geo::c_pi * (0.5 - v); // +pi/2 .. -pi/2
+    const double v       = static_cast<double>(i) / static_cast<double>(stacks);
+    const double lat     = geo::c_pi * (0.5 - v); // +pi/2 .. -pi/2
     const double cos_lat = std::cos(lat);
     const double sin_lat = std::sin(lat);
     for (int j = 0; j <= slices; ++j)
@@ -686,9 +686,9 @@ void build_unit_sphere_mesh_(int slices, int stacks, std::vector<Obb_vertex>& ve
 
 WGPUShaderModule create_shader_module_(WGPUDevice device, const char* code)
 {
-  WGPUShaderSourceWGSL wgsl = {};
-  wgsl.chain.sType          = WGPUSType_ShaderSourceWGSL;
-  wgsl.code                 = {code, WGPU_STRLEN};
+  WGPUShaderSourceWGSL wgsl       = {};
+  wgsl.chain.sType                = WGPUSType_ShaderSourceWGSL;
+  wgsl.code                       = {code, WGPU_STRLEN};
   WGPUShaderModuleDescriptor desc = {};
   desc.nextInChain                = &wgsl.chain;
   return wgpuDeviceCreateShaderModule(device, &desc);
@@ -719,10 +719,7 @@ float hash_wrap_(int x, int y, int period)
   return static_cast<float>(h & 0x00FFFFFFu) / static_cast<float>(0x00FFFFFFu);
 }
 
-float fade01_(float t)
-{
-  return t * t * (3.0f - 2.0f * t);
-}
+float fade01_(float t) { return t * t * (3.0f - 2.0f * t); }
 
 float value_noise_(float x, float y, int period)
 {
@@ -772,8 +769,8 @@ void fill_cloud_noise_(std::vector<std::uint8_t>& out, int n)
   {
     for (int x = 0; x < n; ++x)
     {
-      const float uu = (static_cast<float>(x) + 0.5f) * inv;
-      const float vv = (static_cast<float>(y) + 0.5f) * inv;
+      const float uu     = (static_cast<float>(x) + 0.5f) * inv;
+      const float vv     = (static_cast<float>(y) + 0.5f) * inv;
       float       vn     = 0.0f;
       float       amp    = 0.5f;
       int         period = 4;
@@ -785,8 +782,8 @@ void fill_cloud_noise_(std::vector<std::uint8_t>& out, int n)
         freq *= 2.0f;
         period *= 2;
       }
-      const float w = worley_wrap_(uu, vv, 8);
-      const float c = std::clamp(vn * 0.55f + (1.0f - std::min(w, 1.0f)) * 0.45f, 0.0f, 1.0f);
+      const float w                            = worley_wrap_(uu, vv, 8);
+      const float c                            = std::clamp(vn * 0.55f + (1.0f - std::min(w, 1.0f)) * 0.45f, 0.0f, 1.0f);
       out[static_cast<std::size_t>(y * n + x)] = static_cast<std::uint8_t>(c * 255.0f + 0.5f);
     }
   }
@@ -808,13 +805,13 @@ WGPUTexture create_cloud_noise_texture_(WGPUDevice device, WGPUQueue queue)
   if (!tex)
     return nullptr;
 
-  WGPUTexelCopyTextureInfo dst = {};
-  dst.texture                  = tex;
-  dst.aspect                   = WGPUTextureAspect_All;
+  WGPUTexelCopyTextureInfo dst     = {};
+  dst.texture                      = tex;
+  dst.aspect                       = WGPUTextureAspect_All;
   WGPUTexelCopyBufferLayout layout = {};
   layout.bytesPerRow               = static_cast<std::uint32_t>(c_cloud_noise_n);
   layout.rowsPerImage              = static_cast<std::uint32_t>(c_cloud_noise_n);
-  WGPUExtent3D extent              = {static_cast<std::uint32_t>(c_cloud_noise_n), static_cast<std::uint32_t>(c_cloud_noise_n), 1};
+  WGPUExtent3D extent = {static_cast<std::uint32_t>(c_cloud_noise_n), static_cast<std::uint32_t>(c_cloud_noise_n), 1};
   wgpuQueueWriteTexture(queue, &dst, pixels.data(), pixels.size(), &layout, &extent);
   return tex;
 }
@@ -822,7 +819,7 @@ WGPUTexture create_cloud_noise_texture_(WGPUDevice device, WGPUQueue queue)
 // Offset 0: sun at the camera's ECEF longitude (lights the hemisphere you look at).
 glm::dvec3 sun_dir_ecef_(float offset_deg, const glm::dvec3& eye)
 {
-  const double xy = std::hypot(eye.x, eye.y);
+  const double xy     = std::hypot(eye.x, eye.y);
   double       cam_az = 0.0;
   if (xy < 1e-8)
     cam_az = 0.0;
@@ -923,7 +920,7 @@ bool load_starmap_faces_(tiles::Image_rgba faces[6])
 #endif
   for (const std::filesystem::path& dir : dirs)
   {
-    bool ok = true;
+    bool              ok = true;
     tiles::Image_rgba loaded[6];
     for (int i = 0; i < 6; ++i)
     {
@@ -955,11 +952,10 @@ bool load_starmap_faces_(tiles::Image_rgba faces[6])
   return false;
 }
 
-WGPUTexture create_starmap_cube_(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat format,
-                                 const tiles::Image_rgba faces[6])
+WGPUTexture create_starmap_cube_(WGPUDevice device, WGPUQueue queue, WGPUTextureFormat format, const tiles::Image_rgba faces[6])
 {
-  const std::uint32_t w = static_cast<std::uint32_t>(faces[0].width);
-  const std::uint32_t h = static_cast<std::uint32_t>(faces[0].height);
+  const std::uint32_t   w  = static_cast<std::uint32_t>(faces[0].width);
+  const std::uint32_t   h  = static_cast<std::uint32_t>(faces[0].height);
   WGPUTextureDescriptor td = {};
   td.usage                 = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
   td.dimension             = WGPUTextureDimension_2D;
@@ -973,16 +969,16 @@ WGPUTexture create_starmap_cube_(WGPUDevice device, WGPUQueue queue, WGPUTexture
 
   for (std::uint32_t layer = 0; layer < 6; ++layer)
   {
-    WGPUTexelCopyTextureInfo dst = {};
-    dst.texture                  = tex;
-    dst.aspect                   = WGPUTextureAspect_All;
-    dst.origin.z                 = layer;
+    WGPUTexelCopyTextureInfo dst     = {};
+    dst.texture                      = tex;
+    dst.aspect                       = WGPUTextureAspect_All;
+    dst.origin.z                     = layer;
     WGPUTexelCopyBufferLayout layout = {};
     layout.bytesPerRow               = w * 4;
     layout.rowsPerImage              = h;
     WGPUExtent3D extent              = {w, h, 1};
-    wgpuQueueWriteTexture(queue, &dst, faces[layer].rgba.data(),
-                          static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u, &layout, &extent);
+    wgpuQueueWriteTexture(queue, &dst, faces[layer].rgba.data(), static_cast<std::size_t>(w) * static_cast<std::size_t>(h) * 4u,
+                          &layout, &extent);
   }
   return tex;
 }
@@ -1023,10 +1019,9 @@ geo::Tile_id same_z_neighbor_(const geo::Tile_id& id, int dx, int dy)
   return geo::Tile_id{id.z, y, x};
 }
 
-void append_adjacent_visible_(const geo::Tile_id& id,
-                              const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& vis,
+void append_adjacent_visible_(const geo::Tile_id& id, const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& vis,
                               const std::unordered_map<geo::Tile_id, std::vector<geo::Tile_id>, geo::Tile_id_hash>& under,
-                              std::vector<geo::Tile_id>& out)
+                              std::vector<geo::Tile_id>&                                                            out)
 {
   static const int c_dx[8] = {1, -1, 0, 0, 1, 1, -1, -1};
   static const int c_dy[8] = {0, 0, -1, 1, -1, 1, -1, 1};
@@ -1070,8 +1065,8 @@ void append_adjacent_visible_(const geo::Tile_id& id,
 void collect_ready_descendants_(const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& selected_set,
                                 const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& unready_selected,
                                 const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& gpu_ready,
-                                std::vector<geo::Tile_id>& descendants,
-                                std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& covered_selected)
+                                std::vector<geo::Tile_id>&                                 descendants,
+                                std::unordered_set<geo::Tile_id, geo::Tile_id_hash>&       covered_selected)
 {
   std::vector<geo::Tile_id> cands;
   cands.reserve(gpu_ready.size());
@@ -1144,13 +1139,13 @@ void collect_ready_descendants_(const std::unordered_set<geo::Tile_id, geo::Tile
 }
 } // namespace
 
-std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>& selected,
+std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>&                           selected,
                                        const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& gpu_ready)
 {
   return gpu_draw_ids(selected, gpu_ready, gpu_ready);
 }
 
-std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>& selected,
+std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>&                           selected,
                                        const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& gpu_ready,
                                        const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& gpu_exact)
 {
@@ -1166,7 +1161,7 @@ std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>& selected
   std::vector<geo::Tile_id>                           descendants;
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> covered_by_desc;
   collect_ready_descendants_(selected_set, unready_selected, gpu_exact, descendants, covered_by_desc);
-  
+
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> fallback;
   for (const geo::Tile_id& id : selected)
   {
@@ -1274,15 +1269,9 @@ void Globe_renderer::set_max_gpu_uploads_per_frame(int n)
   m_max_gpu_uploads_per_frame = n;
 }
 
-void Globe_renderer::set_sky_theme_a(int theme)
-{
-  m_sky_theme_a = clamp_sky_theme_(theme);
-}
+void Globe_renderer::set_sky_theme_a(int theme) { m_sky_theme_a = clamp_sky_theme_(theme); }
 
-void Globe_renderer::set_sky_theme_b(int theme)
-{
-  m_sky_theme_b = clamp_sky_theme_(theme);
-}
+void Globe_renderer::set_sky_theme_b(int theme) { m_sky_theme_b = clamp_sky_theme_(theme); }
 
 void Globe_renderer::set_sky_blend(float t)
 {
@@ -1303,25 +1292,13 @@ const char* Globe_renderer::sky_theme_name(int theme)
     return c_names[theme];
 }
 
-float Globe_renderer::sky_space_factor(double alt_m)
-{
-  return sky_space_factor_(alt_m);
-}
+float Globe_renderer::sky_space_factor(double alt_m) { return sky_space_factor_(alt_m); }
 
-float Globe_renderer::sky_starmap_factor(double alt_m)
-{
-  return sky_space_factor_(alt_m);
-}
+float Globe_renderer::sky_starmap_factor(double alt_m) { return sky_space_factor_(alt_m); }
 
-bool Globe_renderer::camera_inside_atmosphere(double alt_m)
-{
-  return alt_m < c_karman_line_m;
-}
+bool Globe_renderer::camera_inside_atmosphere(double alt_m) { return alt_m < c_karman_line_m; }
 
-WGPUTextureFormat Globe_renderer::depth_attachment_format()
-{
-  return c_globe_depth_format;
-}
+WGPUTextureFormat Globe_renderer::depth_attachment_format() { return c_globe_depth_format; }
 
 void Globe_renderer::set_cloud_base_m(float m)
 {
@@ -1441,40 +1418,40 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
 
   if (!m_lock_tile_set)
   {
-    const float      aspect    = (m_viewport_h > 0) ? static_cast<float>(m_viewport_w) / static_cast<float>(m_viewport_h) : 1.0f;
+    const float      aspect = (m_viewport_h > 0) ? static_cast<float>(m_viewport_w) / static_cast<float>(m_viewport_h) : 1.0f;
     const glm::dmat4 view_proj = cam.projection_matrix(aspect) * cam.view_matrix();
 
     Tile_select_params params{};
-    params.cam            = &cam;
-    params.view_proj      = view_proj;
-    params.viewport_w     = m_viewport_w;
-    params.viewport_h     = m_viewport_h;
-    params.min_z          = m_min_z;
+    params.cam        = &cam;
+    params.view_proj  = view_proj;
+    params.viewport_w = m_viewport_w;
+    params.viewport_h = m_viewport_h;
+    params.min_z      = m_min_z;
     // Cap to the current basemap's native max zoom too: beyond that there is no coverage
     // (404 or Esri's no-data JPEG) and the cache falls back to ancestors.
     const tiles::Basemap_def* basemap = m_imagery.current_basemap();
     params.max_z                      = basemap ? std::min(m_max_z, basemap->max_z) : m_max_z;
-    params.maximum_sse    = 1.0; // 1 screen px per texel at lod_multiplier 1
-    params.lod_multiplier = static_cast<double>(m_lod_multiplier);
-    params.max_tiles      = 1024;
+    params.maximum_sse                = 1.0; // 1 screen px per texel at lod_multiplier 1
+    params.lod_multiplier             = static_cast<double>(m_lod_multiplier);
+    params.max_tiles                  = 1024;
 
     Tile_selector_stats sel_stats{};
-    m_visible                 = select_tiles(params, &sel_stats);
-    m_stats.lod_level_min     = sel_stats.selected_level_min;
-    m_stats.lod_level_max     = sel_stats.selected_level_max;
-    m_stats.tiles_visible     = static_cast<int>(m_visible.size());
-    m_stats.culled_horizon    = sel_stats.culled_horizon;
-    m_stats.culled_frustum    = sel_stats.culled_frustum;
+    m_visible              = select_tiles(params, &sel_stats);
+    m_stats.lod_level_min  = sel_stats.selected_level_min;
+    m_stats.lod_level_max  = sel_stats.selected_level_max;
+    m_stats.tiles_visible  = static_cast<int>(m_visible.size());
+    m_stats.culled_horizon = sel_stats.culled_horizon;
+    m_stats.culled_frustum = sel_stats.culled_frustum;
   }
   else
   {
     m_stats.tiles_visible = static_cast<int>(m_visible.size());
   }
 
-  int loading = 0;
-  int ready   = 0;
-  int mesh_lo = 99;
-  int mesh_hi = 0;
+  int                       loading = 0;
+  int                       ready   = 0;
+  int                       mesh_lo = 99;
+  int                       mesh_hi = 0;
   std::vector<geo::Tile_id> rebuild_missing;
   std::vector<geo::Tile_id> rebuild_upgrade;
 
@@ -1483,14 +1460,13 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
     tiles::Tile_key           img_key{tiles::Tile_layer::Imagery, id};
     tiles::Tile_render_source src = m_imagery.find_render_source(img_key);
 
-    tiles::Tile_key           elev_key{tiles::Tile_layer::Elevation,
-                             tiles::elevation_request_id(id, m_elevation_lod_multiplier)};
+    tiles::Tile_key elev_key{tiles::Tile_layer::Elevation, tiles::elevation_request_id(id, m_elevation_lod_multiplier)};
     tiles::Tile_render_source elev_src{};
     if (m_apply_elevation)
       elev_src = m_imagery.find_render_source(elev_key);
     const int want_mesh_res = tiles::elevation_mesh_res(id, elev_key.id);
-    mesh_lo                                 = std::min(mesh_lo, want_mesh_res);
-    mesh_hi                                 = std::max(mesh_hi, want_mesh_res);
+    mesh_lo                 = std::min(mesh_lo, want_mesh_res);
+    mesh_hi                 = std::max(mesh_hi, want_mesh_res);
 
     if (src.data && !src.is_fallback)
       ++ready;
@@ -1538,8 +1514,7 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
       need_rebuild = true;
     if (!need_rebuild && want_fb && !git->second.has_imagery)
       need_rebuild = true;
-    if (!need_rebuild && want_fb && !git->second.has_exact_imagery &&
-        git->second.imagery_source != src.source_id)
+    if (!need_rebuild && want_fb && !git->second.has_exact_imagery && git->second.imagery_source != src.source_id)
       need_rebuild = true;
 
     if (!m_apply_elevation)
@@ -1614,28 +1589,28 @@ void Globe_renderer::update(const camera::Globe_camera& cam)
   m_imagery.cancel_unneeded_downloads();
 
   const tiles::Tile_cache_stats cache = m_imagery.stats();
-  m_stats.cache_capacity        = cache.capacity;
-  m_stats.cache_entries         = cache.entries;
-  m_stats.cache_ready           = cache.ready;
-  m_stats.cache_loading         = cache.loading;
-  m_stats.cache_failed          = cache.failed;
-  m_stats.cache_ready_bytes     = cache.ready_bytes;
-  m_stats.store_bytes           = cache.store_bytes;
-  m_stats.store_entries         = cache.store_entries;
-  m_stats.cache_imagery         = cache.imagery;
-  m_stats.cache_elevation       = cache.elevation;
-  m_stats.cache_imagery_frame   = cache.imagery_frame;
-  m_stats.cache_elevation_frame = cache.elevation_frame;
-  m_stats.gpu_tiles             = static_cast<int>(m_gpu_tiles.size());
+  m_stats.cache_capacity              = cache.capacity;
+  m_stats.cache_entries               = cache.entries;
+  m_stats.cache_ready                 = cache.ready;
+  m_stats.cache_loading               = cache.loading;
+  m_stats.cache_failed                = cache.failed;
+  m_stats.cache_ready_bytes           = cache.ready_bytes;
+  m_stats.store_bytes                 = cache.store_bytes;
+  m_stats.store_entries               = cache.store_entries;
+  m_stats.cache_imagery               = cache.imagery;
+  m_stats.cache_elevation             = cache.elevation;
+  m_stats.cache_imagery_frame         = cache.imagery_frame;
+  m_stats.cache_elevation_frame       = cache.elevation_frame;
+  m_stats.gpu_tiles                   = static_cast<int>(m_gpu_tiles.size());
 }
 
 void Globe_renderer::prefetch_obb_elevation_atlas_(const camera::Globe_camera& cam)
 {
   m_obb_atlas_ids.clear();
-  const geo::Geodetic  g = geo::ecef_to_geodetic(cam.eye_ecef());
-  constexpr int        z = 8;
-  const geo::Tile_id   c = geo::lon_lat_to_tile(g.lon_rad, g.lat_rad, z);
-  const int            n = geo::tile_count_at_level(z);
+  const geo::Geodetic g = geo::ecef_to_geodetic(cam.eye_ecef());
+  constexpr int       z = 8;
+  const geo::Tile_id  c = geo::lon_lat_to_tile(g.lon_rad, g.lat_rad, z);
+  const int           n = geo::tile_count_at_level(z);
   for (int dy = -1; dy <= 1; ++dy)
   {
     const int y = c.y + dy;
@@ -1754,8 +1729,8 @@ void Globe_renderer::compute_near_far_(const camera::Globe_camera& cam)
   {
     // Nothing selected yet (e.g. first frame): fall back to the altitude heuristic.
     const double alt = cam.range();
-    m_near = std::max(0.05, std::min(alt * 0.02, alt * 0.25));
-    m_far  = std::max(m_near * 100.0, glm::length(eye) + geo::c_earth_radius * 2.0);
+    m_near           = std::max(0.05, std::min(alt * 0.02, alt * 0.25));
+    m_far            = std::max(m_near * 100.0, glm::length(eye) + geo::c_earth_radius * 2.0);
     return;
   }
 
@@ -1805,11 +1780,11 @@ void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera
     if (it == m_gpu_tiles.end() || !it->second.bind_group || !it->second.uniform_buffer || it->second.index_count == 0)
       continue;
 
-    Gpu_tile&        t      = it->second;
+    Gpu_tile&        t = it->second;
     const glm::dvec3 origin(t.origin_x, t.origin_y, t.origin_z);
-    const glm::dvec3 rte0   = origin - eye;
-    const glm::dmat4 model  = glm::translate(glm::dmat4(1.0), rte0);
-    const glm::dmat4 mvp    = proj * view * model;
+    const glm::dvec3 rte0  = origin - eye;
+    const glm::dmat4 model = glm::translate(glm::dmat4(1.0), rte0);
+    const glm::dmat4 mvp   = proj * view * model;
 
     Uniforms u{};
     fill_mvp_(u.mvp, mvp);
@@ -2369,8 +2344,8 @@ bool Globe_renderer::create_earth_sphere_pipeline_(std::string& error)
     return false;
   }
 
-  std::vector<Obb_vertex>     verts;
-  std::vector<std::uint32_t>  indices;
+  std::vector<Obb_vertex>    verts;
+  std::vector<std::uint32_t> indices;
   build_unit_sphere_mesh_(c_earth_sphere_slices, c_earth_sphere_stacks, verts, indices);
   m_earth_index_count = static_cast<std::uint32_t>(indices.size());
 
@@ -2496,14 +2471,14 @@ bool Globe_renderer::create_earth_sphere_pipeline_(std::string& error)
   pick_pll.bindGroupLayouts             = &m_pick_bind_group_layout;
   WGPUPipelineLayout pick_layout        = wgpuDeviceCreatePipelineLayout(m_device, &pick_pll);
 
-  depth.depthWriteEnabled = WGPUOptionalBool_False;
-  depth.depthCompare      = WGPUCompareFunction_Less;
-  fragment.module                            = pick_shader;
-  pipeline_desc.layout                       = pick_layout;
-  pipeline_desc.vertex.module                = pick_shader;
-  pipeline_desc.fragment                     = &fragment;
-  pipeline_desc.depthStencil                 = &depth;
-  m_pick_marker_pipeline                     = wgpuDeviceCreateRenderPipeline(m_device, &pipeline_desc);
+  depth.depthWriteEnabled     = WGPUOptionalBool_False;
+  depth.depthCompare          = WGPUCompareFunction_Less;
+  fragment.module             = pick_shader;
+  pipeline_desc.layout        = pick_layout;
+  pipeline_desc.vertex.module = pick_shader;
+  pipeline_desc.fragment      = &fragment;
+  pipeline_desc.depthStencil  = &depth;
+  m_pick_marker_pipeline      = wgpuDeviceCreateRenderPipeline(m_device, &pipeline_desc);
 
   wgpuPipelineLayoutRelease(pick_layout);
   wgpuShaderModuleRelease(pick_shader);
@@ -2762,13 +2737,13 @@ void Globe_renderer::draw_atmosphere_(WGPURenderPassEncoder pass, const glm::dma
   if (!m_atm_enabled || !m_atm_pipeline || !m_atm_bind_group || !m_atm_uniform_buffer)
     return;
 
-  const glm::dmat4 inv_vp  = glm::inverse(proj * view);
-  const double     elen    = glm::length(eye);
-  const double     alt_m   = std::max(1.0, elen - geo::c_earth_radius);
-  const double     rp      = geo::c_earth_radius;
-  const double     ra      = rp + c_karman_line_m;
-  const glm::dvec3 planet  = -eye;
-  const float      inside  = (alt_m < c_karman_line_m) ? 1.0f : 0.0f;
+  const glm::dmat4 inv_vp = glm::inverse(proj * view);
+  const double     elen   = glm::length(eye);
+  const double     alt_m  = std::max(1.0, elen - geo::c_earth_radius);
+  const double     rp     = geo::c_earth_radius;
+  const double     ra     = rp + c_karman_line_m;
+  const glm::dvec3 planet = -eye;
+  const float      inside = (alt_m < c_karman_line_m) ? 1.0f : 0.0f;
 
   Atm_uniforms u{};
   fill_mvp_(u.inv_vp, inv_vp);
@@ -2922,8 +2897,8 @@ bool Globe_renderer::create_cloud_pipeline_(std::string& error)
   wgpuPipelineLayoutRelease(pipeline_layout);
   wgpuShaderModuleRelease(shader);
 
-  if (!m_cloud_pipeline || !m_cloud_uniform_buffer || !m_cloud_bind_group_layout || !m_cloud_noise_samp ||
-      !m_cloud_noise_tex || !m_cloud_noise_view)
+  if (!m_cloud_pipeline || !m_cloud_uniform_buffer || !m_cloud_bind_group_layout || !m_cloud_noise_samp || !m_cloud_noise_tex ||
+      !m_cloud_noise_view)
   {
     error = "Failed to create cloud pipeline";
     return false;
@@ -2991,8 +2966,7 @@ void Globe_renderer::draw_clouds(WGPURenderPassEncoder pass, const camera::Globe
 
 void Globe_renderer::draw_lock_earth_sphere_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect)
 {
-  if (!m_earth_pipeline || !m_obb_bind_group || !m_earth_vertex_buffer || !m_earth_index_buffer ||
-      m_earth_index_count == 0)
+  if (!m_earth_pipeline || !m_obb_bind_group || !m_earth_vertex_buffer || !m_earth_index_buffer || m_earth_index_count == 0)
     return;
 
   const glm::dvec3 eye    = cam.eye_ecef();
@@ -3001,10 +2975,9 @@ void Globe_renderer::draw_lock_earth_sphere_(WGPURenderPassEncoder pass, const c
   const glm::dmat4 view   = glm::lookAt(glm::dvec3(0.0), target - eye, up);
   const glm::dmat4 proj   = active_projection_(cam, aspect);
   // Unit sphere slightly inside the sea-level tile surface so locked tiles win the depth test.
-  const double       radius = geo::c_earth_radius * 0.999;
-  const glm::dmat4   model =
-      glm::translate(glm::dmat4(1.0), -eye) * glm::scale(glm::dmat4(1.0), glm::dvec3(radius));
-  const glm::dmat4 mvp = proj * view * model;
+  const double     radius = geo::c_earth_radius * 0.999;
+  const glm::dmat4 model  = glm::translate(glm::dmat4(1.0), -eye) * glm::scale(glm::dmat4(1.0), glm::dvec3(radius));
+  const glm::dmat4 mvp    = proj * view * model;
 
   Obb_uniforms u{};
   fill_mvp_(u.mvp, mvp);
@@ -3023,7 +2996,7 @@ void Globe_renderer::draw_lock_earth_sphere_(WGPURenderPassEncoder pass, const c
 
 bool Globe_renderer::pick_terrain(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out) const
 {
-  const glm::dvec3 nd = glm::normalize(dir);
+  const glm::dvec3 nd   = glm::normalize(dir);
   bool             any  = false;
   double           best = 0.0;
   for (const geo::Tile_id& id : m_draw)
@@ -3067,8 +3040,7 @@ void Globe_renderer::draw_pick_marker_(WGPURenderPassEncoder pass, const camera:
   if (dist < 1e-6)
     return;
 
-  const double world_r =
-      c_pick_marker_px * dist * std::tan(0.5 * cam.fovy_rad()) / (0.5 * static_cast<double>(m_viewport_h));
+  const double world_r   = c_pick_marker_px * dist * std::tan(0.5 * cam.fovy_rad()) / (0.5 * static_cast<double>(m_viewport_h));
   const glm::dmat4 model = glm::translate(glm::dmat4(1.0), rte0) * glm::scale(glm::dmat4(1.0), glm::dvec3(world_r));
   const glm::dmat4 mvp   = proj * view * model;
   const glm::dvec3 sun   = sun_dir_ecef_(m_sun_offset_deg, eye);
@@ -3160,11 +3132,10 @@ void Globe_renderer::draw_obb_debug_(WGPURenderPassEncoder pass, const camera::G
 
 void Globe_renderer::capture_lock_frustum_(const camera::Globe_camera& cam, float aspect)
 {
-  const double a = (aspect > 0.0f) ? static_cast<double>(aspect) : 1.0;
-  const double alt = cam.range();
+  const double a      = (aspect > 0.0f) ? static_cast<double>(aspect) : 1.0;
+  const double alt    = cam.range();
   const double near_z = std::max(0.1, std::min(alt * 0.05, alt * 0.5));
-  const double far_z =
-      std::max(near_z * 100.0, glm::length(cam.eye_ecef()) + geo::c_earth_radius * 2.0);
+  const double far_z  = std::max(near_z * 100.0, glm::length(cam.eye_ecef()) + geo::c_earth_radius * 2.0);
 
   const glm::dvec3 eye     = cam.eye_ecef();
   const glm::dvec3 forward = glm::normalize(cam.target_ecef() - eye);
@@ -3209,8 +3180,8 @@ void Globe_renderer::draw_lock_frustum_(WGPURenderPassEncoder pass, const camera
   {
     const glm::dvec3 a = m_lock_frustum_corners[c_obb_edge_pairs[e * 2]] - eye;
     const glm::dvec3 b = m_lock_frustum_corners[c_obb_edge_pairs[e * 2 + 1]] - eye;
-    lines[e * 2]     = Obb_vertex{static_cast<float>(a.x), static_cast<float>(a.y), static_cast<float>(a.z)};
-    lines[e * 2 + 1] = Obb_vertex{static_cast<float>(b.x), static_cast<float>(b.y), static_cast<float>(b.z)};
+    lines[e * 2]       = Obb_vertex{static_cast<float>(a.x), static_cast<float>(a.y), static_cast<float>(a.z)};
+    lines[e * 2 + 1]   = Obb_vertex{static_cast<float>(b.x), static_cast<float>(b.y), static_cast<float>(b.z)};
   }
 
   if (!m_frustum_vertex_buffer)
@@ -3248,15 +3219,15 @@ WGPUTextureFormat Globe_renderer::tile_texture_format_() const
 
 WGPUTexture Globe_renderer::create_placeholder_texture_()
 {
-  const std::uint8_t px[4] = {40, 80, 120, 255};
-  WGPUTextureDescriptor td = {};
-  td.usage                 = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
-  td.dimension             = WGPUTextureDimension_2D;
-  td.size                  = {1, 1, 1};
-  td.format                = tile_texture_format_();
-  td.mipLevelCount         = 1;
-  td.sampleCount           = 1;
-  WGPUTexture tex          = wgpuDeviceCreateTexture(m_device, &td);
+  const std::uint8_t    px[4] = {40, 80, 120, 255};
+  WGPUTextureDescriptor td    = {};
+  td.usage                    = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+  td.dimension                = WGPUTextureDimension_2D;
+  td.size                     = {1, 1, 1};
+  td.format                   = tile_texture_format_();
+  td.mipLevelCount            = 1;
+  td.sampleCount              = 1;
+  WGPUTexture tex             = wgpuDeviceCreateTexture(m_device, &td);
 
   WGPUTexelCopyTextureInfo dst = {};
   dst.texture                  = tex;
@@ -3266,10 +3237,10 @@ WGPUTexture Globe_renderer::create_placeholder_texture_()
   layout.bytesPerRow               = 256;
   layout.rowsPerImage              = 1;
   std::uint8_t row[256]            = {};
-  row[0] = px[0];
-  row[1] = px[1];
-  row[2] = px[2];
-  row[3] = px[3];
+  row[0]                           = px[0];
+  row[1]                           = px[1];
+  row[2]                           = px[2];
+  row[3]                           = px[3];
 
   WGPUExtent3D extent = {1, 1, 1};
   wgpuQueueWriteTexture(m_queue, &dst, row, sizeof(row), &layout, &extent);
@@ -3314,20 +3285,20 @@ void Globe_renderer::release_gpu_tile_(Gpu_tile& t)
     wgpuBufferRelease(t.uniform_buffer);
     t.uniform_buffer = nullptr;
   }
-  t.index_count         = 0;
-  t.line_index_count    = 0;
-  t.has_imagery         = false;
-  t.has_exact_imagery   = false;
-  t.imagery_source      = {};
-  t.mesh_res            = 0;
-  t.last_used           = 0;
-  t.pending_mesh_res    = 0;
-  t.pending_elev_src    = {};
-  t.pending_mesh_job    = 0;
-  t.pending_stitch_job  = 0;
-  t.cpu_mesh            = {};
-  t.mesh_gen            = 0;
-  t.normals_sig         = 0;
+  t.index_count        = 0;
+  t.line_index_count   = 0;
+  t.has_imagery        = false;
+  t.has_exact_imagery  = false;
+  t.imagery_source     = {};
+  t.mesh_res           = 0;
+  t.last_used          = 0;
+  t.pending_mesh_res   = 0;
+  t.pending_elev_src   = {};
+  t.pending_mesh_job   = 0;
+  t.pending_stitch_job = 0;
+  t.cpu_mesh           = {};
+  t.mesh_gen           = 0;
+  t.normals_sig        = 0;
 }
 
 void Globe_renderer::write_tile_mesh_(Gpu_tile& gpu, tiles::Mesh_terrain&& mesh, int mesh_res)
@@ -3385,7 +3356,7 @@ void Globe_renderer::write_tile_mesh_(Gpu_tile& gpu, tiles::Mesh_terrain&& mesh,
     ldesc.size                  = lbytes;
     gpu.line_index_buffer       = wgpuDeviceCreateBuffer(m_device, &ldesc);
     wgpuQueueWriteBuffer(m_queue, gpu.line_index_buffer, 0, gpu.cpu_mesh.line_indices.data(), lbytes);
-    gpu.line_index_count        = static_cast<std::uint32_t>(gpu.cpu_mesh.line_indices.size());
+    gpu.line_index_count = static_cast<std::uint32_t>(gpu.cpu_mesh.line_indices.size());
   }
 
   gpu.mesh_res = mesh_res;
@@ -3405,7 +3376,7 @@ void Globe_renderer::queue_stitch_jobs_()
   if (m_visible.empty())
     return;
 
-  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> vis(m_visible.begin(), m_visible.end());
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash>                            vis(m_visible.begin(), m_visible.end());
   std::unordered_map<geo::Tile_id, std::vector<geo::Tile_id>, geo::Tile_id_hash> under;
   under.reserve(m_visible.size() * 4);
   for (const geo::Tile_id& id : m_visible)
@@ -3460,8 +3431,7 @@ void Globe_renderer::queue_stitch_jobs_()
                   return a.id.y < b.id.y;
                 return a.id.x < b.id.x;
               });
-    nbrs.erase(std::unique(nbrs.begin(), nbrs.end(), [](const Nbr& a, const Nbr& b) { return a.id == b.id; }),
-               nbrs.end());
+    nbrs.erase(std::unique(nbrs.begin(), nbrs.end(), [](const Nbr& a, const Nbr& b) { return a.id == b.id; }), nbrs.end());
 
     std::uint64_t sig = mix_u64_(gpu.mesh_gen, static_cast<std::uint64_t>(gpu.cpu_mesh.mesh_res));
     for (const Nbr& n : nbrs)
@@ -3492,13 +3462,13 @@ void Globe_renderer::submit_cpu_stitch_(Gpu_tile& gpu, std::uint64_t sig, std::v
   const std::uint64_t job_id = m_mesh_job_seq++;
   gpu.pending_stitch_job     = job_id;
 
-  auto result           = std::make_shared<Cpu_stitch>();
-  result->job_id        = job_id;
-  result->id            = gpu.id;
-  result->mesh_gen      = gpu.mesh_gen;
-  result->sig           = sig;
-  result->mesh          = gpu.cpu_mesh;
-  result->neighbors     = std::move(neighbors);
+  auto result       = std::make_shared<Cpu_stitch>();
+  result->job_id    = job_id;
+  result->id        = gpu.id;
+  result->mesh_gen  = gpu.mesh_gen;
+  result->sig       = sig;
+  result->mesh      = gpu.cpu_mesh;
+  result->neighbors = std::move(neighbors);
 
   m_imagery.cpu_jobs().submit(
       [result]()
@@ -3560,8 +3530,7 @@ void Globe_renderer::apply_pending_stitches_(int& budget)
 }
 
 void Globe_renderer::submit_cpu_mesh_(Gpu_tile& gpu, const geo::Tile_id& id, const tiles::Tile_render_source& elev_src,
-                                      const tiles::Elevation_tile* elev_ptr, const geo::Tile_uv_rect& elev_uv,
-                                      int mesh_res)
+                                      const tiles::Elevation_tile* elev_ptr, const geo::Tile_uv_rect& elev_uv, int mesh_res)
 {
   const geo::Tile_id elev_sid = elev_ptr ? elev_src.source_id : geo::Tile_id{};
   if (gpu.pending_mesh_job != 0 && gpu.pending_mesh_res == mesh_res && gpu.pending_elev_src == elev_sid)
@@ -3573,13 +3542,13 @@ void Globe_renderer::submit_cpu_mesh_(Gpu_tile& gpu, const geo::Tile_id& id, con
   gpu.pending_elev_src       = elev_sid;
 
   Cpu_mesh job;
-  job.job_id               = job_id;
-  job.id                   = id;
-  job.mesh_res             = mesh_res;
-  job.elevation_source     = elev_sid;
-  job.elevation_request    = elev_src.request_id;
-  job.has_elevation        = elev_ptr != nullptr;
-  job.has_exact_elevation  = job.has_elevation && !elev_src.is_fallback;
+  job.job_id              = job_id;
+  job.id                  = id;
+  job.mesh_res            = mesh_res;
+  job.elevation_source    = elev_sid;
+  job.elevation_request   = elev_src.request_id;
+  job.has_elevation       = elev_ptr != nullptr;
+  job.has_exact_elevation = job.has_elevation && !elev_src.is_fallback;
 
   std::shared_ptr<const tiles::Elevation_tile> elev_hold;
   if (elev_src.data && elev_src.data->decoded_elev)
@@ -3611,9 +3580,9 @@ bool Globe_renderer::apply_cpu_mesh_(Cpu_mesh&& job)
 
   if (!m_apply_elevation && job.has_elevation)
   {
-    gpu.pending_mesh_job    = 0;
-    gpu.pending_mesh_res    = 0;
-    gpu.pending_elev_src    = {};
+    gpu.pending_mesh_job = 0;
+    gpu.pending_mesh_res = 0;
+    gpu.pending_elev_src = {};
     bind_elevation_cache_(gpu, false, {}, {}, false);
     return false;
   }
@@ -3649,8 +3618,7 @@ bool Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
   tiles::Tile_key           img_key{tiles::Tile_layer::Imagery, id};
   tiles::Tile_render_source src = m_imagery.find_render_source(img_key);
 
-  tiles::Tile_key           elev_key{tiles::Tile_layer::Elevation,
-                           tiles::elevation_request_id(id, m_elevation_lod_multiplier)};
+  tiles::Tile_key           elev_key{tiles::Tile_layer::Elevation, tiles::elevation_request_id(id, m_elevation_lod_multiplier)};
   tiles::Tile_render_source elev_src{};
   const tiles::Elevation_tile* elev_ptr = nullptr;
   geo::Tile_uv_rect            elev_uv  = {};
@@ -3666,14 +3634,13 @@ bool Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
 
   const int mesh_res = tiles::elevation_mesh_res(id, elev_key.id);
 
-  auto git       = m_gpu_tiles.find(id);
+  auto      git      = m_gpu_tiles.find(id);
   Gpu_tile* existing = (git != m_gpu_tiles.end()) ? &git->second : nullptr;
 
-  const bool can_reuse_tex =
-      existing && existing->has_imagery && src.data && existing->imagery_source == src.source_id;
+  const bool can_reuse_tex = existing && existing->has_imagery && src.data && existing->imagery_source == src.source_id;
 
-  WGPUTexture              borrowed_tex = nullptr;
-  const tiles::Image_rgba* img_ptr      = nullptr;
+  WGPUTexture              borrowed_tex   = nullptr;
+  const tiles::Image_rgba* img_ptr        = nullptr;
   bool                     have_new_image = false;
   if (src.data && !can_reuse_tex)
   {
@@ -3692,8 +3659,8 @@ bool Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
       have_new_image = true;
   }
 
-  const bool have_elev           = elev_ptr != nullptr;
-  const geo::Tile_id elev_src_id = have_elev ? elev_src.source_id : geo::Tile_id{};
+  const bool         have_elev    = elev_ptr != nullptr;
+  const geo::Tile_id elev_src_id  = have_elev ? elev_src.source_id : geo::Tile_id{};
   const bool         keep_old_tex = existing && existing->has_imagery && can_reuse_tex;
 
   bool want_new_mesh = true;
@@ -3704,8 +3671,7 @@ bool Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
     else
     {
       const bool elev_same = existing->mesh_res == mesh_res && existing->has_elevation == have_elev &&
-                             existing->elevation_source == elev_src_id &&
-                             existing->elevation_request == elev_key.id;
+                             existing->elevation_source == elev_src_id && existing->elevation_request == elev_key.id;
       want_new_mesh = !elev_same;
       if (want_new_mesh && !have_elev && existing->has_elevation)
         want_new_mesh = false;
@@ -3785,14 +3751,14 @@ bool Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
     // format) when the swapchain itself is sRGB, so the GPU's automatic re-encode on store
     // round-trips correctly; on a non-sRGB swapchain (e.g. typical browser WebGPU canvases),
     // decoding here without a matching re-encode washes/banding the image instead of fixing it.
-    td.format                = tile_texture_format_();
-    td.mipLevelCount         = 1;
-    td.sampleCount           = 1;
-    gpu.texture              = wgpuDeviceCreateTexture(m_device, &td);
+    td.format        = tile_texture_format_();
+    td.mipLevelCount = 1;
+    td.sampleCount   = 1;
+    gpu.texture      = wgpuDeviceCreateTexture(m_device, &td);
 
-    WGPUTexelCopyTextureInfo dst = {};
-    dst.texture                  = gpu.texture;
-    dst.aspect                   = WGPUTextureAspect_All;
+    WGPUTexelCopyTextureInfo dst     = {};
+    dst.texture                      = gpu.texture;
+    dst.aspect                       = WGPUTextureAspect_All;
     WGPUTexelCopyBufferLayout layout = {};
     layout.bytesPerRow               = static_cast<std::uint32_t>(image.width * 4);
     layout.rowsPerImage              = static_cast<std::uint32_t>(image.height);
@@ -3812,11 +3778,11 @@ bool Globe_renderer::rebuild_tile_(const geo::Tile_id& id)
       gpu.texture_view = nullptr;
     }
     wgpuTextureRelease(gpu.texture);
-    gpu.texture            = nullptr;
-    gpu.has_imagery        = false;
-    gpu.has_exact_imagery  = false;
-    gpu.imagery_source     = {};
-    texture_changed        = true;
+    gpu.texture           = nullptr;
+    gpu.has_imagery       = false;
+    gpu.has_exact_imagery = false;
+    gpu.imagery_source    = {};
+    texture_changed       = true;
   }
 
   WGPUTextureView tex_view = gpu.texture_view ? gpu.texture_view : m_placeholder_view;
@@ -3851,7 +3817,7 @@ bool Globe_renderer::has_elevated_gpu_ancestor_(const geo::Tile_id& id) const
   geo::Tile_id a = id;
   while (a.z > 0)
   {
-    a = geo::parent_tile(a);
+    a       = geo::parent_tile(a);
     auto it = m_gpu_tiles.find(a);
     if (it != m_gpu_tiles.end() && it->second.has_elevation && it->second.bind_group && it->second.index_count > 0)
       return true;
@@ -3900,7 +3866,7 @@ void Globe_renderer::build_draw_list_()
 void Globe_renderer::evict_invisible_()
 {
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> keep(m_visible.begin(), m_visible.end());
-  static std::uint64_t s_use_stamp = 0;
+  static std::uint64_t                                s_use_stamp = 0;
   ++s_use_stamp;
   for (const geo::Tile_id& id : m_visible)
   {

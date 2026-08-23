@@ -19,10 +19,7 @@ Job_cpu::Job_cpu(unsigned workers)
 #endif
 }
 
-Job_cpu::~Job_cpu()
-{
-  shutdown();
-}
+Job_cpu::~Job_cpu() { shutdown(); }
 
 void Job_cpu::bump_epoch()
 {

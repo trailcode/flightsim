@@ -9,8 +9,7 @@ namespace tiles
 {
 namespace
 {
-void copy_band0_(const double* doubles, int n_depth, int n_cols, int n_rows, const unsigned char* mask,
-                 Elevation_tile& out)
+void copy_band0_(const double* doubles, int n_depth, int n_cols, int n_rows, const unsigned char* mask, Elevation_tile& out)
 {
   out.width  = n_cols;
   out.height = n_rows;
@@ -20,9 +19,8 @@ void copy_band0_(const double* doubles, int n_depth, int n_cols, int n_rows, con
   {
     for (int x = 0; x < n_cols; ++x)
     {
-      const std::size_t pix =
-          static_cast<std::size_t>(y) * static_cast<std::size_t>(n_cols) + static_cast<std::size_t>(x);
-      bool valid = true;
+      const std::size_t pix   = static_cast<std::size_t>(y) * static_cast<std::size_t>(n_cols) + static_cast<std::size_t>(x);
+      bool              valid = true;
       if (mask)
         valid = mask[pix] != 0;
       float h = out.no_data;
@@ -33,8 +31,7 @@ void copy_band0_(const double* doubles, int n_depth, int n_cols, int n_rows, con
   }
 }
 
-void copy_band0_float_(const float* floats, int n_depth, int n_cols, int n_rows, const unsigned char* mask,
-                       Elevation_tile& out)
+void copy_band0_float_(const float* floats, int n_depth, int n_cols, int n_rows, const unsigned char* mask, Elevation_tile& out)
 {
   out.width  = n_cols;
   out.height = n_rows;
@@ -44,9 +41,8 @@ void copy_band0_float_(const float* floats, int n_depth, int n_cols, int n_rows,
   {
     for (int x = 0; x < n_cols; ++x)
     {
-      const std::size_t pix =
-          static_cast<std::size_t>(y) * static_cast<std::size_t>(n_cols) + static_cast<std::size_t>(x);
-      bool valid = true;
+      const std::size_t pix   = static_cast<std::size_t>(y) * static_cast<std::size_t>(n_cols) + static_cast<std::size_t>(x);
+      bool              valid = true;
       if (mask)
         valid = mask[pix] != 0;
       float h = out.no_data;
@@ -67,10 +63,9 @@ bool decode_lerc_elevation(const std::uint8_t* data, std::size_t size, Elevation
     return false;
   }
 
-  unsigned int info[11] = {};
-  double       range[3] = {};
-  const lerc_status info_st =
-      lerc_getBlobInfo(data, static_cast<unsigned int>(size), info, range, 11, 3);
+  unsigned int      info[11] = {};
+  double            range[3] = {};
+  const lerc_status info_st  = lerc_getBlobInfo(data, static_cast<unsigned int>(size), info, range, 11, 3);
   if (info_st != 0)
   {
     error = "lerc_getBlobInfo failed";
@@ -92,8 +87,7 @@ bool decode_lerc_elevation(const std::uint8_t* data, std::size_t size, Elevation
 
   std::vector<unsigned char> mask;
   if (n_masks > 0)
-    mask.resize(static_cast<std::size_t>(n_cols) * static_cast<std::size_t>(n_rows) * static_cast<std::size_t>(n_masks),
-                1);
+    mask.resize(static_cast<std::size_t>(n_cols) * static_cast<std::size_t>(n_rows) * static_cast<std::size_t>(n_masks), 1);
   unsigned char* mask_ptr = mask.empty() ? nullptr : mask.data();
 
   // Terrain3D is F32 (LERC dataType 6). Decode that path first to skip a failed double attempt.
@@ -101,9 +95,8 @@ bool decode_lerc_elevation(const std::uint8_t* data, std::size_t size, Elevation
   {
     std::vector<float> floats(static_cast<std::size_t>(n_depth) * static_cast<std::size_t>(n_cols) *
                               static_cast<std::size_t>(n_rows) * static_cast<std::size_t>(n_bands));
-    const lerc_status  st =
-        lerc_decode(data, static_cast<unsigned int>(size), n_masks, mask_ptr, n_depth, n_cols, n_rows, n_bands,
-                    data_type, floats.data());
+    const lerc_status  st = lerc_decode(data, static_cast<unsigned int>(size), n_masks, mask_ptr, n_depth, n_cols, n_rows,
+                                        n_bands, data_type, floats.data());
     if (st != 0)
     {
       error = "lerc_decode failed";
@@ -116,8 +109,8 @@ bool decode_lerc_elevation(const std::uint8_t* data, std::size_t size, Elevation
   std::vector<double> doubles(static_cast<std::size_t>(n_depth) * static_cast<std::size_t>(n_cols) *
                               static_cast<std::size_t>(n_rows) * static_cast<std::size_t>(n_bands));
 
-  const lerc_status dec_st = lerc_decodeToDouble(data, static_cast<unsigned int>(size), n_masks, mask_ptr, n_depth,
-                                                 n_cols, n_rows, n_bands, doubles.data());
+  const lerc_status dec_st = lerc_decodeToDouble(data, static_cast<unsigned int>(size), n_masks, mask_ptr, n_depth, n_cols,
+                                                 n_rows, n_bands, doubles.data());
   if (dec_st != 0)
   {
     error = "lerc_decodeToDouble failed";

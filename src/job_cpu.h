@@ -50,11 +50,11 @@ class Job_cpu
   void worker_main_(unsigned index);
 #endif
 
-  std::mutex         m_mutex;
-  std::vector<Job>   m_completed;
-  std::uint64_t      m_epoch    = 1;
-  bool               m_shutdown = false;
-  unsigned           m_workers  = c_default_cpu_workers;
+  std::mutex       m_mutex;
+  std::vector<Job> m_completed;
+  std::uint64_t    m_epoch    = 1;
+  bool             m_shutdown = false;
+  unsigned         m_workers  = c_default_cpu_workers;
 
 #if defined(__EMSCRIPTEN__)
   std::vector<Job> m_queued;

@@ -9,7 +9,7 @@
 
 namespace camera
 {
-constexpr double c_default_fovy_rad     = 0.7853981633974483; // 45 deg
+constexpr double c_default_fovy_rad      = 0.7853981633974483; // 45 deg
 constexpr double c_min_camera_altitude_m = 3.0;                // closest allowed distance above sea level
 
 // Arcball about ECEF origin; pan/tilt/zoom pick a surface point at gesture start.
@@ -45,26 +45,26 @@ class Globe_camera
   glm::dmat4 projection_matrix(double aspect, double near_m, double far_m) const;
 
   // LMB: host picks once at press (mesh, else sea-level), then drag rotates about Earth center.
-  void begin_arcball();
-  void begin_arcball_at(const glm::dvec3& pivot);
-  void arcball(double prev_x, double prev_y, double curr_x, double curr_y, double viewport_w, double viewport_h);
-  void end_arcball();
-  bool        arcball_active() const { return m_arcball_active; }
-  glm::dvec3  arcball_pivot() const { return m_arcball_pivot; }
+  void       begin_arcball();
+  void       begin_arcball_at(const glm::dvec3& pivot);
+  void       arcball(double prev_x, double prev_y, double curr_x, double curr_y, double viewport_w, double viewport_h);
+  void       end_arcball();
+  bool       arcball_active() const { return m_arcball_active; }
+  glm::dvec3 arcball_pivot() const { return m_arcball_pivot; }
 
   // RMB: pick earth point. Vertical = tilt about screen R->L; horizontal = spin about center->pick.
-  bool begin_tilt(double x, double y, double viewport_w, double viewport_h);
-  bool begin_tilt_at(const glm::dvec3& pivot);
-  void tilt_drag(double dx_pixels, double dy_pixels, double viewport_height);
-  void end_tilt();
-  bool        tilt_active() const { return m_tilt_active; }
-  glm::dvec3  tilt_pivot() const { return m_tilt_pivot; }
+  bool       begin_tilt(double x, double y, double viewport_w, double viewport_h);
+  bool       begin_tilt_at(const glm::dvec3& pivot);
+  void       tilt_drag(double dx_pixels, double dy_pixels, double viewport_height);
+  void       end_tilt();
+  bool       tilt_active() const { return m_tilt_active; }
+  glm::dvec3 tilt_pivot() const { return m_tilt_pivot; }
 
   // Yellow marker while RMB tilt or MMB zoom has a grab pivot (not LMB pan).
   bool       pick_marker_active() const;
   glm::dvec3 pick_marker_pivot() const;
 
-  bool world_ray(double x, double y, double viewport_w, double viewport_h, glm::dvec3& origin, glm::dvec3& dir) const;
+  bool        world_ray(double x, double y, double viewport_w, double viewport_h, glm::dvec3& origin, glm::dvec3& dir) const;
   static bool pick_sea_level(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out);
 
   // Zoom: scale eye/target about the globe point under (x,y) so that point stays under the cursor.
@@ -73,13 +73,13 @@ class Globe_camera
   void zoom_about(const glm::dvec3& pivot, double scroll_y);
 
   // MMB: pick once at press; zoom amount = signed distance from that press point.
-  bool begin_zoom(double x, double y, double viewport_w, double viewport_h);
-  bool begin_zoom_at(double x, double y, double viewport_w, double viewport_h, const glm::dvec3& pivot);
-  void zoom_drag(double x, double y, double viewport_height);
-  void end_zoom();
-  bool        zoom_active() const { return m_zoom_active; }
-  bool        zoom_has_pivot() const { return m_zoom_has_pivot; }
-  glm::dvec3  zoom_pivot() const { return m_zoom_pivot; }
+  bool       begin_zoom(double x, double y, double viewport_w, double viewport_h);
+  bool       begin_zoom_at(double x, double y, double viewport_w, double viewport_h, const glm::dvec3& pivot);
+  void       zoom_drag(double x, double y, double viewport_height);
+  void       end_zoom();
+  bool       zoom_active() const { return m_zoom_active; }
+  bool       zoom_has_pivot() const { return m_zoom_has_pivot; }
+  glm::dvec3 zoom_pivot() const { return m_zoom_pivot; }
 
   // Rotate target/up about Earth-center -> eye (camera stays put). Positive = CW looking at Earth.
   void roll_about_radial(double radians);
@@ -88,8 +88,7 @@ class Globe_camera
   void orbit_about_origin(double yaw_rad, double pitch_rad);
 
  private:
-  bool        unproject_ray_(double x, double y, double viewport_w, double viewport_h, glm::dvec3& origin,
-                             glm::dvec3& dir) const;
+  bool unproject_ray_(double x, double y, double viewport_w, double viewport_h, glm::dvec3& origin, glm::dvec3& dir) const;
   static bool pick_sphere_(const glm::dvec3& origin, const glm::dvec3& dir, double radius, glm::dvec3& hit_out);
   static bool pick_globe_(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out);
   bool        pick_globe_or_horizon_(const glm::dvec3& origin, const glm::dvec3& dir, glm::dvec3& hit_out) const;

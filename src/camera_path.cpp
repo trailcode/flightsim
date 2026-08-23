@@ -92,10 +92,7 @@ void Camera_path::start_record(double now_s, const Globe_camera& cam)
   push_sample_(0.0, cam);
 }
 
-void Camera_path::stop_record()
-{
-  m_recording = false;
-}
+void Camera_path::stop_record() { m_recording = false; }
 
 void Camera_path::tick_record(double now_s, const Globe_camera& cam)
 {
@@ -119,10 +116,7 @@ void Camera_path::start_replay()
   m_play_t    = 0.0;
 }
 
-void Camera_path::stop_replay()
-{
-  m_replaying = false;
-}
+void Camera_path::stop_replay() { m_replaying = false; }
 
 bool Camera_path::tick_replay(double dt_s, Globe_camera& cam)
 {
@@ -239,8 +233,8 @@ bool Camera_path::from_text(const std::string& text, std::string& error)
     }
 
     Path_sample s;
-    if (std::sscanf(line.c_str(), "%lf %lf %lf %lf %lf %lf %lf %lf %lf %lf", &s.t, &s.eye.x, &s.eye.y, &s.eye.z,
-                    &s.target.x, &s.target.y, &s.target.z, &s.up.x, &s.up.y, &s.up.z) != 10)
+    if (std::sscanf(line.c_str(), "%lf %lf %lf %lf %lf %lf %lf %lf %lf %lf", &s.t, &s.eye.x, &s.eye.y, &s.eye.z, &s.target.x,
+                    &s.target.y, &s.target.z, &s.up.x, &s.up.y, &s.up.z) != 10)
     {
       error = "bad camera path sample line";
       return false;
@@ -261,8 +255,8 @@ std::string Camera_path::default_file_path() const
 #if defined(__EMSCRIPTEN__)
   return "/tmp/camera_path.txt";
 #else
-  wchar_t     appdata[MAX_PATH];
-  const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
+  wchar_t               appdata[MAX_PATH];
+  const DWORD           n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
   std::filesystem::path dir;
   if (n == 0 || n >= MAX_PATH)
     dir = std::filesystem::temp_directory_path() / "flightsim";
