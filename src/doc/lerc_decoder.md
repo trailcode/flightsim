@@ -19,7 +19,9 @@ File naming note: convention prefers `decoder_lerc` over `lerc_decoder` for new 
 
 ## Related
 
-- [mesh_terrain.md](mesh_terrain.md)
-- [tile_cache.md](tile_cache.md)
-- [globe_renderer.md](globe_renderer.md)
-- [tile_obb.md](tile_obb.md) -- unmeshed OBB ENU-Z from elevation height range (Terrain3D fallback)
+| Doc                                    | Notes                                                                |
+| -------------------------------------- | -------------------------------------------------------------------- |
+| [mesh_terrain.md](mesh_terrain.md)     | Sample heights                                                       |
+| [tile_cache.md](tile_cache.md)         | Decode job                                                           |
+| [globe_renderer.md](globe_renderer.md) | Owner                                                                |
+| [tile_obb.md](tile_obb.md)             | Unmeshed OBB ENU-Z from elevation height range (Terrain3D fallback)  |

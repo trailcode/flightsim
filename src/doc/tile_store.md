@@ -31,5 +31,7 @@ Tests pass `":memory:"` so they do not touch the user DB.
 
 ## Related
 
-- [tile_cache.md](tile_cache.md)
-- [http_client.md](http_client.md)
+| Doc                              | Notes        |
+| -------------------------------- | ------------ |
+| [tile_cache.md](tile_cache.md)   | RAM + fetch  |
+| [http_client.md](http_client.md) | GET          |

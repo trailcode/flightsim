@@ -39,11 +39,13 @@ Per frame:
 
 ## Related
 
-- [globe_camera.md](globe_camera.md) -- input semantics
-- [camera_path.md](camera_path.md) -- record / replay
-- [tile_manifest.md](tile_manifest.md) -- replay tile URL log / **Load tiles**
-- [globe_renderer.md](globe_renderer.md) -- update/draw
-- [clouds.md](clouds.md) -- cloud shell, **clouds** pane, credits
-- [plans/clouds.md](plans/clouds.md) -- cloud shell next pass
-- [prefs_cache.md](prefs_cache.md) -- cache pane persist
-- [basemap_config.md](basemap_config.md) -- catalog load
+| Doc                                        | Notes                                         |
+| ------------------------------------------ | --------------------------------------------- |
+| [globe_camera.md](globe_camera.md)         | Input semantics                               |
+| [camera_path.md](camera_path.md)           | Record / replay                               |
+| [tile_manifest.md](tile_manifest.md)       | Replay tile URL log / **Load tiles**          |
+| [globe_renderer.md](globe_renderer.md)     | `update` / `draw`                             |
+| [clouds.md](clouds.md)                     | Cloud shell, **clouds** pane, credits         |
+| [plans/clouds.md](plans/clouds.md)         | Cloud shell next pass                         |
+| [prefs_cache.md](prefs_cache.md)           | Cache pane persist                            |
+| [basemap_config.md](basemap_config.md)     | Catalog load                                  |

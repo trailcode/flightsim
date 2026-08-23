@@ -21,7 +21,9 @@ Native file: `%LOCALAPPDATA%\flightsim\cache_prefs.txt` (temp fallback). WASM: `
 
 ## Related
 
-- [tile_cache.md](tile_cache.md)
-- [tile_store.md](tile_store.md)
-- [config_download.md](config_download.md)
-- [globe_renderer.md](globe_renderer.md)
+| Doc                                          | Notes          |
+| -------------------------------------------- | -------------- |
+| [tile_cache.md](tile_cache.md)               | RAM / totals   |
+| [tile_store.md](tile_store.md)               | Disk cap       |
+| [config_download.md](config_download.md)     | Worker count   |
+| [globe_renderer.md](globe_renderer.md)       | GPU uploads    |

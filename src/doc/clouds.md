@@ -48,7 +48,9 @@ Related viewing: [Clouds-URP demo](https://www.youtube.com/watch?v=bhW_OYuQ33k) 
 
 ## Related
 
-- [globe_renderer.md](globe_renderer.md) -- draw order, depth format, public API
-- [plans/clouds.md](plans/clouds.md) -- gaps and next pass
-- [plans/atmosphere.md](plans/atmosphere.md) -- Karman shell the clouds composite over
-- [main.md](main.md) -- **clouds** pane and pass split
+| Doc                                          | Notes                                      |
+| -------------------------------------------- | ------------------------------------------ |
+| [globe_renderer.md](globe_renderer.md)       | Draw order, depth format, public API       |
+| [plans/clouds.md](plans/clouds.md)           | Gaps and next pass                         |
+| [plans/atmosphere.md](plans/atmosphere.md)   | Karman shell the clouds composite over     |
+| [main.md](main.md)                           | **clouds** pane and pass split             |

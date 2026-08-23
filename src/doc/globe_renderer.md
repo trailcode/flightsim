@@ -78,9 +78,15 @@ Tile OBBs start as sea-level footprints with ENU-Z padded by a height range (dec
 
 ## Related
 
-- [tile_selector.md](tile_selector.md), [tile_obb.md](tile_obb.md)
-- [tile_cache.md](tile_cache.md), [tile_manifest.md](tile_manifest.md), [decoder_imagery.md](decoder_imagery.md), [mesh_terrain.md](mesh_terrain.md), [lerc_decoder.md](lerc_decoder.md)
-- [main.md](main.md)
-- Clouds (current behavior, credits): [clouds.md](clouds.md)
-- Future atmosphere work: [plans/atmosphere.md](plans/atmosphere.md)
-- Cloud shell next pass: [plans/clouds.md](plans/clouds.md)
+| Doc                                                                 | Notes                                      |
+| ------------------------------------------------------------------- | ------------------------------------------ |
+| [tile_selector.md](tile_selector.md) / [tile_obb.md](tile_obb.md)   | LOD cull and SSE                           |
+| [tile_cache.md](tile_cache.md)                                      | Imagery + elevation streaming              |
+| [tile_manifest.md](tile_manifest.md)                                | Replay URL log / disk ensure               |
+| [decoder_imagery.md](decoder_imagery.md)                            | JPEG/PNG decode                            |
+| [mesh_terrain.md](mesh_terrain.md)                                  | ECEF mesh + stitch                         |
+| [lerc_decoder.md](lerc_decoder.md)                                  | Elevation grids                            |
+| [main.md](main.md)                                                  | Host pass split, ImGui                     |
+| [clouds.md](clouds.md)                                              | Cloud shell, **clouds** pane, credits      |
+| [plans/atmosphere.md](plans/atmosphere.md)                          | Karman shell next pass                     |
+| [plans/clouds.md](plans/clouds.md)                                  | Cloud shell next pass                      |

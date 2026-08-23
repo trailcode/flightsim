@@ -28,6 +28,8 @@ WASM still uses Web Workers for **HTTP** only ([tile-download.md](../../agents/c
 
 ## Related
 
-- [tile_cache.md](tile_cache.md) -- JPEG/LERC `kick_decode_`
-- [globe_renderer.md](globe_renderer.md) -- mesh `submit_cpu_mesh_` / stitch `submit_cpu_stitch_`
-- [http_client.md](http_client.md) -- separate pool for GET
+| Doc                                    | Notes                                                     |
+| -------------------------------------- | --------------------------------------------------------- |
+| [tile_cache.md](tile_cache.md)         | JPEG/LERC `kick_decode_`                                  |
+| [globe_renderer.md](globe_renderer.md) | Mesh `submit_cpu_mesh_` / stitch `submit_cpu_stitch_`     |
+| [http_client.md](http_client.md)       | Separate pool for GET                                     |

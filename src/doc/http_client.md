@@ -36,6 +36,8 @@ Pool size: [config_download.md](config_download.md) (default 8; ImGui **Worker t
 
 ## Related
 
-- [config_download.md](config_download.md)
-- [tile_cache.md](tile_cache.md)
-- [agents/conventions/tile-download.md](../../agents/conventions/tile-download.md)
+| Doc                                                                              | Notes        |
+| -------------------------------------------------------------------------------- | ------------ |
+| [config_download.md](config_download.md)                                         | Limits       |
+| [tile_cache.md](tile_cache.md)                                                   | Caller       |
+| [agents/conventions/tile-download.md](../../agents/conventions/tile-download.md) | Concurrency  |

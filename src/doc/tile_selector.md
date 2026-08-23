@@ -35,6 +35,8 @@ If nothing survives (extreme zoom / aggressive cull), pick a look-at tile at an 
 
 ## Related
 
-- [tile_obb.md](tile_obb.md) -- cull and SSE primitives
-- [globe_renderer.md](globe_renderer.md) -- caller; LoD multiplier UI
-- [globe_camera.md](globe_camera.md)
+| Doc                                    | Notes                         |
+| -------------------------------------- | ----------------------------- |
+| [tile_obb.md](tile_obb.md)             | Cull and SSE primitives       |
+| [globe_renderer.md](globe_renderer.md) | Caller; LoD multiplier UI     |
+| [globe_camera.md](globe_camera.md)     | Eye / view                    |

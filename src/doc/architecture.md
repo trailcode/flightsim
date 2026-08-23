@@ -125,7 +125,9 @@ Native smoke tests live in [`tests/smoke_test.cpp`](../../tests/smoke_test.cpp) 
 
 ## Related
 
-- User build/run and controls: [README.md](../../README.md)
-- C++ style: [docs/code_style.md](../../docs/code_style.md)
-- Tile download concurrency: [agents/conventions/tile-download.md](../../agents/conventions/tile-download.md)
-- Technical plans: [plans/](plans/)
+| Doc                                                                              | Notes                                      |
+| -------------------------------------------------------------------------------- | ------------------------------------------ |
+| [README.md](../../README.md)                                                     | User build/run and controls                |
+| [docs/code_style.md](../../docs/code_style.md)                                   | C++ style                                  |
+| [agents/conventions/tile-download.md](../../agents/conventions/tile-download.md) | Tile download concurrency                  |
+| [plans/](plans/)                                                                 | Technical plans                            |

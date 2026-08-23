@@ -18,6 +18,8 @@ File v1: header `flightsim-camera-path 1`, optional `interval <seconds>`, then o
 
 ## Related
 
-- [globe_camera.md](globe_camera.md) -- `set_pose`
-- [tile_manifest.md](tile_manifest.md) -- replay tile URL log
-- [main.md](main.md) -- ImGui buttons
+| Doc                                      | Notes                    |
+| ---------------------------------------- | ------------------------ |
+| [globe_camera.md](globe_camera.md)       | `set_pose`               |
+| [tile_manifest.md](tile_manifest.md)     | Replay tile URL log      |
+| [main.md](main.md)                       | ImGui buttons            |

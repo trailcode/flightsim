@@ -105,4 +105,4 @@ Do **1 + 2 + 3** together: batch tile uniforms, reuse mesh buffers, drop decoded
 | [mesh_terrain.md](../mesh_terrain.md)                                            | mesh + stitch                         |
 | [tile_selector.md](../tile_selector.md) / [tile_obb.md](../tile_obb.md)          | selection cost                        |
 | [atmosphere.md](atmosphere.md)                                                   | fullscreen raymarch / LUT             |
-| [clouds.md](clouds.md)                                                           | cloud shell / half-res follow-up      |
+| [clouds.md](../clouds.md)                                                        | cloud shell / half-res follow-up      |
