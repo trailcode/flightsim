@@ -323,6 +323,22 @@ double tile_obb_sse_pixels(const Tile_obb& obb, const glm::dmat4& view_proj, int
 
 bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm::dmat4& view_proj, const glm::dvec3& eye_ecef)
 {
+  // ENU OBBs and a handful of surface samples cannot represent a Web Mercator cell that
+  // spans tens of degrees (z0 is the whole map, centered at lat 0 / lon 0). Horizon already
+  // limited us to the visible cap; skip OBB frustum so the root can split.
+  const geo::Lon_lat_bounds bounds = geo::tile_lon_lat_bounds(id);
+  const double              span =
+      std::max(bounds.east_lon_rad - bounds.west_lon_rad, bounds.north_lat_rad - bounds.south_lat_rad);
+  constexpr double c_obb_max_span_rad = 20.0 * geo::c_deg_to_rad;
+  if (span > c_obb_max_span_rad)
+    return true;
+
+  // Tile under the eye: the camera sits in / above this cell, so a distant ENU box (or a
+  // mesh-fitted one that no longer pokes the frustum) must not drop the underfoot branch.
+  const geo::Geodetic nadir = geo::ecef_to_geodetic(eye_ecef);
+  if (geo::lon_lat_to_tile(nadir.lon_rad, nadir.lat_rad, id.z) == id)
+    return true;
+
   // Broadphase: OBB vs frustum side planes (Gribb-Hartmann).
   // glm is column-major: row i is (m[0][i], m[1][i], m[2][i], m[3][i]).
   const glm::dvec4 row0(view_proj[0][0], view_proj[1][0], view_proj[2][0], view_proj[3][0]);

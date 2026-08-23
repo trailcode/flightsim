@@ -497,6 +497,34 @@ TEST(Globe, GpuDrawIdsAncestorWhenNoDescendants)
   EXPECT_EQ(draw[0], gp);
 }
 
+TEST(Globe, SelectTilesTiltedCloseUpDoesNotCollapseToOneTile)
+{
+  // Regression: a tilted close-up frustum-culled the z0 root (ENU OBB at lat 0 / lon 0), so
+  // BFS visited one tile, the empty fallback left a single z18 postage stamp, and neighbors
+  // never loaded until the camera moved.
+  camera::Globe_camera cam;
+  const double         lat = 40.0 * geo::c_deg_to_rad;
+  const double         lon = -105.0 * geo::c_deg_to_rad;
+  cam.set_view_lat_lon(lat, lon);
+  cam.set_distance(geo::c_earth_radius + 500.0);
+
+  const glm::dvec3 pivot = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, 0.0});
+  for (const double dy : {0.0, 80.0, 160.0, 240.0, 320.0})
+  {
+    camera::Globe_camera tilted = cam;
+    tilted.begin_tilt_at(pivot);
+    tilted.tilt_drag(0.0, dy, 720.0);
+    tilted.end_tilt();
+
+    globe::Tile_selector_stats      stats{};
+    const std::vector<geo::Tile_id> tiles = globe::select_tiles(make_select_params_(tilted, 1280, 720), &stats);
+    EXPECT_GT(tiles.size(), 1u) << "tilt dy=" << dy << " alt=" << tilted.range() << " tilt_deg=" << tilted.tilt_deg()
+                                << " count=" << stats.tile_count << " visited=" << stats.tiles_visited;
+    EXPECT_GE(stats.tile_count, 8) << "tilt dy=" << dy << " alt=" << tilted.range();
+    EXPECT_GE(stats.tiles_visited, 8) << "tilt dy=" << dy;
+  }
+}
+
 TEST(Globe, LodMultiplierIncreasesRefinement)
 {
   camera::Globe_camera cam;

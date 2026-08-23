@@ -22,7 +22,7 @@ Maintainers: update this file when OBB construction or cull/SSE math change (see
 | Function                    | Role                                                                 |
 | --------------------------- | -------------------------------------------------------------------- |
 | `tile_horizon_visible`      | Lon/lat rectangle intersect visible spherical cap around eye nadir (~0.05 rad pad). Uses the geographic rect, not OBB corners, so coarse tiles are not over-culled. |
-| `tile_frustum_visible`      | Broadphase: OBB vs frustum side planes. Narrowphase: surface samples at `height_min_m` / `height_max_m` must overlap the NDC viewport (rejects fat OBBs that poke the frustum while the surface is off-screen). Close-up uses the horizontal footprint so a tall pad does not skip narrowphase for distant tiles. |
+| `tile_frustum_visible`      | OBB vs side planes, then surface-sample NDC overlap. Coarse and underfoot tiles skip the OBB tests. |
 | `project_tile_obb_screen`   | Project corners; axis-aligned screen bounds (y down). False if all behind near. |
 | `tile_obb_closest_point`    | Closest point on the box to a query (the query when inside).         |
 | `tile_obb_view_depth_range` | Min/max signed depth along a unit look direction (near-plane support). |
@@ -30,7 +30,7 @@ Maintainers: update this file when OBB construction or cull/SSE math change (see
 
 ## Invariants
 
-- Horizon test is geographic; frustum/near use the OBB (height-padded when unmeshed and pad is on; mesh-fitted when a mesh has been published).
+- Horizon test is geographic; frustum/near use the OBB (height-padded when unmeshed and pad is on; mesh-fitted when a mesh has been published), except coarse cells (span > 20 deg) and the underfoot tile, which stay visible after horizon so the quadtree can split.
 - Imagery SSE uses the **horizontal** footprint (`half.x` / `half.y` and the east/north rectangle at sea-level or mean terrain, not the raised OBB center). Geometric distance is to that rectangle (min 1 m), not `max(ellipsoid altitude, distance_to_obb)`. Projected extent may raise SSE when all four corners are in front with sane NDC.
 - `tile_obb_sse_pixels` (full eight-corner AABB) is not used by `select_tiles`.
 
