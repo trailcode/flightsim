@@ -35,6 +35,7 @@ Esri World Imagery often returns HTTP 200 with a gray JPEG ("Map data not yet av
 - Over capacity -> evict oldest `last_used` first (Ready/Failed; Loading cancelled as needed). Entries with `pin_count > 0` are skipped, so a GPU-pinned Elevation grid stays while newer unpinned tiles are dropped instead. If every other entry is pinned or decode-pending, the newly inserted key is the victim and the map stays at capacity.
 - After the visible set is touched: `cancel_unneeded_downloads()` cancels Loading entries not used this frame.
 - `Failed` stays failed until eviction, clear, or basemap switch (no per-frame refetch).
+- `clear()` drops RAM entries (disk kept). `clear_disk()` stops **Load tiles** ensure and `Tile_store::clear()`. ImGui **Clear tiles** is RAM/GPU only; **Clear cache** also wipes disk.
 - Hit/miss tallies (Rasters = Imagery, Elevation): **RAM hit** when `request` finds a Ready tile not yet touched this frame; **RAM miss** when a new disk or HTTP fetch starts. **Disk hit/miss** from `on_store_` (skipped when Disk cache is off). Frame counters reset in `poll`. Session totals accumulate only while ImGui **Total** is on (`set_tally_totals_enabled`, default on); toggling resets them. ImGui **Clear hits** calls `clear_tally` (zeros frame and session counters without changing **Total**).
 
 ## Basemaps

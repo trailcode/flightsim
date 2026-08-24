@@ -1189,6 +1189,11 @@ int main(int argc, char** argv)
         renderer.clear_tiles();
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Evict all GPU tiles and the RAM imagery cache; they reload from disk (if enabled) or the network.");
+      ImGui::SameLine();
+      if (ImGui::Button("Clear cache"))
+        renderer.clear_cache();
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Evict GPU/RAM tiles and delete the persistent disk cache; tiles reload from the network.");
 
       ImGui::End();
     }

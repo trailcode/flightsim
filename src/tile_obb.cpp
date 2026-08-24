@@ -321,16 +321,25 @@ double tile_obb_sse_pixels(const Tile_obb& obb, const glm::dmat4& view_proj, int
   return std::max(w, h);
 }
 
+namespace
+{
+constexpr double c_obb_max_span_rad = 20.0 * geo::c_deg_to_rad;
+} // namespace
+
+bool tile_obb_is_coarse(const geo::Tile_id& id)
+{
+  const geo::Lon_lat_bounds b      = geo::tile_lon_lat_bounds(id);
+  const double              span_x = b.east_lon_rad - b.west_lon_rad;
+  const double              span_y = b.north_lat_rad - b.south_lat_rad;
+  return (span_x > span_y ? span_x : span_y) > c_obb_max_span_rad;
+}
+
 bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm::dmat4& view_proj, const glm::dvec3& eye_ecef)
 {
-  // ENU OBBs and a handful of surface samples cannot represent a Web Mercator cell that
-  // spans tens of degrees (z0 is the whole map, centered at lat 0 / lon 0). Horizon already
-  // limited us to the visible cap; skip OBB frustum so the root can split.
-  const geo::Lon_lat_bounds bounds = geo::tile_lon_lat_bounds(id);
-  const double              span =
-      std::max(bounds.east_lon_rad - bounds.west_lon_rad, bounds.north_lat_rad - bounds.south_lat_rad);
-  constexpr double c_obb_max_span_rad = 20.0 * geo::c_deg_to_rad;
-  if (span > c_obb_max_span_rad)
+  // ENU OBBs cannot represent a Web Mercator cell that spans tens of degrees (z0 is the whole
+  // map, centered at lat 0 / lon 0). Horizon already limited us to the visible cap; skip OBB
+  // frustum so the root can split.
+  if (tile_obb_is_coarse(id))
     return true;
 
   // Tile under the eye: the camera sits in / above this cell, so a distant ENU box (or a
@@ -339,8 +348,10 @@ bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm
   if (geo::lon_lat_to_tile(nadir.lon_rad, nadir.lat_rad, id.z) == id)
     return true;
 
-  // Broadphase: OBB vs frustum side planes (Gribb-Hartmann).
-  // glm is column-major: row i is (m[0][i], m[1][i], m[2][i], m[3][i]).
+  // OBB vs frustum side planes (Gribb-Hartmann). glm is column-major: row i is
+  // (m[0][i], m[1][i], m[2][i], m[3][i]). Surface-sample NDC overlap used to follow this and
+  // false-rejected horizon tiles (corners behind the limb / near plane while the tile is on
+  // screen). Extra off-screen tiles from a fat height pad are cheaper than holes.
   const glm::dvec4 row0(view_proj[0][0], view_proj[1][0], view_proj[2][0], view_proj[3][0]);
   const glm::dvec4 row1(view_proj[0][1], view_proj[1][1], view_proj[2][1], view_proj[3][1]);
   const glm::dvec4 row3(view_proj[0][3], view_proj[1][3], view_proj[2][3], view_proj[3][3]);
@@ -357,59 +368,6 @@ bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm
       return false;
   }
 
-  const double alt_m = std::max(1.0, glm::length(eye_ecef) - geo::c_earth_radius);
-
-  const glm::dvec3 d(glm::dot(eye_ecef - obb.center, obb.axis[0]), glm::dot(eye_ecef - obb.center, obb.axis[1]),
-                     glm::dot(eye_ecef - obb.center, obb.axis[2]));
-  const double     qx         = std::clamp(d.x, -obb.half.x, obb.half.x);
-  const double     qy         = std::clamp(d.y, -obb.half.y, obb.half.y);
-  const double     horiz_dist = std::hypot(d.x - qx, d.y - qy);
-  const double     horiz_r    = std::max(obb.half.x, obb.half.y);
-
-  // Close-up / underfoot: surface samples often straddle the near plane or sit behind the eye
-  // when tilted. Use the plan-view radius so a tall height pad does not keep off-screen tiles.
-  if (horiz_dist <= std::max(horiz_r * 1.5, alt_m * 2.0))
-    return true;
-
-  // Narrowphase: project surface samples at the OBB height range; require NDC AABB overlap.
-  constexpr double c_uvs[5][2] = {{0.0, 0.0}, {1.0, 0.0}, {0.0, 1.0}, {1.0, 1.0}, {0.5, 0.5}};
-  const double     heights[2]  = {obb.height_min_m, obb.height_max_m};
-  const int        n_h         = (obb.height_min_m == obb.height_max_m) ? 1 : 2;
-  bool             any_front   = false;
-  double           min_x = 0.0, min_y = 0.0, max_x = 0.0, max_y = 0.0;
-
-  for (int ih = 0; ih < n_h; ++ih)
-    for (const auto& uv : c_uvs)
-    {
-      double lon = 0.0, lat = 0.0;
-      geo::tile_uv_to_lon_lat(id, uv[0], uv[1], lon, lat);
-      const glm::dvec3 p    = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, heights[ih]});
-      const glm::dvec4 clip = view_proj * glm::dvec4(p, 1.0);
-      if (clip.w <= 1e-9)
-        continue;
-
-      const double inv_w = 1.0 / clip.w;
-      const double ndc_x = clip.x * inv_w;
-      const double ndc_y = clip.y * inv_w;
-      if (!any_front)
-      {
-        min_x = max_x = ndc_x;
-        min_y = max_y = ndc_y;
-        any_front     = true;
-      }
-      else
-      {
-        min_x = std::min(min_x, ndc_x);
-        max_x = std::max(max_x, ndc_x);
-        min_y = std::min(min_y, ndc_y);
-        max_y = std::max(max_y, ndc_y);
-      }
-    }
-
-  if (!any_front)
-    return horiz_dist <= horiz_r * 2.0;
-
-  constexpr double c_margin = 0.15;
-  return max_x >= -1.0 - c_margin && min_x <= 1.0 + c_margin && max_y >= -1.0 - c_margin && min_y <= 1.0 + c_margin;
+  return true;
 }
 } // namespace globe

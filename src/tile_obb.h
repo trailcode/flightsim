@@ -56,10 +56,11 @@ void tile_obb_view_depth_range(const Tile_obb& obb, const glm::dvec3& eye, const
 // Screen-space error proxy: max projected OBB AABB extent in pixels.
 double tile_obb_sse_pixels(const Tile_obb& obb, const glm::dmat4& view_proj, int viewport_w, int viewport_h);
 
-// True if the tile may intersect the view frustum. Broadphase: OBB vs side planes.
-// Narrowphase: surface samples at height_min/max must overlap the NDC viewport (rejects fat
-// OBBs that poke into the frustum while the surface is off-screen). Coarse tiles (lon/lat
-// span > 20 deg) and the tile under the eye skip the OBB tests. Close-up uses the horizontal
-// footprint so a tall height pad does not skip narrowphase for distant tiles.
+// True when lon/lat span is too large for an ENU OBB (typically z0-z3, > 20 deg).
+bool tile_obb_is_coarse(const geo::Tile_id& id);
+
+// True if the tile may intersect the view frustum. OBB vs side planes. Coarse tiles (lon/lat
+// span > 20 deg) and the tile under the eye skip the OBB tests. Surface-sample NDC overlap is
+// not used: at orbit / horizon those samples miss on-screen tiles and punch holes.
 bool tile_frustum_visible(const geo::Tile_id& id, const Tile_obb& obb, const glm::dmat4& view_proj, const glm::dvec3& eye_ecef);
 } // namespace globe
