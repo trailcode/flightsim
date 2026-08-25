@@ -62,8 +62,9 @@ Also on this branch: empty/single-tile selection hole-fill (`Single tile fix`), 
 ### Related
 
 - PR: https://github.com/trailcode/flightsim/pull/21
+- Follow-up (blank globe): https://github.com/trailcode/flightsim/issues/22
 - Branch: `Trailcode/fixes`
-- Commits: `ffa9f1f` Single tile fix; `ec9d47d` Missing tiles fix.
+- Commits: `ffa9f1f` Single tile fix; `ec9d47d` Missing tiles fix; `d957b0b` blank-globe near/far / hole-fill.
 
 ### Test plan
 
