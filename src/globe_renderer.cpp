@@ -1726,8 +1726,17 @@ glm::dmat4 Globe_renderer::active_projection_(const camera::Globe_camera& cam, f
 
 void Globe_renderer::compute_near_far_(const camera::Globe_camera& cam)
 {
-  const glm::dvec3 eye     = cam.eye_ecef();
-  const glm::dvec3 forward = glm::normalize(cam.target_ecef() - eye);
+  const glm::dvec3 eye   = cam.eye_ecef();
+  const glm::dvec3 delta = cam.target_ecef() - eye;
+  if (glm::dot(delta, delta) < 1e-12)
+  {
+    const double alt = cam.range();
+    m_near           = std::max(0.05, std::min(alt * 0.02, alt * 0.25));
+    m_far            = std::max(m_near * 100.0, glm::length(eye) + geo::c_earth_radius * 2.0);
+    return;
+  }
+
+  const glm::dvec3 forward = glm::normalize(delta);
 
   double min_z = std::numeric_limits<double>::max();
   double max_z = 0.0;
@@ -1743,8 +1752,8 @@ void Globe_renderer::compute_near_far_(const camera::Globe_camera& cam)
 
   for (const geo::Tile_id& id : m_visible)
   {
-    const Tile_obb obb     = make_tile_obb(id);
-    const bool     coarse  = tile_obb_is_coarse(id);
+    const Tile_obb obb    = make_tile_obb(id);
+    const bool     coarse = tile_obb_is_coarse(id);
     for (const glm::dvec3& corner : obb.corners)
     {
       const double z = glm::dot(corner - eye, forward);
@@ -1756,11 +1765,11 @@ void Globe_renderer::compute_near_far_(const camera::Globe_camera& cam)
         min_z = std::min(min_z, z);
     }
 
-    // Near plane is perpendicular to `forward`. Euclidean closest-to-eye can sit behind that
-    // plane (z <= 0) on a tilted mid-field ridge; corners then leave min_z at the far face
-    // and the mesh is clipped while OBB wireframes remain. Use the box support along forward.
-    // Continent-sized ENU boxes (coarse hole-fill parents) swallow the camera at orbit
-    // altitude and must not collapse near to 0.05 m (that punches holes in every mesh).
+    // Near plane is perpendicular to `forward`. Use the box support along that axis so a
+    // tilted ridge is not clipped when only the far face has a positive corner depth.
+    // Coarse ENU boxes (span > 20 deg) and boxes that contain / straddle the eye must not
+    // drive near: they collapse it to centimeters and punch holes, or floor it so high
+    // that every mesh is clipped.
     double box_min_z = 0.0;
     double box_max_z = 0.0;
     tile_obb_view_depth_range(obb, eye, forward, box_min_z, box_max_z);
@@ -1768,11 +1777,7 @@ void Globe_renderer::compute_near_far_(const camera::Globe_camera& cam)
       continue;
 
     max_z = std::max(max_z, box_max_z);
-    if (coarse)
-      continue;
-    else if (box_min_z <= 0.0)
-      min_z = std::min(min_z, 0.1);
-    else
+    if (!coarse && box_min_z > 0.0)
       min_z = std::min(min_z, box_min_z);
   }
 
@@ -1796,24 +1801,23 @@ void Globe_renderer::compute_near_far_(const camera::Globe_camera& cam)
     consider(glm::dvec3(0.0, 0.0, -R));
   }
 
+  const double alt      = cam.range();
+  const double alt_near = std::max(0.05, alt * 0.02);
+  const double horizon  = std::sqrt(std::max(0.0, 2.0 * geo::c_earth_radius * alt + alt * alt));
+  const double heur_far = std::max(alt_near * 100.0, glm::length(eye) + geo::c_earth_radius * 2.0);
+
   if (max_z <= 0.0 || min_z == std::numeric_limits<double>::max())
   {
-    // Nothing selected yet (e.g. first frame): fall back to the altitude heuristic.
-    const double alt = cam.range();
-    m_near           = std::max(0.05, std::min(alt * 0.02, alt * 0.25));
-    m_far            = std::max(m_near * 100.0, glm::length(eye) + geo::c_earth_radius * 2.0);
+    // Nothing usable for a tight frustum (first frame, only coarse / straddling boxes).
+    m_near = std::max(0.05, std::min(alt_near, alt * 0.25));
+    m_far  = heur_far;
     return;
   }
 
-  // Margin: a mesh OBB can contain the eye or straddle the look-direction plane when tilted.
-  // Corner-only / closest-to-eye depths then leave min_z at a far face and clip the surface.
-  const double alt       = cam.range();
-  const double alt_near  = std::max(0.05, alt * 0.02);
-  const double alt_floor = std::max(0.05, alt * 0.001);
-  // Floor near with altitude so a leftover straddle (min_z ~ 0.1 m) cannot collapse the
-  // depth buffer at orbit (0.05 m / 6500 km punches holes in every terrain triangle).
-  m_near = std::clamp(min_z * 0.5, alt_floor, alt_near);
-  m_far  = std::max(max_z * 1.5, std::max(m_near * 2.0, alt + 1.0));
+  // Cap near by 2% of altitude so a distant min_z cannot push the plane past close terrain.
+  // Do not floor by altitude: ellipsoid height can exceed AGL and clip the mesh.
+  m_near = std::min(std::max(0.05, min_z * 0.5), alt_near);
+  m_far  = std::max(max_z * 1.5, std::max(m_near * 2.0, std::max(alt + horizon, heur_far)));
 }
 
 void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect)

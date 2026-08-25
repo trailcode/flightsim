@@ -281,7 +281,8 @@ bool subtree_selected_(const geo::Tile_id& root, const std::unordered_set<geo::T
 void expect_no_on_screen_sibling_holes_(const camera::Globe_camera& cam, const std::vector<geo::Tile_id>& tiles)
 {
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> selected(tiles.begin(), tiles.end());
-  const glm::dvec3                                    eye = cam.eye_ecef();
+  const glm::dvec3                                    eye       = cam.eye_ecef();
+  const glm::dmat4                                    view_proj = cam.projection_matrix(1280.0 / 720.0) * cam.view_matrix();
   for (const geo::Tile_id& s : tiles)
   {
     if (s.z == 0)
@@ -298,7 +299,11 @@ void expect_no_on_screen_sibling_holes_(const camera::Globe_camera& cam, const s
     };
     for (const geo::Tile_id& c : ch)
     {
-      if (!subtree_selected_(c, selected) && globe::tile_horizon_visible(c, eye))
+      const geo::Tile_id     under = geo::lon_lat_to_tile(cam.look_at_lon(), cam.look_at_lat(), c.z);
+      const globe::Tile_obb  obb   = globe::make_tile_obb(c);
+      const bool             on_screen =
+          globe::tile_horizon_visible(c, eye) && (under == c || globe::tile_frustum_visible(c, obb, view_proj, eye));
+      if (!subtree_selected_(c, selected) && on_screen)
         ADD_FAILURE() << "on-screen hole: missing sibling " << c.z << "/" << c.x << "/" << c.y << " of selected "
                       << s.z << "/" << s.x << "/" << s.y;
       else
@@ -616,6 +621,26 @@ TEST(Globe, SelectTilesTiltedCloseUpDoesNotCollapseToOneTile)
   }
 }
 
+int tiles_in_front_(const camera::Globe_camera& cam, const std::vector<geo::Tile_id>& tiles)
+{
+  const glm::dvec3 eye   = cam.eye_ecef();
+  const glm::dvec3 delta = cam.target_ecef() - eye;
+  if (glm::dot(delta, delta) < 1e-12)
+    return 0;
+
+  const glm::dvec3 forward = glm::normalize(delta);
+  int              n       = 0;
+  for (const geo::Tile_id& id : tiles)
+  {
+    double box_min_z = 0.0;
+    double box_max_z = 0.0;
+    globe::tile_obb_view_depth_range(globe::make_tile_obb(id), eye, forward, box_min_z, box_max_z);
+    if (box_max_z > 0.0)
+      ++n;
+  }
+  return n;
+}
+
 TEST(Globe, SelectTilesTiltedOrbitHasNoSiblingHoles)
 {
   // Regression: at ~715 km with ~43 deg tilt, frustum NDC samples dropped on-screen children
@@ -638,6 +663,50 @@ TEST(Globe, SelectTilesTiltedOrbitHasNoSiblingHoles)
   EXPECT_GE(tiles.size(), 16u) << "tilt_deg=" << cam.tilt_deg() << " alt=" << cam.range()
                                << " count=" << stats.tile_count;
   expect_no_on_screen_sibling_holes_(cam, tiles);
+}
+
+TEST(Globe, SelectedTilesSurviveNearFar)
+{
+  struct Pose
+  {
+    const char* name;
+    double      lat_deg;
+    double      lon_deg;
+    double      alt_m;
+    double      tilt_dy;
+  };
+  const Pose poses[] = {
+      {"default-ish", 20.0, -30.0, geo::c_earth_radius * 1.5, 0.0},
+      {"orbit-tilt", 28.6686, -100.4566, 715603.0, 170.0},
+      {"close-up", 40.0, -105.0, 500.0, 0.0},
+      {"close-tilt", 40.0, -105.0, 500.0, 240.0},
+      {"mountain-low", 39.0, -106.0, 50.0, 80.0},
+  };
+
+  globe::set_unmeshed_obb_height_pad(true, nullptr);
+  for (const Pose& p : poses)
+  {
+    camera::Globe_camera cam;
+    const double         lat = p.lat_deg * geo::c_deg_to_rad;
+    const double         lon = p.lon_deg * geo::c_deg_to_rad;
+    cam.set_view_lat_lon(lat, lon);
+    cam.set_distance(geo::c_earth_radius + p.alt_m);
+    if (p.tilt_dy > 0.0)
+    {
+      cam.begin_tilt_at(geo::geodetic_to_ecef(geo::Geodetic{lat, lon, 0.0}));
+      cam.tilt_drag(0.0, p.tilt_dy, 720.0);
+      cam.end_tilt();
+    }
+
+    globe::Tile_select_params params = make_select_params_(cam, 1280, 720);
+    params.max_tiles                 = 1024;
+    const std::vector<geo::Tile_id> tiles    = globe::select_tiles(params, nullptr);
+    const int                       in_front = tiles_in_front_(cam, tiles);
+    EXPECT_FALSE(tiles.empty()) << p.name;
+    EXPECT_GT(in_front, 0) << p.name << " tiles=" << tiles.size() << " alt=" << cam.range()
+                           << " tilt=" << cam.tilt_deg();
+  }
+  globe::set_unmeshed_obb_height_pad(false, nullptr);
 }
 
 TEST(Globe, LodMultiplierIncreasesRefinement)

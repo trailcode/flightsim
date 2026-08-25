@@ -263,15 +263,14 @@ std::vector<geo::Tile_id> select_tiles(const Tile_select_params& params, Tile_se
     consider_tile_(id, ctx);
   }
 
-  // A parent can pass frustum and then split while some or all children fail. Keep the parent
-  // when nothing landed, and force-select horizon-visible children that the frustum dropped so
-  // the quadtree has no on-screen holes (partial child cull used to pop tiles in and out).
+  // A parent can pass frustum and then split while every child fails. Keep that parent so the
+  // cut is not an empty hole. Do not force-select children the frustum rejected: those are
+  // off-screen (or behind the camera) and they pollute near/far and the GPU upload budget.
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> covered;
   covered.reserve(selected.size() * 8u + refined.size() * 4u);
   for (const geo::Tile_id& s : selected)
     mark_covered_(covered, s);
 
-  const glm::dvec3 eye = params.cam->eye_ecef();
   std::sort(refined.begin(), refined.end(),
             [](const geo::Tile_id& a, const geo::Tile_id& b) { return a.z > b.z; });
   for (const geo::Tile_id& p : refined)
@@ -280,21 +279,6 @@ std::vector<geo::Tile_id> select_tiles(const Tile_select_params& params, Tile_se
     {
       selected.push_back(p);
       mark_covered_(covered, p);
-    }
-    else
-    {
-      geo::Tile_id ch[4];
-      children4_(p, ch);
-      for (int i = 0; i < 4; ++i)
-      {
-        if (covered.find(ch[i]) == covered.end() && tile_horizon_visible(ch[i], eye))
-        {
-          selected.push_back(ch[i]);
-          mark_covered_(covered, ch[i]);
-        }
-        else
-          continue;
-      }
     }
   }
 

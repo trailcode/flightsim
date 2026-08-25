@@ -12,7 +12,7 @@ Maintainers: update this file when update/draw, GPU tile lifetime, or near/far p
 | Cache / HTTP | `tiles::Tile_cache` over `tiles::Tile_store` + `tiles::Http_client` (RAM 4096; Imagery + Elevation) |
 | GPU tiles    | Per-id mesh, texture, UBO, bind group; LRU keep-alive around the view (see below)                 |
 | Color        | `tile_texture_format_()` -- sRGB texture iff swapchain is sRGB                                    |
-| Near / far   | OBB depths, near capped by altitude (close-up must not clip)                                      |
+| Near / far   | OBB depths; near capped by altitude; far includes horizon (must not clip the globe)               |
 | Lighting     | **Sun offset** about Earth's axis relative to camera longitude; Lambert from smooth vertex normals (stitched across tile edges) |
 | Sky          | NASA cubemap above the Karman fade (80-100 km); scattering sky / limb inside the 100 km shell     |
 | Clouds       | Optional spherical shell (default 1-8 km): 2D coverage noise, beer-lambert + dual HG; second pass samples depth |
@@ -74,7 +74,7 @@ Cache pane knobs (**Total**, **Hide RAM**, **Disk cache**, **Disk cache size**, 
 
 Credit: NASA/GSFC SVS; Gaia DR2 ESA/Gaia/DPAC. Source: https://svs.gsfc.nasa.gov/4851/
 
-Tile OBBs start as sea-level footprints with ENU-Z padded by a height range (decoded ancestor Elevation, else Terrain3D -500..9000 m) while **Apply elevation** is on, then are refit to each GPU mesh on build/rebuild. Imagery SSE stays on the horizontal footprint. Near is clamped between `0.1%` and `2%` of altitude (and never below 0.05 m), using OBB support along the look direction so a tilt does not clip a closer tile face. Coarse OBBs (span > 20 deg) are ignored for the near plane; a continent-sized hole-fill parent can contain the camera at orbit and would otherwise collapse near to 0.05 m and punch holes in every triangle. Back-face cull is off so a camera under the mesh still draws.
+Tile OBBs start as sea-level footprints with ENU-Z padded by a height range (decoded ancestor Elevation, else Terrain3D -500..9000 m) while **Apply elevation** is on, then are refit to each GPU mesh on build/rebuild. Imagery SSE stays on the horizontal footprint. Near uses OBB support along the look direction, capped at `2%` of altitude (and never below 0.05 m) so a tilt does not clip a closer tile face. Coarse OBBs (span > 20 deg) and boxes that contain or straddle the eye are ignored for the near plane -- those would collapse near to centimeters (holes) or, if floored by ellipsoid altitude, clip every mesh. Far is at least the geometric horizon and the altitude-heuristic far so a tight cluster of mesh-fitted boxes cannot clip the globe. Back-face cull is off so a camera under the mesh still draws.
 
 ## Related
 
