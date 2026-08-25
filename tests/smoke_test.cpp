@@ -262,6 +262,55 @@ globe::Tile_select_params make_select_params_(const camera::Globe_camera& cam, i
   params.viewport_h = viewport_h;
   return params;
 }
+
+bool subtree_selected_(const geo::Tile_id& root, const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& selected)
+{
+  for (const geo::Tile_id& s : selected)
+  {
+    if (s.z < root.z)
+      continue;
+    geo::Tile_id a = s;
+    while (a.z > root.z)
+      a = geo::parent_tile(a);
+    if (a == root)
+      return true;
+  }
+  return false;
+}
+
+void expect_no_on_screen_sibling_holes_(const camera::Globe_camera& cam, const std::vector<geo::Tile_id>& tiles)
+{
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> selected(tiles.begin(), tiles.end());
+  const glm::dvec3                                    eye       = cam.eye_ecef();
+  const glm::dmat4                                    view_proj = cam.projection_matrix(1280.0 / 720.0) * cam.view_matrix();
+  for (const geo::Tile_id& s : tiles)
+  {
+    if (s.z == 0)
+      continue;
+    const geo::Tile_id parent = geo::parent_tile(s);
+    if (selected.find(parent) != selected.end())
+      continue;
+
+    const geo::Tile_id ch[4] = {
+        {parent.z + 1, parent.y * 2, parent.x * 2},
+        {parent.z + 1, parent.y * 2, parent.x * 2 + 1},
+        {parent.z + 1, parent.y * 2 + 1, parent.x * 2},
+        {parent.z + 1, parent.y * 2 + 1, parent.x * 2 + 1},
+    };
+    for (const geo::Tile_id& c : ch)
+    {
+      const geo::Tile_id     under = geo::lon_lat_to_tile(cam.look_at_lon(), cam.look_at_lat(), c.z);
+      const globe::Tile_obb  obb   = globe::make_tile_obb(c);
+      const bool             on_screen =
+          globe::tile_horizon_visible(c, eye) && (under == c || globe::tile_frustum_visible(c, obb, view_proj, eye));
+      if (!subtree_selected_(c, selected) && on_screen)
+        ADD_FAILURE() << "on-screen hole: missing sibling " << c.z << "/" << c.x << "/" << c.y << " of selected "
+                      << s.z << "/" << s.x << "/" << s.y;
+      else
+        continue;
+    }
+  }
+}
 } // namespace
 
 TEST(Globe, SelectTilesNeverEmptyWhenRotating)
@@ -463,7 +512,7 @@ TEST(Globe, GpuDrawIdsPrefersCoarserDescendant)
   EXPECT_EQ(draw[0], c0);
 }
 
-TEST(Globe, GpuDrawIdsPartialDescendantsSkipAncestor)
+TEST(Globe, GpuDrawIdsPartialDescendantsKeepAncestor)
 {
   const geo::Tile_id gp{0, 0, 0};
   const geo::Tile_id p{1, 0, 0};
@@ -471,8 +520,55 @@ TEST(Globe, GpuDrawIdsPartialDescendantsSkipAncestor)
 
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{gp, c0};
   const std::vector<geo::Tile_id>                     draw = globe::gpu_draw_ids({p}, ready);
-  ASSERT_EQ(draw.size(), 1u);
-  EXPECT_EQ(draw[0], c0);
+  ASSERT_EQ(draw.size(), 2u);
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> got(draw.begin(), draw.end());
+  EXPECT_EQ(got.count(gp), 1u);
+  EXPECT_EQ(got.count(c0), 1u);
+}
+
+TEST(Globe, GpuDrawIdsMixedZoomDescendantsCoverParent)
+{
+  const geo::Tile_id p{1, 0, 0};
+  const geo::Tile_id c1{2, 0, 1};
+  const geo::Tile_id c2{2, 1, 0};
+  const geo::Tile_id c3{2, 1, 1};
+  const geo::Tile_id g00{3, 0, 0};
+  const geo::Tile_id g01{3, 0, 1};
+  const geo::Tile_id g10{3, 1, 0};
+  const geo::Tile_id g11{3, 1, 1};
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{p, c1, c2, c3, g00, g01, g10, g11};
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> exact{c1, c2, c3, g00, g01, g10, g11};
+  const std::vector<geo::Tile_id>                     draw = globe::gpu_draw_ids({p}, ready, exact);
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> got(draw.begin(), draw.end());
+  EXPECT_EQ(got.count(p), 0u);
+  EXPECT_EQ(got.count(c1), 1u);
+  EXPECT_EQ(got.count(c2), 1u);
+  EXPECT_EQ(got.count(c3), 1u);
+  EXPECT_EQ(got.count(g00), 1u);
+  EXPECT_EQ(got.count(g01), 1u);
+  EXPECT_EQ(got.count(g10), 1u);
+  EXPECT_EQ(got.count(g11), 1u);
+}
+
+TEST(Globe, GpuDrawIdsPartialExactChildrenKeepFallbackParent)
+{
+  const geo::Tile_id p{1, 0, 0};
+  const geo::Tile_id c0{2, 0, 0};
+  const geo::Tile_id c1{2, 0, 1};
+  const geo::Tile_id c2{2, 1, 0};
+  const geo::Tile_id c3{2, 1, 1};
+
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> ready{p, c0};
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> exact{c0};
+  const std::vector<geo::Tile_id>                     draw = globe::gpu_draw_ids({p}, ready, exact);
+  ASSERT_EQ(draw.size(), 2u);
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> got(draw.begin(), draw.end());
+  EXPECT_EQ(got.count(p), 1u);
+  EXPECT_EQ(got.count(c0), 1u);
+  EXPECT_EQ(got.count(c1), 0u);
+  EXPECT_EQ(got.count(c2), 0u);
+  EXPECT_EQ(got.count(c3), 0u);
 }
 
 TEST(Globe, GpuDrawIdsGrandchildrenWhenChildrenMissing)
@@ -495,6 +591,122 @@ TEST(Globe, GpuDrawIdsAncestorWhenNoDescendants)
   const std::vector<geo::Tile_id>                     draw = globe::gpu_draw_ids({p}, ready);
   ASSERT_EQ(draw.size(), 1u);
   EXPECT_EQ(draw[0], gp);
+}
+
+TEST(Globe, SelectTilesTiltedCloseUpDoesNotCollapseToOneTile)
+{
+  // Regression: a tilted close-up frustum-culled the z0 root (ENU OBB at lat 0 / lon 0), so
+  // BFS visited one tile, the empty fallback left a single z18 postage stamp, and neighbors
+  // never loaded until the camera moved.
+  camera::Globe_camera cam;
+  const double         lat = 40.0 * geo::c_deg_to_rad;
+  const double         lon = -105.0 * geo::c_deg_to_rad;
+  cam.set_view_lat_lon(lat, lon);
+  cam.set_distance(geo::c_earth_radius + 500.0);
+
+  const glm::dvec3 pivot = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, 0.0});
+  for (const double dy : {0.0, 80.0, 160.0, 240.0, 320.0})
+  {
+    camera::Globe_camera tilted = cam;
+    tilted.begin_tilt_at(pivot);
+    tilted.tilt_drag(0.0, dy, 720.0);
+    tilted.end_tilt();
+
+    globe::Tile_selector_stats      stats{};
+    const std::vector<geo::Tile_id> tiles = globe::select_tiles(make_select_params_(tilted, 1280, 720), &stats);
+    EXPECT_GT(tiles.size(), 1u) << "tilt dy=" << dy << " alt=" << tilted.range() << " tilt_deg=" << tilted.tilt_deg()
+                                << " count=" << stats.tile_count << " visited=" << stats.tiles_visited;
+    EXPECT_GE(stats.tile_count, 8) << "tilt dy=" << dy << " alt=" << tilted.range();
+    EXPECT_GE(stats.tiles_visited, 8) << "tilt dy=" << dy;
+  }
+}
+
+int tiles_in_front_(const camera::Globe_camera& cam, const std::vector<geo::Tile_id>& tiles)
+{
+  const glm::dvec3 eye   = cam.eye_ecef();
+  const glm::dvec3 delta = cam.target_ecef() - eye;
+  if (glm::dot(delta, delta) < 1e-12)
+    return 0;
+
+  const glm::dvec3 forward = glm::normalize(delta);
+  int              n       = 0;
+  for (const geo::Tile_id& id : tiles)
+  {
+    double box_min_z = 0.0;
+    double box_max_z = 0.0;
+    globe::tile_obb_view_depth_range(globe::make_tile_obb(id), eye, forward, box_min_z, box_max_z);
+    if (box_max_z > 0.0)
+      ++n;
+  }
+  return n;
+}
+
+TEST(Globe, SelectTilesTiltedOrbitHasNoSiblingHoles)
+{
+  // Regression: at ~715 km with ~43 deg tilt, frustum NDC samples dropped on-screen children
+  // while siblings stayed, so tiles popped in/out and the globe looked like Swiss cheese.
+  camera::Globe_camera cam;
+  const double         lat = 28.6686 * geo::c_deg_to_rad;
+  const double         lon = -100.4566 * geo::c_deg_to_rad;
+  cam.set_view_lat_lon(lat, lon);
+  cam.set_distance(geo::c_earth_radius + 715603.0);
+
+  const glm::dvec3 pivot = geo::geodetic_to_ecef(geo::Geodetic{lat, lon, 0.0});
+  cam.begin_tilt_at(pivot);
+  cam.tilt_drag(0.0, 170.0, 720.0);
+  cam.end_tilt();
+
+  globe::Tile_select_params params = make_select_params_(cam, 1280, 720);
+  params.max_tiles                 = 1024;
+  globe::Tile_selector_stats stats{};
+  const std::vector<geo::Tile_id> tiles = globe::select_tiles(params, &stats);
+  EXPECT_GE(tiles.size(), 16u) << "tilt_deg=" << cam.tilt_deg() << " alt=" << cam.range()
+                               << " count=" << stats.tile_count;
+  expect_no_on_screen_sibling_holes_(cam, tiles);
+}
+
+TEST(Globe, SelectedTilesSurviveNearFar)
+{
+  struct Pose
+  {
+    const char* name;
+    double      lat_deg;
+    double      lon_deg;
+    double      alt_m;
+    double      tilt_dy;
+  };
+  const Pose poses[] = {
+      {"default-ish", 20.0, -30.0, geo::c_earth_radius * 1.5, 0.0},
+      {"orbit-tilt", 28.6686, -100.4566, 715603.0, 170.0},
+      {"close-up", 40.0, -105.0, 500.0, 0.0},
+      {"close-tilt", 40.0, -105.0, 500.0, 240.0},
+      {"mountain-low", 39.0, -106.0, 50.0, 80.0},
+  };
+
+  globe::set_unmeshed_obb_height_pad(true, nullptr);
+  for (const Pose& p : poses)
+  {
+    camera::Globe_camera cam;
+    const double         lat = p.lat_deg * geo::c_deg_to_rad;
+    const double         lon = p.lon_deg * geo::c_deg_to_rad;
+    cam.set_view_lat_lon(lat, lon);
+    cam.set_distance(geo::c_earth_radius + p.alt_m);
+    if (p.tilt_dy > 0.0)
+    {
+      cam.begin_tilt_at(geo::geodetic_to_ecef(geo::Geodetic{lat, lon, 0.0}));
+      cam.tilt_drag(0.0, p.tilt_dy, 720.0);
+      cam.end_tilt();
+    }
+
+    globe::Tile_select_params params = make_select_params_(cam, 1280, 720);
+    params.max_tiles                 = 1024;
+    const std::vector<geo::Tile_id> tiles    = globe::select_tiles(params, nullptr);
+    const int                       in_front = tiles_in_front_(cam, tiles);
+    EXPECT_FALSE(tiles.empty()) << p.name;
+    EXPECT_GT(in_front, 0) << p.name << " tiles=" << tiles.size() << " alt=" << cam.range()
+                           << " tilt=" << cam.tilt_deg();
+  }
+  globe::set_unmeshed_obb_height_pad(false, nullptr);
 }
 
 TEST(Globe, LodMultiplierIncreasesRefinement)
@@ -665,6 +877,53 @@ TEST(Tiles, StorePutGetRoundtrip)
   EXPECT_TRUE(done);
   EXPECT_TRUE(hit);
   EXPECT_EQ(got, body);
+  store.shutdown();
+}
+
+TEST(Tiles, StoreClearDropsBodies)
+{
+  tiles::Tile_store               store(":memory:");
+  const std::string               url = "https://example.invalid/tile/clear/1";
+  const std::vector<std::uint8_t> body{0x11, 0x22, 0x33};
+
+  store.put(url, body);
+
+  const auto put_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (store.stats().entries < 1 && std::chrono::steady_clock::now() < put_deadline)
+  {
+    store.poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  EXPECT_GE(store.stats().entries, 1);
+
+  store.clear();
+
+  const auto clear_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (store.stats().entries != 0 && std::chrono::steady_clock::now() < clear_deadline)
+  {
+    store.poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+  EXPECT_EQ(store.stats().entries, 0);
+
+  bool done = false;
+  bool hit  = false;
+  store.get(url,
+            [&](tiles::Tile_store_result r)
+            {
+              done = true;
+              hit  = r.hit;
+            });
+
+  const auto get_deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+  while (!done && std::chrono::steady_clock::now() < get_deadline)
+  {
+    store.poll();
+    std::this_thread::sleep_for(std::chrono::milliseconds(1));
+  }
+
+  EXPECT_TRUE(done);
+  EXPECT_FALSE(hit);
   store.shutdown();
 }
 

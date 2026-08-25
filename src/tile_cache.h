@@ -156,7 +156,8 @@ class Tile_cache
   void poll(); // Frame stamp, store, HTTP completions, then CPU decode/mesh jobs.
   // After visible tiles are touched: cancel Loading downloads not used this frame.
   void             cancel_unneeded_downloads();
-  void             clear(); // Drop RAM entries; cancels in-flight store/HTTP/CPU jobs. Disk store is kept.
+  void             clear();      // Drop RAM entries; cancels in-flight store/HTTP/CPU jobs. Disk store is kept.
+  void             clear_disk(); // Stop disk ensure, then wipe the persistent store.
   Job_cpu&         cpu_jobs() { return m_jobs; }
   Tile_cache_stats stats() const;
   std::size_t      capacity() const { return m_capacity; }

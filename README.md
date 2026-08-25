@@ -31,6 +31,8 @@ The ImGui **cache** pane uses a property table for RAM working set (entries / re
 - Native **Disk cache size** (GB double, default 2, range 0.05–64) is the SQLite LRU cap. WASM uses the browser origin quota.
 - Tile downloads run concurrently (native thread pool / WASM Web Workers). **Worker threads** (default 8, range 1–32) sets the pool size.
 - **GPU uploads / frame** (default 16, range 1–64) caps how many new or upgraded tile meshes/textures are created on the GPU each frame.
+- **Clear tiles** drops GPU meshes/textures and the RAM tile cache; bodies still on disk reload from there (or the network if **Disk cache** is off).
+- **Clear cache** does the same and also deletes the persistent store (native SQLite file contents / WASM Cache Storage), so tiles refetch from the network.
 
 ## Panels
 

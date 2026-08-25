@@ -1062,6 +1062,64 @@ void append_adjacent_visible_(const geo::Tile_id& id, const std::unordered_set<g
   }
 }
 
+bool is_strict_descendant_(const geo::Tile_id& desc, const geo::Tile_id& anc)
+{
+  if (desc.z <= anc.z)
+    return false;
+
+  geo::Tile_id a = desc;
+  while (a.z > anc.z)
+    a = geo::parent_tile(a);
+  return a == anc;
+}
+
+// True when `desc` tiles include a complete child quadtree for `root` (four children, or
+// grandchildren that merge to the same cover). Partial leftover children must not hide `root`.
+bool descendants_cover_tile_(const geo::Tile_id& root, const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& desc)
+{
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> layer;
+  int                                                 max_z = root.z;
+  for (const geo::Tile_id& d : desc)
+  {
+    if (is_strict_descendant_(d, root))
+    {
+      layer.insert(d);
+      max_z = std::max(max_z, d.z);
+    }
+  }
+
+  if (layer.empty())
+    return false;
+
+  if (layer.find(root) != layer.end())
+    return true;
+
+  for (int z = max_z; z > root.z; --z)
+  {
+    std::unordered_set<geo::Tile_id, geo::Tile_id_hash> parents;
+    for (const geo::Tile_id& t : layer)
+    {
+      if (t.z == z)
+        parents.insert(geo::parent_tile(t));
+    }
+
+    for (const geo::Tile_id& par : parents)
+    {
+      const geo::Tile_id ch[4] = {
+          {par.z + 1, par.y * 2, par.x * 2},
+          {par.z + 1, par.y * 2, par.x * 2 + 1},
+          {par.z + 1, par.y * 2 + 1, par.x * 2},
+          {par.z + 1, par.y * 2 + 1, par.x * 2 + 1},
+      };
+      if (layer.find(ch[0]) != layer.end() && layer.find(ch[1]) != layer.end() && layer.find(ch[2]) != layer.end() &&
+          layer.find(ch[3]) != layer.end())
+        layer.insert(par);
+    }
+  }
+
+  return layer.find(root) != layer.end();
+}
+
 void collect_ready_descendants_(const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& selected_set,
                                 const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& unready_selected,
                                 const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& gpu_ready,
@@ -1123,18 +1181,11 @@ void collect_ready_descendants_(const std::unordered_set<geo::Tile_id, geo::Tile
   }
 
   covered_selected.clear();
-  for (const geo::Tile_id& d : descendants)
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> desc_set(descendants.begin(), descendants.end());
+  for (const geo::Tile_id& id : unready_selected)
   {
-    geo::Tile_id a = d;
-    while (a.z > 0)
-    {
-      a = geo::parent_tile(a);
-      if (unready_selected.find(a) != unready_selected.end())
-      {
-        covered_selected.insert(a);
-        break;
-      }
-    }
+    if (descendants_cover_tile_(id, desc_set))
+      covered_selected.insert(id);
   }
 }
 } // namespace
@@ -1258,6 +1309,12 @@ void Globe_renderer::clear_tiles()
   set_unmeshed_obb_height_pad(false, nullptr);
   m_imagery.clear();
   m_stats = {};
+}
+
+void Globe_renderer::clear_cache()
+{
+  clear_tiles();
+  m_imagery.clear_disk();
 }
 
 void Globe_renderer::set_max_gpu_uploads_per_frame(int n)
@@ -1669,8 +1726,17 @@ glm::dmat4 Globe_renderer::active_projection_(const camera::Globe_camera& cam, f
 
 void Globe_renderer::compute_near_far_(const camera::Globe_camera& cam)
 {
-  const glm::dvec3 eye     = cam.eye_ecef();
-  const glm::dvec3 forward = glm::normalize(cam.target_ecef() - eye);
+  const glm::dvec3 eye   = cam.eye_ecef();
+  const glm::dvec3 delta = cam.target_ecef() - eye;
+  if (glm::dot(delta, delta) < 1e-12)
+  {
+    const double alt = cam.range();
+    m_near           = std::max(0.05, std::min(alt * 0.02, alt * 0.25));
+    m_far            = std::max(m_near * 100.0, glm::length(eye) + geo::c_earth_radius * 2.0);
+    return;
+  }
+
+  const glm::dvec3 forward = glm::normalize(delta);
 
   double min_z = std::numeric_limits<double>::max();
   double max_z = 0.0;
@@ -1686,22 +1752,32 @@ void Globe_renderer::compute_near_far_(const camera::Globe_camera& cam)
 
   for (const geo::Tile_id& id : m_visible)
   {
-    const Tile_obb obb = make_tile_obb(id);
+    const Tile_obb obb    = make_tile_obb(id);
+    const bool     coarse = tile_obb_is_coarse(id);
     for (const glm::dvec3& corner : obb.corners)
-      consider(corner);
+    {
+      const double z = glm::dot(corner - eye, forward);
+      if (z <= 0.0)
+        continue;
 
-    // Near plane is perpendicular to `forward`. Euclidean closest-to-eye can sit behind that
-    // plane (z <= 0) on a tilted mid-field ridge; corners then leave min_z at the far face
-    // and the mesh is clipped while OBB wireframes remain. Use the box support along forward.
+      max_z = std::max(max_z, z);
+      if (!coarse)
+        min_z = std::min(min_z, z);
+    }
+
+    // Near plane is perpendicular to `forward`. Use the box support along that axis so a
+    // tilted ridge is not clipped when only the far face has a positive corner depth.
+    // Coarse ENU boxes (span > 20 deg) and boxes that contain / straddle the eye must not
+    // drive near: they collapse it to centimeters and punch holes, or floor it so high
+    // that every mesh is clipped.
     double box_min_z = 0.0;
     double box_max_z = 0.0;
     tile_obb_view_depth_range(obb, eye, forward, box_min_z, box_max_z);
     if (box_max_z <= 0.0)
       continue;
 
-    if (box_min_z <= 0.0)
-      min_z = std::min(min_z, 0.1);
-    else
+    max_z = std::max(max_z, box_max_z);
+    if (!coarse && box_min_z > 0.0)
       min_z = std::min(min_z, box_min_z);
   }
 
@@ -1725,21 +1801,23 @@ void Globe_renderer::compute_near_far_(const camera::Globe_camera& cam)
     consider(glm::dvec3(0.0, 0.0, -R));
   }
 
+  const double alt      = cam.range();
+  const double alt_near = std::max(0.05, alt * 0.02);
+  const double horizon  = std::sqrt(std::max(0.0, 2.0 * geo::c_earth_radius * alt + alt * alt));
+  const double heur_far = std::max(alt_near * 100.0, glm::length(eye) + geo::c_earth_radius * 2.0);
+
   if (max_z <= 0.0 || min_z == std::numeric_limits<double>::max())
   {
-    // Nothing selected yet (e.g. first frame): fall back to the altitude heuristic.
-    const double alt = cam.range();
-    m_near           = std::max(0.05, std::min(alt * 0.02, alt * 0.25));
-    m_far            = std::max(m_near * 100.0, glm::length(eye) + geo::c_earth_radius * 2.0);
+    // Nothing usable for a tight frustum (first frame, only coarse / straddling boxes).
+    m_near = std::max(0.05, std::min(alt_near, alt * 0.25));
+    m_far  = heur_far;
     return;
   }
 
-  // Margin: a mesh OBB can contain the eye or straddle the look-direction plane when tilted.
-  // Corner-only / closest-to-eye depths then leave min_z at a far face and clip the surface.
-  const double alt      = cam.range();
-  const double alt_near = std::max(0.05, alt * 0.02);
-  m_near                = std::min(std::max(0.05, min_z * 0.5), alt_near);
-  m_far                 = std::max(max_z * 1.5, std::max(m_near * 2.0, alt + 1.0));
+  // Cap near by 2% of altitude so a distant min_z cannot push the plane past close terrain.
+  // Do not floor by altitude: ellipsoid height can exceed AGL and clip the mesh.
+  m_near = std::min(std::max(0.05, min_z * 0.5), alt_near);
+  m_far  = std::max(max_z * 1.5, std::max(m_near * 2.0, std::max(alt + horizon, heur_far)));
 }
 
 void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect)

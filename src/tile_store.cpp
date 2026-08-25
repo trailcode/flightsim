@@ -81,6 +81,18 @@ EM_JS(void, flightsim_store_put, (const char* url, const uint8_t* ptr, int n), {
     }
   })();
 });
+
+EM_JS(void, flightsim_store_clear, (), {
+  (async function() {
+    try
+    {
+      await caches.delete("flightsim-tiles");
+    }
+    catch (err)
+    {
+    }
+  })();
+});
 #endif
 } // namespace
 
@@ -146,6 +158,36 @@ void Tile_store::set_max_bytes(std::uint64_t n)
     m_shrink_pending = true;
   }
   m_cv.notify_one();
+#endif
+}
+
+void Tile_store::clear()
+{
+  if (m_shutdown)
+    return;
+
+#if defined(__EMSCRIPTEN__)
+  flightsim_store_clear();
+  {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_bytes   = 0;
+    m_entries = 0;
+  }
+#else
+  std::vector<Get_item> dropped;
+  {
+    std::lock_guard<std::mutex> lock(m_work_mutex);
+    while (!m_gets.empty())
+    {
+      dropped.push_back(std::move(m_gets.front()));
+      m_gets.pop_front();
+    }
+    m_puts.clear();
+    m_clear_pending = true;
+  }
+  m_cv.notify_one();
+  for (Get_item& item : dropped)
+    complete_cancelled_(item.id, std::move(item.callback));
 #endif
 }
 
@@ -461,6 +503,16 @@ void sqlite_put_(Sqlite_conn& c, const std::string& url, const std::vector<std::
   ++entries;
 }
 
+void sqlite_clear_all_(Sqlite_conn& c, std::uint64_t& bytes, int& entries)
+{
+  if (!c.db)
+    return;
+
+  sqlite3_exec(c.db, "DELETE FROM tiles;", nullptr, nullptr, nullptr);
+  bytes   = 0;
+  entries = 0;
+}
+
 bool sqlite_conn_open_(const std::string& path, Sqlite_conn& c)
 {
   if (sqlite3_open_v2(path.c_str(), &c.db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_NOMUTEX, nullptr) !=
@@ -545,18 +597,27 @@ void Tile_store::worker_main_()
     bool     do_get         = false;
     bool     do_put         = false;
     bool     do_shrink      = false;
+    bool     do_clear       = false;
     bool     have_coalesced = false;
     {
       std::unique_lock<std::mutex> lock(m_work_mutex);
-      m_cv.wait(lock, [this]() { return m_worker_stop || !m_gets.empty() || !m_puts.empty() || m_shrink_pending; });
+      m_cv.wait(lock, [this]() {
+        return m_worker_stop || !m_gets.empty() || !m_puts.empty() || m_shrink_pending || m_clear_pending;
+      });
       if (m_worker_stop && m_gets.empty() && m_puts.empty())
         break;
+      if (m_clear_pending)
+      {
+        m_clear_pending = false;
+        m_puts.clear();
+        do_clear        = true;
+      }
       if (m_shrink_pending)
       {
         m_shrink_pending = false;
         do_shrink        = true;
       }
-      if (!m_gets.empty())
+      if (!do_clear && !m_gets.empty())
       {
         get = std::move(m_gets.front());
         m_gets.pop_front();
@@ -581,7 +642,18 @@ void Tile_store::worker_main_()
       }
     }
 
-    if (do_shrink)
+    if (do_clear)
+    {
+      std::uint64_t bytes   = 0;
+      int           entries = 0;
+      sqlite_clear_all_(conn, bytes, entries);
+      {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_bytes   = bytes;
+        m_entries = entries;
+      }
+    }
+    else if (do_shrink)
     {
       std::uint64_t bytes   = 0;
       int           entries = 0;

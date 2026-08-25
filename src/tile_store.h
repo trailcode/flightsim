@@ -86,6 +86,8 @@ class Tile_store
   void             cancel(std::uint64_t request_id);
   void             poll();
   void             shutdown();
+  // Drop every stored body (native SQLite table / WASM Cache Storage). In-flight gets are cancelled.
+  void             clear();
   void             set_max_bytes(std::uint64_t n);
   std::uint64_t    max_bytes() const;
   Tile_store_stats stats() const;
@@ -141,6 +143,7 @@ class Tile_store
   std::thread             m_thread;
   bool                    m_worker_stop    = false;
   bool                    m_shrink_pending = false;
+  bool                    m_clear_pending  = false;
 #endif
 };
 } // namespace tiles

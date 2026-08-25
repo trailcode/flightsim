@@ -799,6 +799,12 @@ void Tile_cache::clear()
   m_map.clear();
 }
 
+void Tile_cache::clear_disk()
+{
+  stop_disk_ensure();
+  m_store.clear();
+}
+
 Tile_cache_stats Tile_cache::stats() const
 {
   Tile_cache_stats s;

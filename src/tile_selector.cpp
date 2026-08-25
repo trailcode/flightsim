@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cmath>
 #include <deque>
+#include <unordered_set>
 #include <vector>
 
 namespace globe
@@ -130,17 +131,38 @@ struct Visit_ctx
   int                       max_z       = 15;
   int                       max_tiles   = 512;
 
-  std::vector<geo::Tile_id>* selected = nullptr;
-  std::deque<geo::Tile_id>*  work     = nullptr;
-  Tile_selector_stats*       stats    = nullptr;
+  std::vector<geo::Tile_id>* selected    = nullptr;
+  std::deque<geo::Tile_id>*  work        = nullptr;
+  std::vector<geo::Tile_id>* refined_ids = nullptr;
+  Tile_selector_stats*       stats       = nullptr;
 };
+
+void mark_covered_(std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& covered, geo::Tile_id id)
+{
+  while (true)
+  {
+    covered.insert(id);
+    if (id.z == 0)
+      break;
+    else
+      id = geo::parent_tile(id);
+  }
+}
+
+void children4_(const geo::Tile_id& id, geo::Tile_id out[4])
+{
+  out[0] = {id.z + 1, id.y * 2, id.x * 2};
+  out[1] = {id.z + 1, id.y * 2, id.x * 2 + 1};
+  out[2] = {id.z + 1, id.y * 2 + 1, id.x * 2};
+  out[3] = {id.z + 1, id.y * 2 + 1, id.x * 2 + 1};
+}
 
 void consider_tile_(const geo::Tile_id& id, Visit_ctx& ctx)
 {
   if (ctx.stats)
     ++ctx.stats->tiles_visited;
 
-  // Hemisphere/horizon cull first, then frustum (OBB broadphase + surface NDC overlap).
+  // Hemisphere/horizon cull first, then frustum (OBB vs side planes).
   if (!tile_horizon_visible(id, ctx.eye))
   {
     if (ctx.stats)
@@ -148,8 +170,11 @@ void consider_tile_(const geo::Tile_id& id, Visit_ctx& ctx)
     return;
   }
 
-  const Tile_obb obb = make_tile_obb(id);
-  if (!tile_frustum_visible(id, obb, ctx.params->view_proj, ctx.eye))
+  const Tile_obb     obb        = make_tile_obb(id);
+  const geo::Tile_id under_look =
+      geo::lon_lat_to_tile(ctx.params->cam->look_at_lon(), ctx.params->cam->look_at_lat(), id.z);
+  // Screen-center / look-at tile stays even when the ENU OBB misses the frustum (tilted close-up).
+  if (under_look != id && !tile_frustum_visible(id, obb, ctx.params->view_proj, ctx.eye))
   {
     if (ctx.stats)
       ++ctx.stats->culled_frustum;
@@ -174,12 +199,11 @@ void consider_tile_(const geo::Tile_id& id, Visit_ctx& ctx)
   if (ctx.stats)
     ++ctx.stats->refined;
 
-  const geo::Tile_id children[4] = {
-      {id.z + 1, id.y * 2, id.x * 2},
-      {id.z + 1, id.y * 2, id.x * 2 + 1},
-      {id.z + 1, id.y * 2 + 1, id.x * 2},
-      {id.z + 1, id.y * 2 + 1, id.x * 2 + 1},
-  };
+  if (ctx.refined_ids)
+    ctx.refined_ids->push_back(id);
+
+  geo::Tile_id children[4];
+  children4_(id, children);
 
   int    order[4] = {0, 1, 2, 3};
   double child_dist[4];
@@ -207,7 +231,8 @@ std::vector<geo::Tile_id> select_tiles(const Tile_select_params& params, Tile_se
   const double lod_mul = std::max(0.05, params.lod_multiplier);
   const double max_sse = std::max(1e-3, params.maximum_sse / lod_mul);
 
-  std::deque<geo::Tile_id> work;
+  std::deque<geo::Tile_id>  work;
+  std::vector<geo::Tile_id> refined;
 
   Visit_ctx ctx{};
   ctx.params      = &params;
@@ -217,6 +242,7 @@ std::vector<geo::Tile_id> select_tiles(const Tile_select_params& params, Tile_se
   ctx.max_tiles   = std::max(1, params.max_tiles);
   ctx.selected    = &selected;
   ctx.work        = &work;
+  ctx.refined_ids = &refined;
   ctx.stats       = &local;
 
   // Web Mercator has 1x1 at level 0. If min_z > 0, start with the full set at min_z.
@@ -235,6 +261,25 @@ std::vector<geo::Tile_id> select_tiles(const Tile_select_params& params, Tile_se
     const geo::Tile_id id = work.front();
     work.pop_front();
     consider_tile_(id, ctx);
+  }
+
+  // A parent can pass frustum and then split while every child fails. Keep that parent so the
+  // cut is not an empty hole. Do not force-select children the frustum rejected: those are
+  // off-screen (or behind the camera) and they pollute near/far and the GPU upload budget.
+  std::unordered_set<geo::Tile_id, geo::Tile_id_hash> covered;
+  covered.reserve(selected.size() * 8u + refined.size() * 4u);
+  for (const geo::Tile_id& s : selected)
+    mark_covered_(covered, s);
+
+  std::sort(refined.begin(), refined.end(),
+            [](const geo::Tile_id& a, const geo::Tile_id& b) { return a.z > b.z; });
+  for (const geo::Tile_id& p : refined)
+  {
+    if (covered.find(p) == covered.end())
+    {
+      selected.push_back(p);
+      mark_covered_(covered, p);
+    }
   }
 
   // Never return an empty set when the camera looks at the globe (close-up over-cull guard).

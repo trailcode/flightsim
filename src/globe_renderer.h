@@ -53,8 +53,8 @@ struct Globe_stats
 // `gpu_exact` is the subset of `gpu_ready` that has this tile's own imagery (and elevation
 // when used). The two-set overload treats every ready id as exact.
 // A fallback ancestor suppresses its selected descendants so meshes do not overlap.
-// Exact descendants of a non-exact selected tile are preferred over that tile's fallback mesh
-// and over a coarser ancestor.
+// Exact descendants of a non-exact selected tile are drawn on zoom-out; that selected tile
+// (or a coarser ancestor) is hidden only when the descendants fully cover it.
 std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>&                           selected,
                                        const std::unordered_set<geo::Tile_id, geo::Tile_id_hash>& gpu_ready);
 std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>&                           selected,
@@ -154,8 +154,10 @@ class Globe_renderer
   const std::vector<tiles::Basemap_def>& basemap_catalog() const { return m_imagery.basemap_catalog(); }
   const tiles::Basemap_def*              current_basemap() const { return m_imagery.current_basemap(); }
 
-  // Drop GPU tiles and the imagery HTTP cache; next update() refetches/rebuilds.
+  // Drop GPU tiles and the imagery HTTP cache; next update() refetches/rebuilds from disk or network.
   void clear_tiles();
+  // Same as clear_tiles, then wipe the persistent disk store (SQLite / Cache Storage).
+  void clear_cache();
 
   bool          debug_draw_obbs() const { return m_debug_draw_obbs; }
   bool          debug_obb_depth_test() const { return m_debug_obb_depth_test; }

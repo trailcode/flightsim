@@ -35,6 +35,7 @@ struct Tile_select_params
   int    max_tiles      = 512;
 };
 
-// BFS quadtree: cull (horizon then frustum), refine by imagery SSE; keep parents when the budget is full.
+// BFS quadtree: cull (horizon then frustum), refine by imagery SSE; keep parents when the budget
+// is full or when a split leaves no selected descendant.
 std::vector<geo::Tile_id> select_tiles(const Tile_select_params& params, Tile_selector_stats* stats);
 } // namespace globe
