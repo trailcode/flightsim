@@ -27,7 +27,10 @@ Constants: `c_default_fovy_rad`, `c_min_camera_altitude_m` (3 m above sea level)
 | ----------------- | ---------------------------------------------- | -------------------------------------------------------------------------- |
 | LMB drag          | `begin_arcball_at` / `arcball` / `end_arcball` | Pick once; rotate about Earth center so the grab tracks the cursor         |
 | Arrow keys (host) | `orbit_about_origin`                           | Optional **Arrow keys pan**; rate = 1/FPS * altitude * **Keyboard speed** (Shift = half) |
+| WASD orbit (host) | `orbit_about_origin`                           | Same pan as arrows in **Orbit** (always on; not gated by **Arrow keys pan**)             |
 | Z / X (host)      | `roll_about_radial`                            | Earth-center -> eye; FPS * **Keyboard speed** (90 deg/s at 1.0; Shift = half). No altitude scale. |
+| FPV mouse (host)  | `look_fpv` / `roll_about_radial`               | Yaw/pitch about the eye; **Ctrl** + mouse X rolls about Earth-center -> eye |
+| WASD FPV (host)   | `translate_fpv`                                | Fly along look / right; rate ~ altitude * **Keyboard speed** (Shift = 4x)                 |
 | RMB drag          | `begin_tilt_at` / `tilt_drag` / `end_tilt`     | Pick once; vertical = tilt about screen R->L; horizontal = spin about pick |
 | Scroll            | `zoom_about`                                   | Scale about mesh/sphere point under cursor (fallback: along eye->target)   |
 | MMB drag          | `begin_zoom_at` / `zoom_drag` / `end_zoom`     | Same pivot; amount from distance to press point                            |

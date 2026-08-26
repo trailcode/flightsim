@@ -559,4 +559,47 @@ void Globe_camera::orbit_about_origin(double yaw_rad, double pitch_rad)
   clamp_eye_outside_globe_();
   orthonormalize_up_();
 }
+
+void Globe_camera::look_fpv(double yaw_right_rad, double pitch_up_rad)
+{
+  if (std::abs(yaw_right_rad) < 1e-15 && std::abs(pitch_up_rad) < 1e-15)
+    return;
+
+  const glm::dvec3 forward = glm::normalize(m_target - m_eye);
+  glm::dvec3       right   = glm::cross(forward, m_up);
+  if (glm::dot(right, right) < 1e-16)
+    return;
+
+  right = glm::normalize(right);
+
+  glm::dquat q(1.0, 0.0, 0.0, 0.0);
+  if (std::abs(yaw_right_rad) >= 1e-15)
+    q = glm::angleAxis(-yaw_right_rad, m_up) * q;
+
+  if (std::abs(pitch_up_rad) >= 1e-15)
+    q = glm::angleAxis(pitch_up_rad, right) * q;
+
+  m_up     = glm::normalize(q * m_up);
+  m_target = m_eye + q * (m_target - m_eye);
+  orthonormalize_up_();
+}
+
+void Globe_camera::translate_fpv(double forward_m, double right_m, double up_m)
+{
+  if (std::abs(forward_m) < 1e-15 && std::abs(right_m) < 1e-15 && std::abs(up_m) < 1e-15)
+    return;
+
+  const glm::dvec3 forward = glm::normalize(m_target - m_eye);
+  glm::dvec3       right   = glm::cross(forward, m_up);
+  if (glm::dot(right, right) < 1e-16)
+    return;
+
+  right                 = glm::normalize(right);
+  const glm::dvec3 up   = glm::normalize(glm::cross(right, forward));
+  const glm::dvec3 look = m_target - m_eye;
+  m_eye += forward * forward_m + right * right_m + up * up_m;
+  clamp_eye_outside_globe_();
+  m_target = m_eye + look;
+  orthonormalize_up_();
+}
 } // namespace camera

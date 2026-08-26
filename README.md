@@ -36,33 +36,50 @@ The ImGui **cache** pane uses a property table for RAM working set (entries / re
 
 ## Panels
 
-- **flightsim**: basemap, LoD, lighting, sky, atmosphere, and debug. **Wireframe tiles** draws each mesh as a grid.
+- **flightsim**: **Camera mode** (Orbit / FPV), basemap, LoD, lighting, sky, atmosphere, and debug. **Draw axes** shows camera-to-Earth (orange) and Earth north-south (blue). **Wireframe tiles** draws each mesh as a grid.
 - **clouds**: enable the shell, base/top, coverage, density, steps, wind, and scale. **View** shows or hides it.
 - **camera**: pose, near/far, keyboard controls, and a camera **path**. **Record** samples eye/target/up on an adjustable interval (default 0.2 s). **Save** / **Load** a path file (`%LOCALAPPDATA%\flightsim\camera_path.txt` on native; download / file picker on WASM). **Replay** interpolates between samples and logs every requested tile URL to `camera_path_tiles.txt` (same folder). **Load tiles** downloads any missing bodies into the disk cache.
 - **Stats**: FPS, zoom, and tile/GPU counts.
 - **View** shows or hides **flightsim**, **camera**, **Stats**, **cache**, and **clouds**.
 
-Camera uses surface-pick arcball, tilt/spin, and cursor-anchored zoom (see [Controls](#controls)).
+Camera navigation is **Orbit** (surface-pick arcball, tilt/spin, cursor-anchored zoom) or **FPV** (mouse look + WASD). Choose **Camera mode** in the **flightsim** pane (see [Controls](#controls)).
 
 ## Controls
 
-| Input      | Action                                      |
-| ---------- | ------------------------------------------- |
-| LMB drag   | Arcball about Earth center                  |
-| RMB drag   | Tilt / spin about picked terrain point      |
-| Scroll     | Zoom about point under cursor               |
-| MMB drag   | Zoom by distance from press point           |
-| Arrow keys | Pan opposite LMB drag (Up = drag down)      |
-| Z / X      | Roll about Earth-center to camera           |
+**Orbit** (default **Camera mode**):
+
+| Input         | Action                                      |
+| ------------- | ------------------------------------------- |
+| LMB drag      | Arcball about Earth center                  |
+| RMB drag      | Tilt / spin about picked terrain point      |
+| Scroll        | Zoom about point under cursor               |
+| MMB drag      | Zoom by distance from press point           |
+| Arrow keys    | Pan opposite LMB drag (Up = drag down)      |
+| W / A / S / D | Same pan as arrows (W = Up)                 |
+| Z / X         | Roll about Earth-center to camera           |
 
 Pan, tilt, and zoom pick the elevated mesh under the cursor when tiles are loaded (sea-level sphere otherwise). Zoom keeps the picked surface point fixed under the original cursor/press position when the ray hits the Earth.
 
 - LMB/RMB/MMB pick once at press; scroll picks at each wheel step.
 - RMB vertical drag tilts about screen right-to-left through the pick; horizontal drag spins about the Earth-center-to-pick axis. While RMB tilt or MMB zoom dragging, a yellow Phong-shaded sphere (7px screen radius, depth-tested) marks that pivot.
-- With **Arrow keys pan** on, Up/Down/Left/Right orbit about Earth center (Up = grab down, Right = grab left). Uncheck it to use arrow keys for ImGui navigation instead.
+- With **Arrow keys pan** on, Up/Down/Left/Right orbit about Earth center (Up = grab down, Right = grab left). Uncheck it to use arrow keys for ImGui navigation instead. **WASD** pan the same way in Orbit whether or not that checkbox is on.
 - **Z** and **X** roll about the Earth-center-to-camera axis (Z clockwise, X counterclockwise when looking at Earth).
 - Keyboard pan uses smoothed FPS (frame-rate independent), scales with camera altitude (reference 1000 km), and is multiplied by **Keyboard speed** in the **camera** pane (default 0.65, range 0.25-4). Z/X roll uses the same FPS and slider (90 deg/s at 1.0) and does not scale with altitude. Hold **Shift** for half speed.
-- While **Replay** is playing, mouse and keyboard view controls are ignored. Path **Record** / **Save** / **Load** are described under [Panels](#panels).
+
+**FPV**:
+
+| Input        | Action                                              |
+| ------------ | --------------------------------------------------- |
+| LMB click    | Capture the mouse (look); click empty view, not UI  |
+| Mouse        | Look (yaw / pitch about the eye)                    |
+| Ctrl + mouse | Roll about camera-to-Earth; mouse Y still pitches   |
+| Esc          | Release mouse capture                               |
+| W / S        | Fly forward / back along look                       |
+| A / D        | Strafe left / right                                 |
+| Shift        | 4x WASD speed                                       |
+| Z / X        | Same roll as Orbit                                  |
+
+WASD speed scales with altitude and **Keyboard speed**. While **Replay** is playing, mouse and keyboard view controls are ignored. Path **Record** / **Save** / **Load** are described under [Panels](#panels).
 
 ## Data sources
 

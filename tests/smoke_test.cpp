@@ -1346,6 +1346,24 @@ TEST(Camera, PathInterpolatesAndRoundtrips)
   EXPECT_NEAR(path.interval_s(), camera::c_max_camera_path_interval_s, 1e-12);
 }
 
+TEST(Camera, FpvLookAndTranslate)
+{
+  camera::Globe_camera cam;
+  const glm::dvec3     eye0(geo::c_earth_radius * 2.0, 0.0, 0.0);
+  cam.set_pose(eye0, glm::dvec3(0.0), glm::dvec3(0.0, 0.0, 1.0));
+  const glm::dvec3 t0 = cam.target_ecef();
+  cam.look_fpv(0.25, 0.0);
+  EXPECT_LT(glm::length(cam.eye_ecef() - eye0), 1e-6);
+  EXPECT_GT(glm::length(cam.target_ecef() - t0), 1.0);
+
+  const glm::dvec3 e1   = cam.eye_ecef();
+  const glm::dvec3 look = glm::normalize(cam.target_ecef() - e1);
+  cam.translate_fpv(1000.0, 0.0, 0.0);
+  const glm::dvec3 de = cam.eye_ecef() - e1;
+  EXPECT_NEAR(glm::length(de), 1000.0, 1e-3);
+  EXPECT_GT(glm::dot(glm::normalize(de), look), 0.99);
+}
+
 TEST(Tiles, ManifestRoundtripAndRequestLog)
 {
   tiles::Tile_manifest man;

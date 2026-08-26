@@ -37,13 +37,13 @@ flowchart TB
   Store --> Caches[Cache Storage WASM]
 ```
 
-| Layer              | Role                                                    | Doc                                    |
-| ------------------ | ------------------------------------------------------- | -------------------------------------- |
-| `main.cpp`         | Window, WebGPU init, input, ImGui, render pass          | [main.md](main.md)                     |
-| `globe_camera.*`   | ECEF eye/target/up; arcball, tilt/spin, cursor zoom     | [globe_camera.md](globe_camera.md)     |
-| `geo` headers      | Sphere constants, geodetic<->ECEF, Web Mercator tiles   | [geo.md](geo.md)                       |
-| `globe_renderer.*` | LOD selection, OBBs, streaming draw                     | [globe_renderer.md](globe_renderer.md) |
-| tile / HTTP stack  | HTTP, cache, basemap, decode, mesh                      | see Module map below                   |
+| Layer              | Role                                                          | Doc                                    |
+| ------------------ | ------------------------------------------------------------- | -------------------------------------- |
+| `main.cpp`         | Window, WebGPU init, input, ImGui, render pass                | [main.md](main.md)                     |
+| `globe_camera.*`   | ECEF eye/target/up; arcball, tilt/spin, zoom, FPV look/fly    | [globe_camera.md](globe_camera.md)     |
+| `geo` headers      | Sphere constants, geodetic<->ECEF, Web Mercator tiles         | [geo.md](geo.md)                       |
+| `globe_renderer.*` | LOD selection, OBBs, streaming draw                           | [globe_renderer.md](globe_renderer.md) |
+| tile / HTTP stack  | HTTP, cache, basemap, decode, mesh                            | see Module map below                   |
 | `data/`            | Runtime basemap catalog (`basemaps.json`) + NASA star cubemap (`starmap/`) | [basemap_config.md](basemap_config.md), [globe_renderer.md](globe_renderer.md) |
 
 The older triangle `Renderer` in [`renderer.h`](../renderer.h) is unused by the globe path; the live renderer is `globe::Globe_renderer`.
@@ -80,8 +80,8 @@ Namespaces (not folders): `camera`, `geo`, `globe`, `tiles`.
 Owned by [`main.cpp`](../main.cpp) (native `while` / Emscripten main-loop stub):
 
 1. **Poll events** -- GLFW; ImGui NewFrame.
-2. **Camera input** -- LMB pan/arcball, RMB tilt/spin, scroll/MMB zoom; optional arrow keys as LMB-direction pan; Z/X roll about Earth-center -> eye (arrow rate: 1/FPS, altitude, **Keyboard speed**; Z/X: 1/FPS and speed only); mesh pick at gesture start (mouse skipped when ImGui wants the mouse).
-3. **ImGui** -- **View** menu toggles **flightsim**, **camera**, **Stats**, **cache**, **clouds**. **flightsim**: basemap, LoD / Elevation LoD, sun, skybox, atmosphere, debug. **clouds**: shell on/off, base/top, coverage, density, steps, wind, scale. **camera**: pose, near/far, keyboard pan/roll, path record/replay and **Load tiles**. **Stats**: FPS, zoom, tile/GPU counts. **cache**: property table, **Total** / **Hide RAM** (default on), disk cache / size, workers, GPU uploads (persisted, [prefs_cache.md](prefs_cache.md)).
+2. **Camera input** -- **Orbit**: LMB pan/arcball, RMB tilt/spin, scroll/MMB zoom; WASD pan (and optional arrows as LMB-direction pan); Z/X roll about Earth-center -> eye (pan rate: 1/FPS, altitude, **Keyboard speed**; Z/X: 1/FPS and speed only); mesh pick at gesture start (mouse skipped when ImGui wants the mouse). **FPV** (**Camera mode** in **flightsim**): click-to-capture mouse look (`look_fpv`), **Ctrl** + mouse X rolls about camera-to-Earth (`roll_about_radial`), WASD fly (`translate_fpv`, Shift = 4x), Z/X roll.
+3. **ImGui** -- **View** menu toggles **flightsim**, **camera**, **Stats**, **cache**, **clouds**. **flightsim**: **Camera mode**, basemap, LoD / Elevation LoD, sun, skybox, atmosphere, debug. **clouds**: shell on/off, base/top, coverage, density, steps, wind, scale. **camera**: pose, near/far, keyboard pan/roll, path record/replay and **Load tiles**. **Stats**: FPS, zoom, tile/GPU counts. **cache**: property table, **Total** / **Hide RAM** (default on), disk cache / size, workers, GPU uploads (persisted, [prefs_cache.md](prefs_cache.md)).
 4. **`Globe_renderer::update(cam)`** -- advance HTTP/cache, select visible tiles, apply CPU-job completions, upload GPU meshes/textures, tighten near/far.
 5. **Begin WebGPU render pass** (clear color + depth) -> **`Globe_renderer::draw`**. If **Clouds** is on: end pass, second pass (`draw_clouds`, sample depth, no depth attach), third pass for ImGui. Else ImGui in the first pass. Then submit (and present on native).
 

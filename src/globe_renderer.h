@@ -105,6 +105,7 @@ class Globe_renderer
 
   void                            set_debug_draw_obbs(bool enabled) { m_debug_draw_obbs = enabled; }
   void                            set_debug_obb_depth_test(bool enabled) { m_debug_obb_depth_test = enabled; }
+  void                            set_debug_draw_axes(bool enabled) { m_debug_draw_axes = enabled; }
   void                            set_lock_tile_set(bool locked);
   void                            set_lod_multiplier(float m) { m_lod_multiplier = m; }
   void                            set_apply_elevation(bool enabled) { m_apply_elevation = enabled; }
@@ -161,6 +162,7 @@ class Globe_renderer
 
   bool          debug_draw_obbs() const { return m_debug_draw_obbs; }
   bool          debug_obb_depth_test() const { return m_debug_obb_depth_test; }
+  bool          debug_draw_axes() const { return m_debug_draw_axes; }
   bool          debug_wireframe() const { return m_debug_wireframe; }
   bool          lock_tile_set() const { return m_lock_tile_set; }
   float         lod_multiplier() const { return m_lod_multiplier; }
@@ -284,6 +286,7 @@ class Globe_renderer
   // check against the actual negotiated surface format rather than one hardcoded choice.
   WGPUTextureFormat tile_texture_format_() const;
   void              draw_obb_debug_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
+  void              draw_axis_debug_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
   void              capture_lock_frustum_(const camera::Globe_camera& cam, float aspect);
   void              draw_lock_frustum_(WGPURenderPassEncoder pass, const camera::Globe_camera& cam, float aspect);
   // Ghost sphere (very transparent) while Lock tile set is on -- orientation context for frozen tiles.
@@ -318,6 +321,7 @@ class Globe_renderer
   WGPUBuffer          m_obb_vertex_buffer{nullptr};
   std::uint32_t       m_obb_vertex_capacity = 0;
   WGPUBuffer          m_frustum_vertex_buffer{nullptr}; // dedicated; never shared with OBB lines
+  WGPUBuffer          m_axis_vertex_buffer{nullptr};    // debug Earth / radial axes
 
   // Unit-sphere mesh + alpha pipeline for Lock tile set ghost Earth (reuses OBB UBO/bind group).
   WGPURenderPipeline  m_earth_pipeline{nullptr};
@@ -391,6 +395,7 @@ class Globe_renderer
 
   bool                                                m_debug_draw_obbs         = false;
   bool                                                m_debug_obb_depth_test    = true;
+  bool                                                m_debug_draw_axes         = false;
   bool                                                m_debug_wireframe         = false;
   bool                                                m_lock_tile_set           = false;
   bool                                                m_draw_lock_frustum       = false;

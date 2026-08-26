@@ -87,6 +87,12 @@ class Globe_camera
   // Keyboard pan: rotate eye/target/up about Earth center. yaw > 0 = grab moves right; pitch > 0 = grab moves down.
   void orbit_about_origin(double yaw_rad, double pitch_rad);
 
+  // FPV: yaw/pitch about the eye (target and up rotate; eye stays). yaw_right > 0 looks right; pitch_up > 0 looks up.
+  void look_fpv(double yaw_right_rad, double pitch_up_rad);
+
+  // FPV: translate eye and target along camera axes (meters). Look direction is preserved if the eye is clamped.
+  void translate_fpv(double forward_m, double right_m, double up_m);
+
  private:
   bool unproject_ray_(double x, double y, double viewport_w, double viewport_h, glm::dvec3& origin, glm::dvec3& dir) const;
   static bool pick_sphere_(const glm::dvec3& origin, const glm::dvec3& dir, double radius, glm::dvec3& hit_out);

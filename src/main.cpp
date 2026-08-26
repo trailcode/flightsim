@@ -154,6 +154,7 @@ bool   pick_surface_(camera::Globe_camera& cam, globe::Globe_renderer& renderer,
                      glm::dvec3& hit);
 float  key_nav_dt_(const ImGuiIO& io);
 double key_nav_alt_scale_(double range_m);
+void   set_fpv_mouse_capture_(GLFWwindow* window, ImGuiIO& io, bool captured);
 #ifndef __EMSCRIPTEN__
 WGPUSurface create_wgpu_surface_(const WGPUInstance& instance, GLFWwindow* window);
 #endif
@@ -317,6 +318,9 @@ int main(int argc, char** argv)
   bool   hide_ram         = true;
   bool   arrow_keys_pan   = true;
   float  keyboard_speed   = 0.65f;
+  int    camera_nav_mode  = 0; // 0 = Orbit (surface pick), 1 = FPV (mouse look + WASD)
+  bool   fpv_captured     = false;
+  bool   fpv_look_skip    = false;
   bool   arcball_dragging = false;
   bool   tilt_dragging    = false;
   bool   zoom_dragging    = false;
@@ -390,6 +394,8 @@ int main(int argc, char** argv)
     else
       io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
 
+    set_fpv_mouse_capture_(window, io, fpv_captured && camera_nav_mode == 1 && !cam_path.replaying());
+
     ImGui_ImplWGPU_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
@@ -436,8 +442,65 @@ int main(int argc, char** argv)
       ImGui::EndMainMenuBar();
     }
 
-    // LMB pan (arcball); RMB tilt/spin; scroll or MMB-drag zoom. Mesh pick at press / scroll.
-    if (!io.WantCaptureMouse && !cam_path.replaying())
+    const bool fpv_mode = (camera_nav_mode == 1);
+    if (!fpv_mode || cam_path.replaying())
+    {
+      if (fpv_captured)
+      {
+        fpv_captured  = false;
+        fpv_look_skip = false;
+        set_fpv_mouse_capture_(window, io, false);
+      }
+    }
+
+    // FPV: click the view to capture the mouse (Esc releases); look follows mouse.
+    if (fpv_mode && !cam_path.replaying())
+    {
+      if (tilt_dragging)
+        camera.end_tilt();
+      if (zoom_dragging)
+        camera.end_zoom();
+      if (arcball_dragging)
+        camera.end_arcball();
+      arcball_dragging = false;
+      tilt_dragging    = false;
+      zoom_dragging    = false;
+
+      if (ImGui::IsKeyPressed(ImGuiKey_Escape))
+      {
+        fpv_captured  = false;
+        fpv_look_skip = false;
+        set_fpv_mouse_capture_(window, io, false);
+      }
+      else if (!fpv_captured && !io.WantCaptureMouse && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+      {
+        fpv_captured  = true;
+        fpv_look_skip = true;
+        set_fpv_mouse_capture_(window, io, true);
+      }
+
+      if (fpv_captured)
+      {
+        if (fpv_look_skip)
+          fpv_look_skip = false;
+        else
+        {
+          constexpr double c_fpv_look_rad_per_pixel = 0.0025;
+          const double     dx                       = static_cast<double>(io.MouseDelta.x) * c_fpv_look_rad_per_pixel;
+          const double     dy                       = static_cast<double>(-io.MouseDelta.y) * c_fpv_look_rad_per_pixel;
+          if (io.KeyCtrl)
+          {
+            camera.roll_about_radial(dx);
+            camera.look_fpv(0.0, dy);
+          }
+          else
+            camera.look_fpv(dx, dy);
+        }
+      }
+    }
+
+    // Orbit: LMB pan (arcball); RMB tilt/spin; scroll or MMB-drag zoom. Mesh pick at press / scroll.
+    if (!fpv_mode && !io.WantCaptureMouse && !cam_path.replaying())
     {
       const float vw = io.DisplaySize.x > 1.0f ? io.DisplaySize.x : 1.0f;
       const float vh = io.DisplaySize.y > 1.0f ? io.DisplaySize.y : 1.0f;
@@ -552,26 +615,46 @@ int main(int argc, char** argv)
       zoom_dragging    = false;
     }
 
+    const bool shift_down =
+        glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
     float key_speed = keyboard_speed;
-    if (glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS)
+    if (fpv_mode)
+    {
+      if (shift_down)
+        key_speed *= 4.0f;
+    }
+    else if (shift_down)
       key_speed *= 0.5f;
 
-    // Arrow keys: opposite LMB (Up = grab down, Right = grab left). Orbit about Earth center (no pick).
+    const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
+    const bool keys_busy  = io.WantTextInput || popup_open;
+
+    // Orbit pan: arrows (optional) and WASD. Opposite LMB (Up/W = grab down, Right/D = grab left).
     {
-      const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
-      const bool keys_busy  = io.WantTextInput || popup_open;
       const bool other_drag = arcball_dragging || tilt_dragging || zoom_dragging;
       float      kx         = 0.0f;
       float      ky         = 0.0f;
-      if (arrow_keys_pan && !keys_busy && !other_drag && !cam_path.replaying())
+      if (!fpv_mode && !keys_busy && !other_drag && !cam_path.replaying())
       {
-        if (ImGui::IsKeyDown(ImGuiKey_LeftArrow))
+        if (arrow_keys_pan)
+        {
+          if (ImGui::IsKeyDown(ImGuiKey_LeftArrow))
+            kx += 1.0f;
+          if (ImGui::IsKeyDown(ImGuiKey_RightArrow))
+            kx -= 1.0f;
+          if (ImGui::IsKeyDown(ImGuiKey_UpArrow))
+            ky += 1.0f;
+          if (ImGui::IsKeyDown(ImGuiKey_DownArrow))
+            ky -= 1.0f;
+        }
+
+        if (ImGui::IsKeyDown(ImGuiKey_A))
           kx += 1.0f;
-        if (ImGui::IsKeyDown(ImGuiKey_RightArrow))
+        if (ImGui::IsKeyDown(ImGuiKey_D))
           kx -= 1.0f;
-        if (ImGui::IsKeyDown(ImGuiKey_UpArrow))
+        if (ImGui::IsKeyDown(ImGuiKey_W))
           ky += 1.0f;
-        if (ImGui::IsKeyDown(ImGuiKey_DownArrow))
+        if (ImGui::IsKeyDown(ImGuiKey_S))
           ky -= 1.0f;
       }
 
@@ -582,6 +665,29 @@ int main(int argc, char** argv)
         const float  alt_scale = static_cast<float>(key_nav_alt_scale_(camera.range()));
         const double ang       = static_cast<double>(0.4f * key_speed * alt_scale * dt / mag) * camera.fovy_rad();
         camera.orbit_about_origin(static_cast<double>(kx) * ang, static_cast<double>(ky) * ang);
+      }
+    }
+
+    // WASD (FPV): fly along look / right. Shift multiplies speed (see key_speed).
+    if (fpv_mode && !keys_busy && !cam_path.replaying())
+    {
+      float fwd   = 0.0f;
+      float right = 0.0f;
+      if (ImGui::IsKeyDown(ImGuiKey_W))
+        fwd += 1.0f;
+      if (ImGui::IsKeyDown(ImGuiKey_S))
+        fwd -= 1.0f;
+      if (ImGui::IsKeyDown(ImGuiKey_D))
+        right += 1.0f;
+      if (ImGui::IsKeyDown(ImGuiKey_A))
+        right -= 1.0f;
+
+      if (fwd != 0.0f || right != 0.0f)
+      {
+        const float  mag  = std::sqrt(fwd * fwd + right * right);
+        const double step = 0.4 * camera.range() * static_cast<double>(key_speed) * static_cast<double>(key_nav_dt_(io)) /
+                            static_cast<double>(mag);
+        camera.translate_fpv(static_cast<double>(fwd) * step, static_cast<double>(right) * step, 0.0);
       }
     }
 
@@ -633,6 +739,13 @@ int main(int argc, char** argv)
     {
       ImGui::Begin("flightsim", &show_flightsim);
       ImGui::Text("Streaming World Imagery + Terrain3D elevation");
+      {
+        const char* nav_items[] = {"Orbit", "FPV"};
+        ImGui::Combo("Camera mode", &camera_nav_mode, nav_items, 2);
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("Orbit: pick-and-drag pan/tilt/zoom; WASD/arrows pan. FPV: click the view to look with the mouse "
+                            "(Esc releases), WASD to fly, Shift faster, Ctrl+mouse rolls about camera-to-Earth.");
+      }
 
       {
         const auto& catalog     = renderer.basemap_catalog();
@@ -723,6 +836,12 @@ int main(int argc, char** argv)
         bool draw_obbs = renderer.debug_draw_obbs();
         if (ImGui::Checkbox("Draw tile OBBs", &draw_obbs))
           renderer.set_debug_draw_obbs(draw_obbs);
+
+        bool draw_axes = renderer.debug_draw_axes();
+        if (ImGui::Checkbox("Draw axes", &draw_axes))
+          renderer.set_debug_draw_axes(draw_axes);
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip("Orange: camera-to-Earth (FPV Ctrl roll). Blue: Earth north-south (ECEF +Z).");
 
         if (draw_obbs)
         {
@@ -834,12 +953,16 @@ int main(int argc, char** argv)
       ImGui::Separator();
       ImGui::Checkbox("Arrow keys pan", &arrow_keys_pan);
       if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("When on, Up/Down/Left/Right pan about Earth center (same sense as opposite LMB drag).");
+        ImGui::SetTooltip("When on, Up/Down/Left/Right pan about Earth center (same sense as opposite LMB drag). WASD always "
+                          "pans in Orbit.");
       ImGui::SliderFloat("Keyboard speed", &keyboard_speed, 0.25f, 4.0f, "%.2f");
       if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Arrow pan and Z/X roll multiplier (default 0.65). Hold Shift for half speed. "
-                          "Pan scales with altitude; Z/X roll is FPS * this value (90 deg/s at 1.0).");
-      ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom  Arrows pan  Z/X roll");
+        ImGui::SetTooltip("Orbit: WASD/arrow pan and Z/X roll (default 0.65; Shift = half). Pan scales with altitude; Z/X is "
+                          "FPS * this (90 deg/s at 1.0). FPV: WASD fly rate; Shift = 4x.");
+      if (camera_nav_mode == 1)
+        ImGui::TextWrapped("FPV: click view to look  Esc release  WASD fly  Shift faster  Ctrl roll  Z/X roll");
+      else
+        ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom  WASD/arrows pan  Z/X roll");
       ImGui::Separator();
       ImGui::Text("Path");
       {
@@ -1402,6 +1525,20 @@ float key_nav_dt_(const ImGuiIO& io)
   }
   else
     return 1.0f / io.Framerate;
+}
+
+void set_fpv_mouse_capture_(GLFWwindow* window, ImGuiIO& io, bool captured)
+{
+  if (captured)
+  {
+    io.ConfigFlags |= ImGuiConfigFlags_NoMouseCursorChange;
+    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+  }
+  else
+  {
+    io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
+    glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+  }
 }
 
 // Linear in altitude; 1.0 at 1000 km. Floor/ceil keep close-up and deep-space usable.
