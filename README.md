@@ -38,11 +38,11 @@ The ImGui **cache** pane uses a property table for RAM working set (entries / re
 
 - **flightsim**: **Camera mode** (Orbit / FPV), basemap, LoD, lighting, sky, atmosphere, and debug. **Draw axes** shows camera-to-Earth (orange) and Earth north-south (blue). **Wireframe tiles** draws each mesh as a grid.
 - **clouds**: enable the shell, base/top, coverage, density, steps, wind, and scale. **View** shows or hides it.
-- **camera**: pose, near/far, keyboard controls, and a camera **path**. **Record** samples eye/target/up on an adjustable interval (default 0.2 s). **Save** / **Load** a path file (`%LOCALAPPDATA%\flightsim\camera_path.txt` on native; download / file picker on WASM). **Replay** interpolates between samples and logs every requested tile URL to `camera_path_tiles.txt` (same folder). **Load tiles** downloads any missing bodies into the disk cache.
+- **camera**: pose, near/far, keyboard / gamepad, and a camera **path**. **Record** samples eye/target/up on an adjustable interval (default 0.2 s). **Save** / **Load** a path file (`%LOCALAPPDATA%\flightsim\camera_path.txt` on native; download / file picker on WASM). **Replay** interpolates between samples and logs every requested tile URL to `camera_path_tiles.txt` (same folder). **Load tiles** downloads any missing bodies into the disk cache.
 - **Stats**: FPS, zoom, and tile/GPU counts.
 - **View** shows or hides **flightsim**, **camera**, **Stats**, **cache**, and **clouds**.
 
-Camera navigation is **Orbit** (surface-pick arcball, tilt/spin, cursor-anchored zoom) or **FPV** (mouse look + WASD). Choose **Camera mode** in the **flightsim** pane (see [Controls](#controls)).
+Camera navigation is **Orbit** (surface-pick arcball, tilt/spin, cursor-anchored zoom) or **FPV** (mouse look + WASD). Choose **Camera mode** in the **flightsim** pane (see [Controls](#controls)). Native builds also read a USB Xbox / GLFW-mapped gamepad.
 
 ## Controls
 
@@ -79,7 +79,19 @@ Pan, tilt, and zoom pick the elevated mesh under the cursor when tiles are loade
 | Shift        | 4x WASD speed                                       |
 | Z / X        | Same roll as Orbit                                  |
 
-WASD speed scales with altitude and **Keyboard speed**. While **Replay** is playing, mouse and keyboard view controls are ignored. Path **Record** / **Save** / **Load** are described under [Panels](#panels).
+WASD speed scales with altitude and **Keyboard speed**. While **Replay** is playing, mouse, keyboard, and gamepad view controls are ignored. Path **Record** / **Save** / **Load** are described under [Panels](#panels).
+
+**Xbox / standard gamepad** (native only; GLFW mapped pads such as USB Xbox):
+
+| Input     | Orbit                         | FPV                                      |
+| --------- | ----------------------------- | ---------------------------------------- |
+| L-stick   | Analog pan (travel = speed)   | Analog fly (travel = speed)              |
+| D-pad     | Same pan as arrows            | Unused                                   |
+| R-stick   | Unused                        | Look (travel = rate)                     |
+| LB        | Unused                        | Hold: R-stick X rolls about camera-Earth |
+| LT        | Multiplies L-stick 1-4x       | Multiplies L-stick 1-4x                  |
+
+The **camera** pane shows `Pad: ...` when GLFW sees joystick 1. Unmapped devices are listed but do not steer. Keyboard and mouse still work at the same time.
 
 ## Data sources
 

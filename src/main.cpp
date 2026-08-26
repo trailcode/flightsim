@@ -155,6 +155,9 @@ bool   pick_surface_(camera::Globe_camera& cam, globe::Globe_renderer& renderer,
 float  key_nav_dt_(const ImGuiIO& io);
 double key_nav_alt_scale_(double range_m);
 void   set_fpv_mouse_capture_(GLFWwindow* window, ImGuiIO& io, bool captured);
+void   gamepad_stick_deadzone_(float x, float y, float dz, float& ox, float& oy);
+float  gamepad_trigger_01_(float axis, float dz);
+bool   poll_gamepad_(GLFWgamepadstate& out);
 #ifndef __EMSCRIPTEN__
 WGPUSurface create_wgpu_surface_(const WGPUInstance& instance, GLFWwindow* window);
 #endif
@@ -615,6 +618,28 @@ int main(int argc, char** argv)
       zoom_dragging    = false;
     }
 
+    const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
+    const bool keys_busy  = io.WantTextInput || popup_open;
+
+    GLFWgamepadstate pad{};
+    const bool       pad_ok = !keys_busy && !cam_path.replaying() && poll_gamepad_(pad);
+
+    constexpr float c_pad_deadzone = 0.20f;
+    float           ls_x           = 0.0f;
+    float           ls_y           = 0.0f;
+    float           rs_x           = 0.0f;
+    float           rs_y           = 0.0f;
+    if (pad_ok)
+    {
+      gamepad_stick_deadzone_(pad.axes[GLFW_GAMEPAD_AXIS_LEFT_X], pad.axes[GLFW_GAMEPAD_AXIS_LEFT_Y], c_pad_deadzone, ls_x,
+                              ls_y);
+      gamepad_stick_deadzone_(pad.axes[GLFW_GAMEPAD_AXIS_RIGHT_X], pad.axes[GLFW_GAMEPAD_AXIS_RIGHT_Y], c_pad_deadzone, rs_x,
+                              rs_y);
+    }
+
+    const float pad_lt = pad_ok ? gamepad_trigger_01_(pad.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER], c_pad_deadzone) : 0.0f;
+    const bool  pad_lb = pad_ok && pad.buttons[GLFW_GAMEPAD_BUTTON_LEFT_BUMPER] == GLFW_PRESS;
+
     const bool shift_down =
         glfwGetKey(window, GLFW_KEY_LEFT_SHIFT) == GLFW_PRESS || glfwGetKey(window, GLFW_KEY_RIGHT_SHIFT) == GLFW_PRESS;
     float key_speed = keyboard_speed;
@@ -626,8 +651,8 @@ int main(int argc, char** argv)
     else if (shift_down)
       key_speed *= 0.5f;
 
-    const bool popup_open = ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopup);
-    const bool keys_busy  = io.WantTextInput || popup_open;
+    // L-stick travel is analog speed; LT multiplies that (1x released, 4x fully pressed).
+    const float stick_speed = keyboard_speed * (1.0f + 3.0f * pad_lt);
 
     // Orbit pan: arrows (optional) and WASD. Opposite LMB (Up/W = grab down, Right/D = grab left).
     {
@@ -656,6 +681,18 @@ int main(int argc, char** argv)
           ky += 1.0f;
         if (ImGui::IsKeyDown(ImGuiKey_S))
           ky -= 1.0f;
+
+        if (pad_ok)
+        {
+          if (pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_LEFT] == GLFW_PRESS)
+            kx += 1.0f;
+          if (pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_RIGHT] == GLFW_PRESS)
+            kx -= 1.0f;
+          if (pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_UP] == GLFW_PRESS)
+            ky += 1.0f;
+          if (pad.buttons[GLFW_GAMEPAD_BUTTON_DPAD_DOWN] == GLFW_PRESS)
+            ky -= 1.0f;
+        }
       }
 
       if (kx != 0.0f || ky != 0.0f)
@@ -665,6 +702,14 @@ int main(int argc, char** argv)
         const float  alt_scale = static_cast<float>(key_nav_alt_scale_(camera.range()));
         const double ang       = static_cast<double>(0.4f * key_speed * alt_scale * dt / mag) * camera.fovy_rad();
         camera.orbit_about_origin(static_cast<double>(kx) * ang, static_cast<double>(ky) * ang);
+      }
+
+      if (!fpv_mode && !other_drag && (ls_x != 0.0f || ls_y != 0.0f))
+      {
+        const float  dt        = key_nav_dt_(io);
+        const float  alt_scale = static_cast<float>(key_nav_alt_scale_(camera.range()));
+        const double base      = static_cast<double>(0.4f * stick_speed * alt_scale * dt) * camera.fovy_rad();
+        camera.orbit_about_origin(static_cast<double>(-ls_x) * base, static_cast<double>(-ls_y) * base);
       }
     }
 
@@ -688,6 +733,27 @@ int main(int argc, char** argv)
         const double step = 0.4 * camera.range() * static_cast<double>(key_speed) * static_cast<double>(key_nav_dt_(io)) /
                             static_cast<double>(mag);
         camera.translate_fpv(static_cast<double>(fwd) * step, static_cast<double>(right) * step, 0.0);
+      }
+
+      if (ls_x != 0.0f || ls_y != 0.0f)
+      {
+        const double step = 0.4 * camera.range() * static_cast<double>(stick_speed) * static_cast<double>(key_nav_dt_(io));
+        camera.translate_fpv(static_cast<double>(-ls_y) * step, static_cast<double>(ls_x) * step, 0.0);
+      }
+
+      if (rs_x != 0.0f || rs_y != 0.0f)
+      {
+        constexpr double c_fpv_pad_look_rad_s = 2.2;
+        const double     dt                   = static_cast<double>(key_nav_dt_(io));
+        const double     yaw                  = static_cast<double>(rs_x) * c_fpv_pad_look_rad_s * dt;
+        const double     pitch                = static_cast<double>(-rs_y) * c_fpv_pad_look_rad_s * dt;
+        if (pad_lb)
+        {
+          camera.roll_about_radial(yaw);
+          camera.look_fpv(0.0, pitch);
+        }
+        else
+          camera.look_fpv(yaw, pitch);
       }
     }
 
@@ -958,11 +1024,24 @@ int main(int argc, char** argv)
       ImGui::SliderFloat("Keyboard speed", &keyboard_speed, 0.25f, 4.0f, "%.2f");
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Orbit: WASD/arrow pan and Z/X roll (default 0.65; Shift = half). Pan scales with altitude; Z/X is "
-                          "FPS * this (90 deg/s at 1.0). FPV: WASD fly rate; Shift = 4x.");
-      if (camera_nav_mode == 1)
-        ImGui::TextWrapped("FPV: click view to look  Esc release  WASD fly  Shift faster  Ctrl roll  Z/X roll");
+                          "FPS * this (90 deg/s at 1.0). FPV: WASD fly; Shift = 4x. L-stick analog; LT multiplies stick 1-4x.");
+#ifndef __EMSCRIPTEN__
+      if (glfwJoystickPresent(GLFW_JOYSTICK_1) == GLFW_TRUE)
+      {
+        const char* name = glfwGetJoystickName(GLFW_JOYSTICK_1);
+        if (glfwJoystickIsGamepad(GLFW_JOYSTICK_1) == GLFW_TRUE)
+          ImGui::Text("Pad: %s", name != nullptr ? name : "(gamepad)");
+        else
+          ImGui::Text("Pad: %s (not mapped)", name != nullptr ? name : "(unknown)");
+      }
       else
-        ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom  WASD/arrows pan  Z/X roll");
+        ImGui::TextUnformatted("Pad: none");
+#endif
+      if (camera_nav_mode == 1)
+        ImGui::TextWrapped(
+            "FPV: click view to look  Esc release  WASD fly  L-stick analog  LT x1-4  R-stick look  LB roll  Ctrl/Z/X roll");
+      else
+        ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom  WASD/arrows/L-stick pan  Z/X roll");
       ImGui::Separator();
       ImGui::Text("Path");
       {
@@ -1539,6 +1618,40 @@ void set_fpv_mouse_capture_(GLFWwindow* window, ImGuiIO& io, bool captured)
     io.ConfigFlags &= ~ImGuiConfigFlags_NoMouseCursorChange;
     glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
   }
+}
+
+void gamepad_stick_deadzone_(float x, float y, float dz, float& ox, float& oy)
+{
+  const float mag = std::sqrt(x * x + y * y);
+  if (mag > dz)
+  {
+    ox = x;
+    oy = y;
+  }
+  else
+  {
+    ox = 0.0f;
+    oy = 0.0f;
+  }
+}
+
+float gamepad_trigger_01_(float axis, float dz)
+{
+  const float t = (axis + 1.0f) * 0.5f;
+  if (t > dz)
+    return (t - dz) / (1.0f - dz);
+
+  return 0.0f;
+}
+
+bool poll_gamepad_(GLFWgamepadstate& out)
+{
+#ifdef __EMSCRIPTEN__
+  (void)out;
+  return false;
+#else
+  return glfwGetGamepadState(GLFW_JOYSTICK_1, &out) == GLFW_TRUE;
+#endif
 }
 
 // Linear in altitude; 1.0 at 1000 km. Floor/ceil keep close-up and deep-space usable.
