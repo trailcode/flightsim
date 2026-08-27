@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <vector>
 
 namespace hist
 {
@@ -14,6 +15,32 @@ constexpr int c_hist_u32_count    = 780;
 constexpr int c_hist_plot_width   = 256;
 constexpr int c_hist_plot_height  = 128;
 constexpr int c_hist_workgroup    = 16;
+
+struct Curve_point
+{
+  float x = 0.0f;
+  float y = 0.0f;
+};
+
+struct Curve_channel
+{
+  std::vector<Curve_point> pts;
+};
+
+// Piecewise-linear per-channel display stretch. Identity is (0,0)-(1,1) on each channel.
+struct Rgb_curves
+{
+  Curve_channel ch[c_hist_channels];
+
+  Rgb_curves();
+  void reset_linear();
+  void reset_channel(int channel);
+  bool is_identity() const;
+  int  add_point(int channel, float x, float y);
+  void move_point(int channel, int index, float x, float y);
+  bool delete_point(int channel, int index);
+  void bake(std::uint8_t lut[c_hist_bins][4]) const;
+};
 
 // GPU RGB histogram of an offscreen scene color target (no ImGui pixels, no readback).
 class Viewport_hist
@@ -31,8 +58,10 @@ class Viewport_hist
   // Clear bins, histogram the scene, reduce max, draw the RGB overlay plot. No open render pass.
   void encode(WGPUCommandEncoder encoder, bool log_scale);
 
-  // Fullscreen copy of the scene into the current surface pass.
+  // Fullscreen copy of the scene into the current surface pass (applies the RGB LUT).
   void blit(WGPURenderPassEncoder pass) const;
+
+  void upload_lut(const std::uint8_t lut[c_hist_bins][4]);
 
  private:
   struct Params
@@ -45,6 +74,7 @@ class Viewport_hist
 
   bool create_pipelines_(std::string& error);
   bool create_plot_target_();
+  bool create_lut_target_();
   void release_scene_();
   void rebuild_scene_bind_groups_();
 
@@ -61,6 +91,9 @@ class Viewport_hist
 
   WGPUTexture     m_plot_tex  = nullptr;
   WGPUTextureView m_plot_view = nullptr;
+
+  WGPUTexture     m_lut_tex  = nullptr;
+  WGPUTextureView m_lut_view = nullptr;
 
   WGPUBuffer m_bins   = nullptr;
   WGPUBuffer m_params = nullptr;

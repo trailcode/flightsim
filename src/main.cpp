@@ -150,6 +150,7 @@ void                            glfw_error_callback_(int error, const char* desc
 void                            resize_surface_(int width, int height);
 bool                            init_wgpu_(GLFWwindow* window);
 void                            imgui_prop_row_(const char* name, const char* value, const char* tip);
+bool                            draw_curve_editor_(hist::Rgb_curves& curves, int channel, int& drag_idx);
 void                            save_request_log_(globe::Globe_renderer& renderer, std::string& status);
 std::vector<tiles::Basemap_def> load_basemaps_or_default_();
 bool   pick_surface_(camera::Globe_camera& cam, globe::Globe_renderer& renderer, double x, double y, double vw, double vh,
@@ -331,6 +332,9 @@ int main(int argc, char** argv)
   bool   show_cache       = true;
   bool   show_hist        = true;
   bool   hist_log         = false;
+  bool   show_curve[hist::c_hist_channels]     = {true, true, true};
+  int    curves_drag_idx[hist::c_hist_channels] = {-1, -1, -1};
+  hist::Rgb_curves rgb_curves;
   bool   show_clouds      = true;
   bool   hide_ram         = true;
   bool   arrow_keys_pan   = true;
@@ -453,6 +457,9 @@ int main(int argc, char** argv)
         ImGui::MenuItem("Stats", nullptr, &show_stats);
         ImGui::MenuItem("cache", nullptr, &show_cache);
         ImGui::MenuItem("histogram", nullptr, &show_hist);
+        ImGui::MenuItem("curve R", nullptr, &show_curve[0]);
+        ImGui::MenuItem("curve G", nullptr, &show_curve[1]);
+        ImGui::MenuItem("curve B", nullptr, &show_curve[2]);
         ImGui::MenuItem("clouds", nullptr, &show_clouds);
         ImGui::Separator();
         ImGui::MenuItem("ImGui Demo", nullptr, &show_demo);
@@ -1333,6 +1340,28 @@ int main(int argc, char** argv)
       ImGui::End();
     }
 
+    const char* curve_titles[hist::c_hist_channels] = {"curve R", "curve G", "curve B"};
+    bool        lut_dirty                           = false;
+    for (int ci = 0; ci < hist::c_hist_channels; ++ci)
+    {
+      if (show_curve[ci])
+      {
+        ImGui::SetNextWindowSize(ImVec2(280, 320), ImGuiCond_FirstUseEver);
+        ImGui::Begin(curve_titles[ci], &show_curve[ci]);
+        if (draw_curve_editor_(rgb_curves, ci, curves_drag_idx[ci]))
+          lut_dirty = true;
+
+        ImGui::End();
+      }
+    }
+
+    if (lut_dirty)
+    {
+      std::uint8_t lut[hist::c_hist_bins][4];
+      rgb_curves.bake(lut);
+      viewport_hist.upload_lut(lut);
+    }
+
     if (show_cache)
     {
       ImGui::SetNextWindowSize(ImVec2(460, 420), ImGuiCond_FirstUseEver);
@@ -1532,7 +1561,7 @@ int main(int argc, char** argv)
 
     renderer.ensure_depth(width, height);
 
-    const bool hist_on = show_hist && viewport_hist.ensure_scene(width, height);
+    const bool scene_on = (show_hist || !rgb_curves.is_identity()) && viewport_hist.ensure_scene(width, height);
 
     const glm::vec4               cc                = renderer.get_clear_color();
     WGPURenderPassColorAttachment color_attachments = {};
@@ -1540,7 +1569,7 @@ int main(int argc, char** argv)
     color_attachments.loadOp                        = WGPULoadOp_Clear;
     color_attachments.storeOp                       = WGPUStoreOp_Store;
     color_attachments.clearValue                    = {cc.r * cc.a, cc.g * cc.a, cc.b * cc.a, cc.a};
-    color_attachments.view                          = hist_on ? viewport_hist.scene_view() : texture_view;
+    color_attachments.view                          = scene_on ? viewport_hist.scene_view() : texture_view;
 
     WGPURenderPassDepthStencilAttachment depth_attachment = {};
     depth_attachment.view                                 = renderer.depth_view();
@@ -1583,7 +1612,7 @@ int main(int argc, char** argv)
       wgpuRenderPassEncoderEnd(pass);
       wgpuRenderPassEncoderRelease(pass);
 
-      if (!hist_on)
+      if (!scene_on)
       {
         depth_attachment.depthLoadOp  = WGPULoadOp_Load;
         depth_attachment.depthStoreOp = WGPUStoreOp_Store;
@@ -1596,7 +1625,7 @@ int main(int argc, char** argv)
       }
     }
 
-    if (hist_on)
+    if (scene_on)
     {
       if (!clouds_on)
       {
@@ -1604,7 +1633,8 @@ int main(int argc, char** argv)
         wgpuRenderPassEncoderRelease(pass);
       }
 
-      viewport_hist.encode(encoder, hist_log);
+      if (show_hist)
+        viewport_hist.encode(encoder, hist_log);
 
       color_attachments.view       = texture_view;
       color_attachments.loadOp     = WGPULoadOp_Clear;
@@ -1729,6 +1759,125 @@ void imgui_prop_row_(const char* name, const char* value, const char* tip)
 
   ImGui::TableNextColumn();
   ImGui::TextUnformatted(value);
+}
+
+bool draw_curve_editor_(hist::Rgb_curves& curves, int channel, int& drag_idx)
+{
+  if (channel < 0 || channel >= hist::c_hist_channels)
+    return false;
+
+  bool dirty = false;
+  if (ImGui::Button("Reset"))
+  {
+    curves.reset_channel(channel);
+    drag_idx = -1;
+    dirty    = true;
+  }
+
+  const ImVec2 avail = ImGui::GetContentRegionAvail();
+  float        side  = avail.x;
+  if (avail.y < side)
+    side = avail.y;
+
+  if (side < 128.0f)
+    side = 128.0f;
+
+  const ImVec2 plot_sz(side, side);
+  const ImVec2 p0 = ImGui::GetCursorScreenPos();
+  char         plot_id[24];
+  std::snprintf(plot_id, sizeof(plot_id), "curve_plot_%d", channel);
+  ImGui::InvisibleButton(plot_id, plot_sz);
+
+  ImDrawList*  dl = ImGui::GetWindowDrawList();
+  const ImVec2 p1(p0.x + plot_sz.x, p0.y + plot_sz.y);
+  dl->AddRectFilled(p0, p1, IM_COL32(18, 18, 18, 255));
+  dl->AddRect(p0, p1, IM_COL32(70, 70, 70, 255));
+  for (int g = 1; g < 4; ++g)
+  {
+    const float t = static_cast<float>(g) * 0.25f;
+    const float x = p0.x + t * plot_sz.x;
+    const float y = p0.y + t * plot_sz.y;
+    dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p1.y), IM_COL32(40, 40, 40, 255));
+    dl->AddLine(ImVec2(p0.x, y), ImVec2(p1.x, y), IM_COL32(40, 40, 40, 255));
+  }
+
+  auto to_screen = [p0, plot_sz](float x, float y)
+  { return ImVec2(p0.x + x * plot_sz.x, p0.y + (1.0f - y) * plot_sz.y); };
+
+  auto from_screen = [p0, plot_sz](ImVec2 p)
+  { return ImVec2((p.x - p0.x) / plot_sz.x, 1.0f - (p.y - p0.y) / plot_sz.y); };
+
+  const ImU32 cols[hist::c_hist_channels] = {IM_COL32(255, 70, 70, 255), IM_COL32(70, 220, 70, 255),
+                                             IM_COL32(80, 150, 255, 255)};
+  const ImU32 col                         = cols[channel];
+
+  const float               hit_r   = 10.0f;
+  int                       hit_idx = -1;
+  float                     hit_d2  = hit_r * hit_r;
+  const ImVec2              mouse   = ImGui::GetIO().MousePos;
+  const hist::Curve_channel& ch     = curves.ch[channel];
+  for (int i = 0; i < static_cast<int>(ch.pts.size()); ++i)
+  {
+    const ImVec2 s  = to_screen(ch.pts[static_cast<std::size_t>(i)].x, ch.pts[static_cast<std::size_t>(i)].y);
+    const float  dx = mouse.x - s.x;
+    const float  dy = mouse.y - s.y;
+    const float  d2 = dx * dx + dy * dy;
+    if (d2 <= hit_d2)
+    {
+      hit_d2  = d2;
+      hit_idx = i;
+    }
+  }
+
+  if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && hit_idx >= 0)
+  {
+    if (curves.delete_point(channel, hit_idx))
+    {
+      drag_idx = -1;
+      dirty    = true;
+    }
+  }
+
+  if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+  {
+    if (hit_idx >= 0)
+      drag_idx = hit_idx;
+    else
+    {
+      const ImVec2 uv    = from_screen(mouse);
+      const int    added = curves.add_point(channel, uv.x, uv.y);
+      if (added >= 0)
+      {
+        drag_idx = added;
+        dirty    = true;
+      }
+    }
+  }
+
+  if (drag_idx >= 0 && ImGui::IsMouseDown(ImGuiMouseButton_Left) && ImGui::IsItemActive())
+  {
+    const ImVec2 uv = from_screen(mouse);
+    curves.move_point(channel, drag_idx, uv.x, uv.y);
+    dirty = true;
+  }
+
+  if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+    drag_idx = -1;
+
+  if (ch.pts.size() >= 2)
+  {
+    for (std::size_t i = 0; i + 1 < ch.pts.size(); ++i)
+    {
+      const ImVec2 a = to_screen(ch.pts[i].x, ch.pts[i].y);
+      const ImVec2 b = to_screen(ch.pts[i + 1].x, ch.pts[i + 1].y);
+      dl->AddLine(a, b, col, 2.5f);
+    }
+
+    for (const hist::Curve_point& pt : ch.pts)
+      dl->AddCircleFilled(to_screen(pt.x, pt.y), 5.0f, col);
+  }
+
+  return dirty;
 }
 
 bool pick_surface_(camera::Globe_camera& cam, globe::Globe_renderer& renderer, double x, double y, double vw, double vh,

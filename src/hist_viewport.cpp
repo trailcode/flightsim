@@ -1,7 +1,192 @@
 #include "hist_viewport.h"
 
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+
 namespace hist
 {
+namespace
+{
+float clamp01_(float v)
+{
+  if (v < 0.0f)
+    return 0.0f;
+  else if (v > 1.0f)
+    return 1.0f;
+  else
+    return v;
+}
+
+float sample_channel_(const Curve_channel& ch, float t)
+{
+  if (ch.pts.empty())
+    return clamp01_(t);
+
+  if (t <= ch.pts.front().x)
+    return ch.pts.front().y;
+
+  if (t >= ch.pts.back().x)
+    return ch.pts.back().y;
+
+  for (std::size_t i = 0; i + 1 < ch.pts.size(); ++i)
+  {
+    if (t <= ch.pts[i + 1].x)
+    {
+      const float x0 = ch.pts[i].x;
+      const float x1 = ch.pts[i + 1].x;
+      const float y0 = ch.pts[i].y;
+      const float y1 = ch.pts[i + 1].y;
+      const float dx = x1 - x0;
+      if (dx <= 0.0f)
+        return y1;
+
+      const float u = (t - x0) / dx;
+      return y0 + (y1 - y0) * u;
+    }
+  }
+
+  return ch.pts.back().y;
+}
+
+std::uint8_t to_u8_(float y)
+{
+  const float scaled = clamp01_(y) * 255.0f + 0.5f;
+  if (scaled >= 255.0f)
+    return 255;
+
+  return static_cast<std::uint8_t>(scaled);
+}
+} // namespace
+
+Rgb_curves::Rgb_curves() { reset_linear(); }
+
+void Rgb_curves::reset_channel(int channel)
+{
+  if (channel < 0 || channel >= c_hist_channels)
+    return;
+
+  ch[channel].pts.clear();
+  ch[channel].pts.push_back({0.0f, 0.0f});
+  ch[channel].pts.push_back({1.0f, 1.0f});
+}
+
+void Rgb_curves::reset_linear()
+{
+  for (int i = 0; i < c_hist_channels; ++i)
+    reset_channel(i);
+}
+
+bool Rgb_curves::is_identity() const
+{
+  for (int i = 0; i < c_hist_channels; ++i)
+  {
+    if (ch[i].pts.size() != 2)
+      return false;
+
+    if (ch[i].pts[0].x != 0.0f || ch[i].pts[0].y != 0.0f || ch[i].pts[1].x != 1.0f || ch[i].pts[1].y != 1.0f)
+      return false;
+  }
+
+  return true;
+}
+
+int Rgb_curves::add_point(int channel, float x, float y)
+{
+  if (channel < 0 || channel >= c_hist_channels)
+    return -1;
+
+  Curve_channel& c = ch[channel];
+  if (c.pts.size() < 2)
+    reset_channel(channel);
+
+  x = clamp01_(x);
+  y = clamp01_(y);
+  const float lo = c.pts.front().x;
+  const float hi = c.pts.back().x;
+  if (x <= lo || x >= hi)
+    return -1;
+
+  constexpr float c_min_dx = 1.0f / 255.0f;
+  for (const Curve_point& p : c.pts)
+  {
+    const float d = p.x - x;
+    if (d < c_min_dx && d > -c_min_dx)
+      return -1;
+  }
+
+  std::size_t ins = 1;
+  while (ins + 1 < c.pts.size() && c.pts[ins].x < x)
+    ++ins;
+
+  c.pts.insert(c.pts.begin() + static_cast<std::ptrdiff_t>(ins), Curve_point{x, y});
+  return static_cast<int>(ins);
+}
+
+void Rgb_curves::move_point(int channel, int index, float x, float y)
+{
+  if (channel < 0 || channel >= c_hist_channels)
+    return;
+
+  Curve_channel& c = ch[channel];
+  if (index < 0 || index >= static_cast<int>(c.pts.size()))
+    return;
+
+  y = clamp01_(y);
+  if (index == 0)
+  {
+    c.pts[0].x = 0.0f;
+    c.pts[0].y = y;
+    return;
+  }
+
+  if (index == static_cast<int>(c.pts.size()) - 1)
+  {
+    c.pts.back().x = 1.0f;
+    c.pts.back().y = y;
+    return;
+  }
+
+  constexpr float c_min_dx = 1.0f / 255.0f;
+  const float     xmin     = c.pts[static_cast<std::size_t>(index) - 1].x + c_min_dx;
+  const float     xmax     = c.pts[static_cast<std::size_t>(index) + 1].x - c_min_dx;
+  if (xmin >= xmax)
+    x = 0.5f * (c.pts[static_cast<std::size_t>(index) - 1].x + c.pts[static_cast<std::size_t>(index) + 1].x);
+  else
+    x = std::min(xmax, std::max(xmin, x));
+
+  c.pts[static_cast<std::size_t>(index)].x = x;
+  c.pts[static_cast<std::size_t>(index)].y = y;
+}
+
+bool Rgb_curves::delete_point(int channel, int index)
+{
+  if (channel < 0 || channel >= c_hist_channels)
+    return false;
+
+  Curve_channel& c = ch[channel];
+  if (c.pts.size() <= 2)
+    return false;
+
+  if (index <= 0 || index >= static_cast<int>(c.pts.size()) - 1)
+    return false;
+
+  c.pts.erase(c.pts.begin() + index);
+  return true;
+}
+
+void Rgb_curves::bake(std::uint8_t lut[c_hist_bins][4]) const
+{
+  for (int i = 0; i < c_hist_bins; ++i)
+  {
+    const float t = static_cast<float>(i) / 255.0f;
+    lut[i][0]     = to_u8_(sample_channel_(ch[0], t));
+    lut[i][1]     = to_u8_(sample_channel_(ch[1], t));
+    lut[i][2]     = to_u8_(sample_channel_(ch[2], t));
+    lut[i][3]     = 255;
+  }
+}
+
 namespace
 {
 WGPUShaderModule create_shader_module_(WGPUDevice device, const char* code)
@@ -158,6 +343,13 @@ fn fs_main(in : VertexOutput) -> @location(0) vec4f {
 )";
 
 const char* c_blit_wgsl = R"(
+struct Params {
+  srgb : u32,
+  log_scale : u32,
+  pad0 : u32,
+  pad1 : u32,
+};
+
 struct VertexOutput {
   @builtin(position) position : vec4f,
   @location(0) uv : vec2f,
@@ -165,6 +357,30 @@ struct VertexOutput {
 
 @group(0) @binding(0) var samp : sampler;
 @group(0) @binding(1) var src : texture_2d<f32>;
+@group(0) @binding(2) var lut : texture_2d<f32>;
+@group(0) @binding(3) var<uniform> params : Params;
+
+fn linear_to_srgb(c : f32) -> f32 {
+  if (c <= 0.0031308) {
+    return 12.92 * c;
+  }
+  return 1.055 * pow(max(c, 0.0), 1.0 / 2.4) - 0.055;
+}
+
+fn srgb_to_linear(c : f32) -> f32 {
+  if (c <= 0.04045) {
+    return c / 12.92;
+  }
+  return pow((c + 0.055) / 1.055, 2.4);
+}
+
+fn to_bin(c : f32, srgb : bool) -> i32 {
+  var x = c;
+  if (srgb) {
+    x = linear_to_srgb(c);
+  }
+  return i32(clamp(x, 0.0, 1.0) * 255.0 + 0.5);
+}
 
 @vertex
 fn vs_main(@builtin(vertex_index) i : u32) -> VertexOutput {
@@ -182,7 +398,19 @@ fn vs_main(@builtin(vertex_index) i : u32) -> VertexOutput {
 
 @fragment
 fn fs_main(in : VertexOutput) -> @location(0) vec4f {
-  return textureSample(src, samp, in.uv);
+  let rgba = textureSample(src, samp, in.uv);
+  let srgb = params.srgb != 0u;
+  let ir = to_bin(rgba.r, srgb);
+  let ig = to_bin(rgba.g, srgb);
+  let ib = to_bin(rgba.b, srgb);
+  let lr = textureLoad(lut, vec2i(ir, 0), 0).r;
+  let lg = textureLoad(lut, vec2i(ig, 0), 0).g;
+  let lb = textureLoad(lut, vec2i(ib, 0), 0).b;
+  var outc = vec3f(lr, lg, lb);
+  if (srgb) {
+    outc = vec3f(srgb_to_linear(lr), srgb_to_linear(lg), srgb_to_linear(lb));
+  }
+  return vec4f(outc, 1.0);
 }
 )";
 } // namespace
@@ -202,11 +430,19 @@ bool Viewport_hist::init(WGPUDevice device, WGPUTextureFormat surface_format, WG
   m_depth_format   = depth_format;
   m_srgb           = format_is_srgb_(surface_format);
 
-  if (!create_pipelines_(error) || !create_plot_target_())
+  if (!create_pipelines_(error) || !create_plot_target_() || !create_lut_target_())
   {
     shutdown();
     return false;
   }
+
+  Params p{};
+  p.srgb = m_srgb ? 1u : 0u;
+  wgpuQueueWriteBuffer(m_queue, m_params, 0, &p, sizeof(p));
+
+  std::uint8_t identity[c_hist_bins][4];
+  Rgb_curves{}.bake(identity);
+  upload_lut(identity);
 
   return true;
 }
@@ -217,6 +453,8 @@ void Viewport_hist::shutdown()
   release_bind_group_(m_plot_bg);
   release_view_(m_plot_view);
   release_tex_(m_plot_tex);
+  release_view_(m_lut_view);
+  release_tex_(m_lut_tex);
 
   if (m_hist_pipe)
   {
@@ -350,7 +588,7 @@ bool Viewport_hist::create_pipelines_(std::string& error)
   plot_bgl_desc.entries                       = plot_entries;
   m_plot_bgl                                  = wgpuDeviceCreateBindGroupLayout(m_device, &plot_bgl_desc);
 
-  WGPUBindGroupLayoutEntry blit_entries[2] = {};
+  WGPUBindGroupLayoutEntry blit_entries[4] = {};
   blit_entries[0].binding                  = 0;
   blit_entries[0].visibility               = WGPUShaderStage_Fragment;
   blit_entries[0].sampler.type             = WGPUSamplerBindingType_NonFiltering;
@@ -358,9 +596,17 @@ bool Viewport_hist::create_pipelines_(std::string& error)
   blit_entries[1].visibility               = WGPUShaderStage_Fragment;
   blit_entries[1].texture.sampleType       = WGPUTextureSampleType_Float;
   blit_entries[1].texture.viewDimension    = WGPUTextureViewDimension_2D;
+  blit_entries[2].binding                  = 2;
+  blit_entries[2].visibility               = WGPUShaderStage_Fragment;
+  blit_entries[2].texture.sampleType       = WGPUTextureSampleType_Float;
+  blit_entries[2].texture.viewDimension    = WGPUTextureViewDimension_2D;
+  blit_entries[3].binding                  = 3;
+  blit_entries[3].visibility               = WGPUShaderStage_Fragment;
+  blit_entries[3].buffer.type              = WGPUBufferBindingType_Uniform;
+  blit_entries[3].buffer.minBindingSize    = sizeof(Params);
 
   WGPUBindGroupLayoutDescriptor blit_bgl_desc = {};
-  blit_bgl_desc.entryCount                    = 2;
+  blit_bgl_desc.entryCount                    = 4;
   blit_bgl_desc.entries                       = blit_entries;
   m_blit_bgl                                  = wgpuDeviceCreateBindGroupLayout(m_device, &blit_bgl_desc);
 
@@ -504,6 +750,23 @@ bool Viewport_hist::create_plot_target_()
   return m_plot_view != nullptr;
 }
 
+bool Viewport_hist::create_lut_target_()
+{
+  WGPUTextureDescriptor td = {};
+  td.usage                 = WGPUTextureUsage_TextureBinding | WGPUTextureUsage_CopyDst;
+  td.dimension             = WGPUTextureDimension_2D;
+  td.size                  = {static_cast<std::uint32_t>(c_hist_bins), 1, 1};
+  td.format                = WGPUTextureFormat_RGBA8Unorm;
+  td.mipLevelCount         = 1;
+  td.sampleCount           = 1;
+  m_lut_tex                = wgpuDeviceCreateTexture(m_device, &td);
+  if (!m_lut_tex)
+    return false;
+
+  m_lut_view = wgpuTextureCreateView(m_lut_tex, nullptr);
+  return m_lut_view != nullptr;
+}
+
 void Viewport_hist::release_scene_()
 {
   release_bind_group_(m_hist_bg);
@@ -518,7 +781,7 @@ void Viewport_hist::rebuild_scene_bind_groups_()
 {
   release_bind_group_(m_hist_bg);
   release_bind_group_(m_blit_bg);
-  if (!m_scene_view || !m_bins || !m_params || !m_blit_sampler)
+  if (!m_scene_view || !m_bins || !m_params || !m_blit_sampler || !m_lut_view)
     return;
 
   const std::uint64_t bins_bytes = static_cast<std::uint64_t>(c_hist_u32_count) * sizeof(std::uint32_t);
@@ -539,15 +802,20 @@ void Viewport_hist::rebuild_scene_bind_groups_()
   hist_bg_desc.entries                 = hist_entries;
   m_hist_bg                            = wgpuDeviceCreateBindGroup(m_device, &hist_bg_desc);
 
-  WGPUBindGroupEntry blit_entries[2] = {};
+  WGPUBindGroupEntry blit_entries[4] = {};
   blit_entries[0].binding            = 0;
   blit_entries[0].sampler            = m_blit_sampler;
   blit_entries[1].binding            = 1;
   blit_entries[1].textureView        = m_scene_view;
+  blit_entries[2].binding            = 2;
+  blit_entries[2].textureView        = m_lut_view;
+  blit_entries[3].binding            = 3;
+  blit_entries[3].buffer             = m_params;
+  blit_entries[3].size               = sizeof(Params);
 
   WGPUBindGroupDescriptor blit_bg_desc = {};
   blit_bg_desc.layout                  = m_blit_bgl;
-  blit_bg_desc.entryCount              = 2;
+  blit_bg_desc.entryCount              = 4;
   blit_bg_desc.entries                 = blit_entries;
   m_blit_bg                            = wgpuDeviceCreateBindGroup(m_device, &blit_bg_desc);
 }
@@ -636,5 +904,22 @@ void Viewport_hist::blit(WGPURenderPassEncoder pass) const
   wgpuRenderPassEncoderSetPipeline(pass, m_blit_pipe);
   wgpuRenderPassEncoderSetBindGroup(pass, 0, m_blit_bg, 0, nullptr);
   wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+}
+
+void Viewport_hist::upload_lut(const std::uint8_t lut[c_hist_bins][4])
+{
+  if (!m_queue || !m_lut_tex)
+    return;
+
+  WGPUTexelCopyTextureInfo dst = {};
+  dst.texture                  = m_lut_tex;
+  dst.aspect                   = WGPUTextureAspect_All;
+
+  WGPUTexelCopyBufferLayout layout = {};
+  layout.bytesPerRow               = static_cast<std::uint32_t>(c_hist_bins) * 4u;
+  layout.rowsPerImage              = 1;
+
+  WGPUExtent3D extent = {static_cast<std::uint32_t>(c_hist_bins), 1, 1};
+  wgpuQueueWriteTexture(m_queue, &dst, lut, static_cast<std::size_t>(c_hist_bins) * 4u, &layout, &extent);
 }
 } // namespace hist

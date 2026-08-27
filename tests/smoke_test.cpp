@@ -19,6 +19,7 @@
 #include "job_cpu.h"
 #include "camera_path.h"
 #include "prefs_cache.h"
+#include "hist_viewport.h"
 
 #include <atomic>
 #include <chrono>
@@ -1455,4 +1456,52 @@ TEST(Tiles, CachePrefsRoundtripAndClamp)
 
   tiles::Cache_prefs bad;
   EXPECT_FALSE(tiles::cache_prefs_from_text("not-prefs\n", bad, err));
+}
+
+TEST(Hist, RgbCurvesIdentityBake)
+{
+  hist::Rgb_curves curves;
+  EXPECT_TRUE(curves.is_identity());
+
+  std::uint8_t lut[hist::c_hist_bins][4];
+  curves.bake(lut);
+  for (int i = 0; i < hist::c_hist_bins; ++i)
+  {
+    EXPECT_EQ(lut[i][0], i);
+    EXPECT_EQ(lut[i][1], i);
+    EXPECT_EQ(lut[i][2], i);
+    EXPECT_EQ(lut[i][3], 255);
+  }
+}
+
+TEST(Hist, RgbCurvesInteriorPointBake)
+{
+  hist::Rgb_curves curves;
+  const int        idx = curves.add_point(0, 0.5f, 0.25f);
+  ASSERT_GE(idx, 0);
+  EXPECT_FALSE(curves.is_identity());
+  EXPECT_FALSE(curves.delete_point(0, 0));
+  EXPECT_TRUE(curves.delete_point(0, idx));
+  EXPECT_TRUE(curves.is_identity());
+
+  curves.add_point(0, 0.5f, 0.25f);
+  std::uint8_t lut[hist::c_hist_bins][4];
+  curves.bake(lut);
+  EXPECT_EQ(lut[0][0], 0);
+  EXPECT_EQ(lut[255][0], 255);
+  EXPECT_NEAR(lut[127][0], 64, 1);
+  EXPECT_EQ(lut[127][1], 127);
+}
+
+TEST(Hist, RgbCurvesResetChannel)
+{
+  hist::Rgb_curves curves;
+  ASSERT_GE(curves.add_point(0, 0.5f, 0.25f), 0);
+  ASSERT_GE(curves.add_point(1, 0.5f, 0.75f), 0);
+  curves.reset_channel(0);
+  EXPECT_EQ(curves.ch[0].pts.size(), 2u);
+  EXPECT_EQ(curves.ch[1].pts.size(), 3u);
+  EXPECT_FALSE(curves.is_identity());
+  curves.reset_channel(1);
+  EXPECT_TRUE(curves.is_identity());
 }

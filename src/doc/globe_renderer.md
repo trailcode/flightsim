@@ -44,7 +44,7 @@ Stats (`Globe_stats`) feed the ImGui **Stats**, **camera** (near/far), and **cac
 
 Relative-to-eye look-at; optional NASA sky cubemap (fullscreen triangle, depth write off) then optional ghost Earth sphere when **Lock tile set** is on (very transparent); `m_draw` (not raw `m_visible`) so ancestor GPU tiles fill holes until children exist, and so exact descendants stay on screen while a coarser selected tile still has only fallback imagery or a sea-level mesh (the parent stays until those descendants fully cover it); per-tile MVP and imagery UV rect (`tile_uv_rect_in_ancestor` vs `imagery_source`) in the UBO so ancestor textures line up the frame the texture is bound; **Wireframe tiles** swaps the triangle pipeline for a line-list grid; optional Karman-shell atmosphere (fullscreen raymarch, blended, depth test vs tiles); optional OBB / lock-frustum line overlays after the globe; optional **Draw axes** (orange camera-to-Earth, blue Earth north-south) without depth test; while RMB/pad tilt or MMB zoom has a grab pivot, a yellow Phong-shaded pick marker (7px screen-space radius, depth-tested) at that point.
 
-Depth is `Depth32Float` with `RenderAttachment | TextureBinding` (`depth_attachment_format()`). `draw` does not sample it. When **Clouds** is on, `main` ends that pass and `draw_clouds` runs a second pass (load color, no depth attach) that `textureLoad`s the depth view, marches the cloud shell, and blends premultiplied `rgb = lightEnergy`, `a = 1 - T`. ImGui then runs in a later pass (load color + load depth) unless the **histogram** pane is open, in which case globe/clouds target an offscreen color and `main` blits then draws ImGui ([hist_viewport.md](hist_viewport.md)).
+Depth is `Depth32Float` with `RenderAttachment | TextureBinding` (`depth_attachment_format()`). `draw` does not sample it. When **Clouds** is on, `main` ends that pass and `draw_clouds` runs a second pass (load color, no depth attach) that `textureLoad`s the depth view, marches the cloud shell, and blends premultiplied `rgb = lightEnergy`, `a = 1 - T`. ImGui then runs in a later pass (load color + load depth) unless the offscreen path is on (**histogram** open or a non-identity RGB LUT), in which case globe/clouds target an offscreen color and `main` blits then draws ImGui ([hist_viewport.md](hist_viewport.md)).
 
 ## Public knobs (from `main`)
 
@@ -87,7 +87,7 @@ Tile OBBs start as sea-level footprints with ENU-Z padded by a height range (dec
 | [mesh_terrain.md](mesh_terrain.md)                                  | ECEF mesh + stitch                         |
 | [lerc_decoder.md](lerc_decoder.md)                                  | Elevation grids                            |
 | [main.md](main.md)                                                  | Host pass split, ImGui                     |
-| [hist_viewport.md](hist_viewport.md)                                | Viewport RGB histogram when pane is open   |
+| [hist_viewport.md](hist_viewport.md)                                | Viewport RGB histogram / display-stretch LUT |
 | [clouds.md](clouds.md)                                              | Cloud shell, **clouds** pane, credits      |
 | [plans/atmosphere.md](plans/atmosphere.md)                          | Karman shell next pass                     |
 | [plans/clouds.md](plans/clouds.md)                                  | Cloud shell next pass                      |
