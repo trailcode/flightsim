@@ -62,7 +62,7 @@ Camera navigation is **Orbit** (surface-pick arcball, tilt/spin, cursor-anchored
 Pan, tilt, and zoom pick the elevated mesh under the cursor when tiles are loaded (sea-level sphere otherwise). Zoom keeps the picked surface point fixed under the original cursor/press position when the ray hits the Earth.
 
 - LMB/RMB/MMB pick once at press; scroll picks at each wheel step.
-- RMB vertical drag tilts about screen right-to-left through the pick; horizontal drag spins about the Earth-center-to-pick axis. Hold **Shift** while dragging to rotate about the camera-to-pick axis instead. While RMB tilt or MMB zoom dragging, a yellow Phong-shaded sphere (7px screen radius, depth-tested) marks that pivot.
+- RMB vertical drag tilts about screen right-to-left through the pick; horizontal drag spins about the Earth-center-to-pick axis. Hold **Shift** while dragging to rotate about the camera-to-pick axis instead. The gamepad R-stick does the same tilt/spin (screen-center pick); hold **LB** or **Shift** for camera-to-pick. While RMB tilt or MMB zoom dragging, a yellow Phong-shaded sphere (7px screen radius, depth-tested) marks that pivot.
 - With **Arrow keys pan** on, Up/Down/Left/Right orbit about Earth center (Up = grab down, Right = grab left). Uncheck it to use arrow keys for ImGui navigation instead. **WASD** pan the same way in Orbit whether or not that checkbox is on.
 - **Z** and **X** roll about the Earth-center-to-camera axis (Z clockwise, X counterclockwise when looking at Earth).
 - Keyboard pan uses smoothed FPS (frame-rate independent), scales with camera altitude (reference 1000 km), and is multiplied by **Keyboard speed** in the **camera** pane (default 0.65, range 0.25-4). Z/X roll uses the same FPS and slider (90 deg/s at 1.0) and does not scale with altitude. Hold **Shift** for half speed.
@@ -84,15 +84,15 @@ WASD speed scales with altitude and **Keyboard speed**. While **Replay** is play
 
 **Xbox / standard gamepad** (native only; GLFW mapped pads such as USB Xbox):
 
-| Input     | Orbit                         | FPV                                      |
-| --------- | ----------------------------- | ---------------------------------------- |
-| L-stick   | Analog pan (travel = speed)   | Analog fly (travel = speed)              |
-| D-pad     | Same pan as arrows            | Unused                                   |
-| R-stick   | Unused                        | Look (travel = rate)                     |
-| LB        | Unused                        | Hold: R-stick X rolls about camera-Earth |
-| LT        | Multiplies L-stick 1-4x       | Multiplies L-stick 1-4x                  |
+| Input     | Orbit                          | FPV                                      |
+| --------- | ------------------------------ | ---------------------------------------- |
+| L-stick   | Analog pan (travel = speed)    | Analog fly (travel = speed)              |
+| D-pad     | Same pan as arrows             | Unused                                   |
+| R-stick   | Tilt/spin (center pick)        | Look (travel = rate)                     |
+| LB        | Hold + R-stick: camera-to-pick | Hold: R-stick X rolls about camera-Earth |
+| LT        | Multiplies L-stick 1-4x        | Multiplies L-stick 1-4x                  |
 
-The **camera** pane shows `Pad: ...` when GLFW sees joystick 1. Unmapped devices are listed but do not steer. Keyboard and mouse still work at the same time.
+The **camera** pane shows `Pad: ...` when GLFW sees a mapped gamepad (`LB` appears while the left bumper is held). Unmapped devices are listed but do not steer. Keyboard and mouse still work at the same time.
 
 ## Data sources
 

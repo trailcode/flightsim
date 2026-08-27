@@ -61,7 +61,7 @@ class Globe_camera
   bool       tilt_active() const { return m_tilt_active; }
   glm::dvec3 tilt_pivot() const { return m_tilt_pivot; }
 
-  // Yellow marker while RMB tilt or MMB zoom has a grab pivot (not LMB pan).
+  // Yellow marker while RMB/pad tilt or MMB zoom has a grab pivot (not LMB pan).
   bool       pick_marker_active() const;
   glm::dvec3 pick_marker_pivot() const;
 

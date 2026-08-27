@@ -152,6 +152,8 @@ void                            save_request_log_(globe::Globe_renderer& rendere
 std::vector<tiles::Basemap_def> load_basemaps_or_default_();
 bool   pick_surface_(camera::Globe_camera& cam, globe::Globe_renderer& renderer, double x, double y, double vw, double vh,
                      glm::dvec3& hit);
+bool   pick_orbit_tilt_pivot_(camera::Globe_camera& cam, globe::Globe_renderer& renderer, double x, double y, double vw,
+                              double vh, glm::dvec3& hit);
 float  key_nav_dt_(const ImGuiIO& io);
 double key_nav_alt_scale_(double range_m);
 void   set_fpv_mouse_capture_(GLFWwindow* window, ImGuiIO& io, bool captured);
@@ -327,6 +329,7 @@ int main(int argc, char** argv)
   bool   arcball_dragging = false;
   bool   tilt_dragging    = false;
   bool   zoom_dragging    = false;
+  bool   pad_tilt_active  = false;
   ImVec2 arcball_prev{0.0f, 0.0f};
   ImVec2 tilt_prev{0.0f, 0.0f};
 
@@ -465,9 +468,12 @@ int main(int argc, char** argv)
         camera.end_zoom();
       if (arcball_dragging)
         camera.end_arcball();
+      if (pad_tilt_active)
+        camera.end_tilt();
       arcball_dragging = false;
       tilt_dragging    = false;
       zoom_dragging    = false;
+      pad_tilt_active  = false;
 
       if (ImGui::IsKeyPressed(ImGuiKey_Escape))
       {
@@ -519,6 +525,7 @@ int main(int argc, char** argv)
         arcball_dragging = true;
         tilt_dragging    = false;
         zoom_dragging    = false;
+        pad_tilt_active  = false;
         camera.end_tilt();
         camera.end_zoom();
         arcball_prev = p;
@@ -536,6 +543,7 @@ int main(int argc, char** argv)
         if (pick_surface_(camera, renderer, p.x, p.y, vw, vh, hit) && camera.begin_tilt_at(hit))
         {
           tilt_dragging    = true;
+          pad_tilt_active  = false;
           arcball_dragging = false;
           zoom_dragging    = false;
           camera.end_arcball();
@@ -545,8 +553,12 @@ int main(int argc, char** argv)
       }
       if (ImGui::IsMouseReleased(ImGuiMouseButton_Right))
       {
-        tilt_dragging = false;
-        camera.end_tilt();
+        if (tilt_dragging)
+        {
+          tilt_dragging = false;
+          if (!pad_tilt_active)
+            camera.end_tilt();
+        }
       }
 
       if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
@@ -560,6 +572,7 @@ int main(int argc, char** argv)
         zoom_dragging    = true;
         arcball_dragging = false;
         tilt_dragging    = false;
+        pad_tilt_active  = false;
         camera.end_arcball();
         camera.end_tilt();
       }
@@ -654,9 +667,52 @@ int main(int argc, char** argv)
     // L-stick travel is analog speed; LT multiplies that (1x released, 4x fully pressed).
     const float stick_speed = keyboard_speed * (1.0f + 3.0f * pad_lt);
 
+    // Orbit R-stick: same as RMB tilt/spin. LB or Shift: camera-to-pick roll (dominant stick axis).
+    {
+      const float vw = io.DisplaySize.x > 1.0f ? io.DisplaySize.x : 1.0f;
+      const float vh = io.DisplaySize.y > 1.0f ? io.DisplaySize.y : 1.0f;
+      const bool  rs_tilt =
+          !fpv_mode && pad_ok && (rs_x != 0.0f || rs_y != 0.0f) && !arcball_dragging && !tilt_dragging && !zoom_dragging;
+      if (rs_tilt)
+      {
+        if (!pad_tilt_active || !camera.tilt_active())
+        {
+          glm::dvec3 hit;
+          if (pick_orbit_tilt_pivot_(camera, renderer, 0.5 * static_cast<double>(vw), 0.5 * static_cast<double>(vh), vw, vh,
+                                     hit))
+          {
+            camera.begin_tilt_at(hit);
+            pad_tilt_active = true;
+          }
+        }
+
+        if (pad_tilt_active)
+        {
+          const float dt       = key_nav_dt_(io);
+          double      px       = static_cast<double>(rs_x) * static_cast<double>(vh) * static_cast<double>(dt) * 0.55;
+          double      py       = static_cast<double>(rs_y) * static_cast<double>(vh) * static_cast<double>(dt) * 0.55;
+          const bool  eye_pick = pad_lb || shift_down;
+          if (eye_pick)
+          {
+            if (std::abs(px) >= std::abs(py))
+              py = 0.0;
+            else
+              px = 0.0;
+          }
+          camera.tilt_drag(px, py, vh, eye_pick);
+        }
+      }
+      else if (pad_tilt_active)
+      {
+        pad_tilt_active = false;
+        if (!tilt_dragging)
+          camera.end_tilt();
+      }
+    }
+
     // Orbit pan: arrows (optional) and WASD. Opposite LMB (Up/W = grab down, Right/D = grab left).
     {
-      const bool other_drag = arcball_dragging || tilt_dragging || zoom_dragging;
+      const bool other_drag = arcball_dragging || tilt_dragging || zoom_dragging || pad_tilt_active;
       float      kx         = 0.0f;
       float      ky         = 0.0f;
       if (!fpv_mode && !keys_busy && !other_drag && !cam_path.replaying())
@@ -784,9 +840,12 @@ int main(int argc, char** argv)
           camera.end_tilt();
         if (zoom_dragging)
           camera.end_zoom();
+        if (pad_tilt_active)
+          camera.end_tilt();
         arcball_dragging = false;
         tilt_dragging    = false;
         zoom_dragging    = false;
+        pad_tilt_active  = false;
         cam_path.tick_replay(static_cast<double>(io.DeltaTime), camera);
       }
       else if (cam_path.recording())
@@ -1026,22 +1085,35 @@ int main(int argc, char** argv)
         ImGui::SetTooltip("Orbit: WASD/arrow pan and Z/X roll (default 0.65; Shift = half). Pan scales with altitude; Z/X is "
                           "FPS * this (90 deg/s at 1.0). FPV: WASD fly; Shift = 4x. L-stick analog; LT multiplies stick 1-4x.");
 #ifndef __EMSCRIPTEN__
-      if (glfwJoystickPresent(GLFW_JOYSTICK_1) == GLFW_TRUE)
       {
-        const char* name = glfwGetJoystickName(GLFW_JOYSTICK_1);
-        if (glfwJoystickIsGamepad(GLFW_JOYSTICK_1) == GLFW_TRUE)
-          ImGui::Text("Pad: %s", name != nullptr ? name : "(gamepad)");
-        else
-          ImGui::Text("Pad: %s (not mapped)", name != nullptr ? name : "(unknown)");
+        bool shown = false;
+        for (int id = GLFW_JOYSTICK_1; id <= GLFW_JOYSTICK_LAST; ++id)
+        {
+          if (glfwJoystickIsGamepad(id) == GLFW_TRUE)
+          {
+            const char* name = glfwGetJoystickName(id);
+            ImGui::Text("Pad: %s%s", name != nullptr ? name : "(gamepad)", pad_lb ? "  LB" : "");
+            shown = true;
+            break;
+          }
+        }
+        if (!shown)
+        {
+          if (glfwJoystickPresent(GLFW_JOYSTICK_1) == GLFW_TRUE)
+          {
+            const char* name = glfwGetJoystickName(GLFW_JOYSTICK_1);
+            ImGui::Text("Pad: %s (not mapped)", name != nullptr ? name : "(unknown)");
+          }
+          else
+            ImGui::TextUnformatted("Pad: none");
+        }
       }
-      else
-        ImGui::TextUnformatted("Pad: none");
 #endif
       if (camera_nav_mode == 1)
         ImGui::TextWrapped(
             "FPV: click view to look  Esc release  WASD fly  L-stick analog  LT x1-4  R-stick look  LB roll  Ctrl/Z/X roll");
       else
-        ImGui::TextWrapped("LMB arcball  RMB tilt/spin  Scroll/MMB zoom  WASD/arrows/L-stick pan  Z/X roll");
+        ImGui::TextWrapped("LMB arcball  RMB/R-stick tilt  LB+R-stick camera-to-pick  WASD/L-stick pan  Z/X roll");
       ImGui::Separator();
       ImGui::Text("Path");
       {
@@ -1592,6 +1664,26 @@ bool pick_surface_(camera::Globe_camera& cam, globe::Globe_renderer& renderer, d
   return camera::Globe_camera::pick_sea_level(origin, dir, hit);
 }
 
+bool pick_orbit_tilt_pivot_(camera::Globe_camera& cam, globe::Globe_renderer& renderer, double x, double y, double vw,
+                            double vh, glm::dvec3& hit)
+{
+  if (pick_surface_(cam, renderer, x, y, vw, vh, hit))
+    return true;
+
+  glm::dvec3 origin, dir;
+  if (!cam.world_ray(x, y, vw, vh, origin, dir))
+    return false;
+
+  const double t       = glm::dot(-origin, dir);
+  glm::dvec3   closest = origin + dir * (t > 0.0 ? t : 0.0);
+  const double len     = glm::length(closest);
+  if (len < 1.0)
+    closest = origin;
+
+  hit = glm::normalize(closest) * geo::c_earth_radius;
+  return true;
+}
+
 // Smoothed 1/FPS so keyboard motion is constant across frame-rate changes.
 float key_nav_dt_(const ImGuiIO& io)
 {
@@ -1650,7 +1742,12 @@ bool poll_gamepad_(GLFWgamepadstate& out)
   (void)out;
   return false;
 #else
-  return glfwGetGamepadState(GLFW_JOYSTICK_1, &out) == GLFW_TRUE;
+  for (int id = GLFW_JOYSTICK_1; id <= GLFW_JOYSTICK_LAST; ++id)
+  {
+    if (glfwGetGamepadState(id, &out) == GLFW_TRUE)
+      return true;
+  }
+  return false;
 #endif
 }
 
