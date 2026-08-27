@@ -40,7 +40,8 @@ The ImGui **cache** pane uses a property table for RAM working set (entries / re
 - **clouds**: enable the shell, base/top, coverage, density, steps, wind, and scale. **View** shows or hides it.
 - **camera**: pose, near/far, keyboard / gamepad, and a camera **path**. **Record** samples eye/target/up on an adjustable interval (default 0.2 s). **Save** / **Load** a path file (`%LOCALAPPDATA%\flightsim\camera_path.txt` on native; download / file picker on WASM). **Replay** interpolates between samples and logs every requested tile URL to `camera_path_tiles.txt` (same folder). **Load tiles** downloads any missing bodies into the disk cache.
 - **Stats**: FPS, zoom, and tile/GPU counts.
-- **View** shows or hides **flightsim**, **camera**, **Stats**, **cache**, and **clouds**.
+- **histogram**: RGB overlay of the 3D viewport (ImGui pixels excluded). **Log** uses a log scale. **View** shows or hides it.
+- **View** shows or hides **flightsim**, **camera**, **Stats**, **cache**, **histogram**, and **clouds**.
 
 Camera navigation is **Orbit** (surface-pick arcball, tilt/spin, cursor-anchored zoom) or **FPV** (mouse look + WASD). Choose **Camera mode** in the **flightsim** pane (see [Controls](#controls)). Native builds also read a USB Xbox / GLFW-mapped gamepad.
 

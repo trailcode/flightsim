@@ -8,6 +8,7 @@ Maintainers: update this file when startup, the frame loop, or ImGui/host wiring
 
 - `camera::Globe_camera`
 - `globe::Globe_renderer`
+- `hist::Viewport_hist`
 - Global WebGPU handles (`WGPUInstance` / device / surface / queue) and surface size
 
 ## Startup
@@ -16,8 +17,9 @@ Maintainers: update this file when startup, the frame loop, or ImGui/host wiring
 2. `init_wgpu_` -- adapter/device/surface; configure swapchain format.
 3. ImGui context + GLFW/WebGPU backends (docking on; multi-viewport off -- not supported by `imgui_impl_wgpu`).
 4. `Globe_renderer::init` with the negotiated surface format.
-5. Load basemap catalog via `load_basemaps_or_default_` (`tiles::load_basemap_config`, else built-in Esri + OSM).
-6. Load **cache** pane prefs ([prefs_cache.md](prefs_cache.md)); missing file keeps first-run defaults (**Total** and **Hide RAM** on).
+5. `hist::Viewport_hist::init` with the surface and depth formats.
+6. Load basemap catalog via `load_basemaps_or_default_` (`tiles::load_basemap_config`, else built-in Esri + OSM).
+7. Load **cache** pane prefs ([prefs_cache.md](prefs_cache.md)); missing file keeps first-run defaults (**Total** and **Hide RAM** on).
 
 ## Frame loop
 
@@ -27,9 +29,9 @@ Per frame:
 
 1. Poll GLFW; acquire surface texture; ImGui NewFrame.
 2. If a camera path is not replaying: drive camera from the **Camera mode** in **flightsim**. **Orbit** (default): LMB pan/arcball, RMB tilt/spin, scroll/MMB zoom when ImGui does not want the mouse. Pan, tilt, and zoom pick elevated tile meshes at gesture start (sea-level sphere fallback). A yellow 7px Phong sphere marks the grab while RMB tilt or MMB zoom dragging. **Arrow keys pan** (on by default) maps Up/Down/Left/Right to `orbit_about_origin` (Earth-center; no screen pick). Arrows are ignored while typing or a popup is open. **WASD** use the same pan in **Orbit** (not gated by the checkbox). **Z** / **X** call `roll_about_radial` (Earth-center -> eye). Keyboard pan uses smoothed `1/FPS`, `camera.range()` (1.0 at 1000 km, clamped), and **Keyboard speed** (default 0.65; **Shift** halves it). Z/X roll uses the same FPS and speed, not altitude (90 deg/s at speed 1.0). **FPV**: click the view (not over ImGui) to capture the mouse (`look_fpv`); **Esc** releases. **Ctrl** + mouse X calls `roll_about_radial`. **WASD** call `translate_fpv` (Shift = 4x **Keyboard speed**). Native Xbox/standard gamepad (GLFW): L-stick analog pan/fly, **LT** multiplies stick 1-4x, R-stick look (FPV) or tilt/spin (Orbit; **LB**/Shift = camera-to-pick), **RT** analog zoom in (Orbit), D-pad pans in Orbit.
-3. ImGui **flightsim** (basemap, **Camera mode**, LoD / elevation / sun / sky / atmosphere / debug; **View** toggles visibility). **clouds** (shell on/off, base/top, coverage, density, steps, wind, scale). **camera** (eye lat/lon, alt/tilt, near/far, **Arrow keys pan**, **Keyboard speed**, path **Record** / **Replay** / **Save** / **Load** / **Load tiles**). **Stats** (FPS, zoom, tiles drawn/cull, GPU mesh res). **cache** (RAM working set, Rasters/Elevation hit-miss, **Total**, **Hide RAM**, **Clear hits**, **Disk cache**, **Disk cache size**, workers, **GPU uploads / frame**, **Clear tiles**, **Clear cache**; knobs persist). Attribution stays on **flightsim**.
+3. ImGui **flightsim** (basemap, **Camera mode**, LoD / elevation / sun / sky / atmosphere / debug; **View** toggles visibility). **clouds** (shell on/off, base/top, coverage, density, steps, wind, scale). **camera** (eye lat/lon, alt/tilt, near/far, **Arrow keys pan**, **Keyboard speed**, path **Record** / **Replay** / **Save** / **Load** / **Load tiles**). **Stats** (FPS, zoom, tiles drawn/cull, GPU mesh res). **histogram** (RGB overlay of the 3D viewport; **Log**). **cache** (RAM working set, Rasters/Elevation hit-miss, **Total**, **Hide RAM**, **Clear hits**, **Disk cache**, **Disk cache size**, workers, **GPU uploads / frame**, **Clear tiles**, **Clear cache**; knobs persist). Attribution stays on **flightsim**.
 4. Camera path tick (sample while recording, or interpolate pose while replaying) then `renderer.update(camera)`.
-5. Begin color+depth pass -> `renderer.draw`. If **Clouds**: end pass, `draw_clouds` (load color, sample depth), then ImGui in a load pass; else ImGui in the first pass. Submit; `wgpuSurfacePresent` on native only.
+5. Begin color+depth pass -> `renderer.draw`. If **histogram** is open: globe (+ **Clouds**) to an offscreen color target, `Viewport_hist::encode`, blit to the surface, then ImGui. If the pane is closed and **Clouds** is on: end pass, `draw_clouds` (load color, sample depth), then ImGui in a load pass; else ImGui in the first pass. Submit; `wgpuSurfacePresent` on native only.
 
 ## Design notes
 
@@ -45,6 +47,7 @@ Per frame:
 | [camera_path.md](camera_path.md)           | Record / replay                               |
 | [tile_manifest.md](tile_manifest.md)       | Replay tile URL log / **Load tiles**          |
 | [globe_renderer.md](globe_renderer.md)     | `update` / `draw`                             |
+| [hist_viewport.md](hist_viewport.md)       | Viewport RGB histogram pane                   |
 | [clouds.md](clouds.md)                     | Cloud shell, **clouds** pane, credits         |
 | [plans/clouds.md](plans/clouds.md)         | Cloud shell next pass                         |
 | [prefs_cache.md](prefs_cache.md)           | Cache pane persist                            |

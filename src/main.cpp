@@ -6,6 +6,7 @@
 #include "camera_path.h"
 #include "constants.h"
 #include "globe_renderer.h"
+#include "hist_viewport.h"
 #include "basemap_config.h"
 #include "config_download.h"
 #include "tile_store.h"
@@ -17,6 +18,7 @@
 #include "imgui_impl_wgpu.h"
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -310,6 +312,14 @@ int main(int argc, char** argv)
   renderer.resize(g_surface_width, g_surface_height);
   renderer.set_basemap_catalog(load_basemaps_or_default_());
 
+  hist::Viewport_hist viewport_hist;
+  std::string         hist_error;
+  if (!viewport_hist.init(g_device, g_surface_config.format, globe::Globe_renderer::depth_attachment_format(), hist_error))
+  {
+    std::fprintf(stderr, "Histogram init failed: %s\n", hist_error.c_str());
+    return 1;
+  }
+
   camera::Globe_camera camera;
   camera::Camera_path  cam_path;
   std::string          cam_path_status;
@@ -319,6 +329,8 @@ int main(int argc, char** argv)
   bool   show_camera      = true;
   bool   show_stats       = true;
   bool   show_cache       = true;
+  bool   show_hist        = true;
+  bool   hist_log         = false;
   bool   show_clouds      = true;
   bool   hide_ram         = true;
   bool   arrow_keys_pan   = true;
@@ -440,6 +452,7 @@ int main(int argc, char** argv)
         ImGui::MenuItem("camera", nullptr, &show_camera);
         ImGui::MenuItem("Stats", nullptr, &show_stats);
         ImGui::MenuItem("cache", nullptr, &show_cache);
+        ImGui::MenuItem("histogram", nullptr, &show_hist);
         ImGui::MenuItem("clouds", nullptr, &show_clouds);
         ImGui::Separator();
         ImGui::MenuItem("ImGui Demo", nullptr, &show_demo);
@@ -1306,6 +1319,20 @@ int main(int argc, char** argv)
       ImGui::End();
     }
 
+    if (show_hist)
+    {
+      ImGui::SetNextWindowSize(ImVec2(320, 200), ImGuiCond_FirstUseEver);
+      ImGui::Begin("histogram", &show_hist);
+      ImGui::Checkbox("Log", &hist_log);
+      if (WGPUTextureView plot = viewport_hist.plot_view())
+      {
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        if (avail.x > 1.0f && avail.y > 1.0f)
+          ImGui::Image(ImTextureRef(static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(plot))), avail);
+      }
+      ImGui::End();
+    }
+
     if (show_cache)
     {
       ImGui::SetNextWindowSize(ImVec2(460, 420), ImGuiCond_FirstUseEver);
@@ -1505,13 +1532,15 @@ int main(int argc, char** argv)
 
     renderer.ensure_depth(width, height);
 
+    const bool hist_on = show_hist && viewport_hist.ensure_scene(width, height);
+
     const glm::vec4               cc                = renderer.get_clear_color();
     WGPURenderPassColorAttachment color_attachments = {};
     color_attachments.depthSlice                    = WGPU_DEPTH_SLICE_UNDEFINED;
     color_attachments.loadOp                        = WGPULoadOp_Clear;
     color_attachments.storeOp                       = WGPUStoreOp_Store;
     color_attachments.clearValue                    = {cc.r * cc.a, cc.g * cc.a, cc.b * cc.a, cc.a};
-    color_attachments.view                          = texture_view;
+    color_attachments.view                          = hist_on ? viewport_hist.scene_view() : texture_view;
 
     WGPURenderPassDepthStencilAttachment depth_attachment = {};
     depth_attachment.view                                 = renderer.depth_view();
@@ -1532,10 +1561,12 @@ int main(int argc, char** argv)
     WGPUCommandEncoder           encoder  = wgpuDeviceCreateCommandEncoder(g_device, &enc_desc);
     WGPURenderPassEncoder        pass     = wgpuCommandEncoderBeginRenderPass(encoder, &render_pass_desc);
 
-    const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
+    const float aspect    = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
+    const bool  clouds_on = renderer.clouds_enabled();
+
     renderer.draw(pass, camera, aspect);
 
-    if (renderer.clouds_enabled())
+    if (clouds_on)
     {
       wgpuRenderPassEncoderEnd(pass);
       wgpuRenderPassEncoderRelease(pass);
@@ -1552,14 +1583,43 @@ int main(int argc, char** argv)
       wgpuRenderPassEncoderEnd(pass);
       wgpuRenderPassEncoderRelease(pass);
 
+      if (!hist_on)
+      {
+        depth_attachment.depthLoadOp  = WGPULoadOp_Load;
+        depth_attachment.depthStoreOp = WGPUStoreOp_Store;
+
+        WGPURenderPassDescriptor ui_pass_desc = {};
+        ui_pass_desc.colorAttachmentCount     = 1;
+        ui_pass_desc.colorAttachments         = &color_attachments;
+        ui_pass_desc.depthStencilAttachment   = renderer.depth_view() ? &depth_attachment : nullptr;
+        pass                                  = wgpuCommandEncoderBeginRenderPass(encoder, &ui_pass_desc);
+      }
+    }
+
+    if (hist_on)
+    {
+      if (!clouds_on)
+      {
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+      }
+
+      viewport_hist.encode(encoder, hist_log);
+
+      color_attachments.view       = texture_view;
+      color_attachments.loadOp     = WGPULoadOp_Clear;
+      color_attachments.storeOp    = WGPUStoreOp_Store;
+      color_attachments.clearValue = {0.0, 0.0, 0.0, 1.0};
+
       depth_attachment.depthLoadOp  = WGPULoadOp_Load;
       depth_attachment.depthStoreOp = WGPUStoreOp_Store;
 
-      WGPURenderPassDescriptor ui_pass_desc = {};
-      ui_pass_desc.colorAttachmentCount     = 1;
-      ui_pass_desc.colorAttachments         = &color_attachments;
-      ui_pass_desc.depthStencilAttachment   = renderer.depth_view() ? &depth_attachment : nullptr;
-      pass                                  = wgpuCommandEncoderBeginRenderPass(encoder, &ui_pass_desc);
+      WGPURenderPassDescriptor present_desc = {};
+      present_desc.colorAttachmentCount     = 1;
+      present_desc.colorAttachments         = &color_attachments;
+      present_desc.depthStencilAttachment   = renderer.depth_view() ? &depth_attachment : nullptr;
+      pass                                  = wgpuCommandEncoderBeginRenderPass(encoder, &present_desc);
+      viewport_hist.blit(pass);
     }
 
     ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), pass);
@@ -1588,6 +1648,7 @@ int main(int argc, char** argv)
 #endif
 
   save_cache_prefs_();
+  viewport_hist.shutdown();
   renderer.shutdown();
   ImGui_ImplWGPU_Shutdown();
   ImGui_ImplGlfw_Shutdown();
