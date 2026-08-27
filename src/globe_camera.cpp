@@ -319,12 +319,29 @@ bool Globe_camera::begin_tilt_at(const glm::dvec3& pivot)
   return true;
 }
 
-void Globe_camera::tilt_drag(double dx_pixels, double dy_pixels, double viewport_height)
+void Globe_camera::tilt_drag(double dx_pixels, double dy_pixels, double viewport_height, bool eye_to_pick)
 {
   if (!m_tilt_active || viewport_height < 1.0)
     return;
 
   const double scale = geo::c_pi / viewport_height;
+
+  if (eye_to_pick)
+  {
+    const glm::dvec3 to_pick = m_tilt_pivot - m_eye;
+    if (glm::dot(to_pick, to_pick) < 1e-12)
+      return;
+
+    const double ang = (-dx_pixels + dy_pixels) * scale;
+    if (std::abs(ang) < 1e-15)
+      return;
+
+    const glm::dquat q = glm::angleAxis(ang, glm::normalize(to_pick));
+    m_target           = m_eye + q * (m_target - m_eye);
+    m_up               = glm::normalize(q * m_up);
+    orthonormalize_up_();
+    return;
+  }
 
   // Horizontal: spin eye/target/up about Earth-center -> pick (radial through the click point).
   if (std::abs(dx_pixels) >= 1e-12)

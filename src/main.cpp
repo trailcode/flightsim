@@ -584,7 +584,7 @@ int main(int argc, char** argv)
         const ImVec2 cur = ImGui::GetMousePos();
         if (cur.x != tilt_prev.x || cur.y != tilt_prev.y)
         {
-          camera.tilt_drag(cur.x - tilt_prev.x, cur.y - tilt_prev.y, vh);
+          camera.tilt_drag(cur.x - tilt_prev.x, cur.y - tilt_prev.y, vh, io.KeyShift);
           tilt_prev = cur;
         }
       }

@@ -1364,6 +1364,20 @@ TEST(Camera, FpvLookAndTranslate)
   EXPECT_GT(glm::dot(glm::normalize(de), look), 0.99);
 }
 
+TEST(Camera, TiltShiftRotatesAboutEyeToPick)
+{
+  camera::Globe_camera cam;
+  const glm::dvec3     eye0(geo::c_earth_radius * 2.0, 0.0, 0.0);
+  cam.set_pose(eye0, glm::dvec3(0.0), glm::dvec3(0.0, 0.0, 1.0));
+  const glm::dvec3 pivot(geo::c_earth_radius, 0.0, 0.0);
+  ASSERT_TRUE(cam.begin_tilt_at(pivot));
+  const glm::dvec3 u0 = cam.up_ecef();
+  cam.tilt_drag(80.0, 0.0, 720.0, true);
+  EXPECT_LT(glm::length(cam.eye_ecef() - eye0), 1e-6);
+  EXPECT_GT(glm::length(cam.up_ecef() - u0), 1e-3);
+  EXPECT_NEAR(glm::dot(glm::normalize(pivot - cam.eye_ecef()), glm::normalize(pivot - eye0)), 1.0, 1e-9);
+}
+
 TEST(Tiles, ManifestRoundtripAndRequestLog)
 {
   tiles::Tile_manifest man;

@@ -52,6 +52,7 @@ Camera navigation is **Orbit** (surface-pick arcball, tilt/spin, cursor-anchored
 | ------------- | ------------------------------------------- |
 | LMB drag      | Arcball about Earth center                  |
 | RMB drag      | Tilt / spin about picked terrain point      |
+| Shift+RMB     | Same drag; rotate about camera to pick      |
 | Scroll        | Zoom about point under cursor               |
 | MMB drag      | Zoom by distance from press point           |
 | Arrow keys    | Pan opposite LMB drag (Up = drag down)      |
@@ -61,7 +62,7 @@ Camera navigation is **Orbit** (surface-pick arcball, tilt/spin, cursor-anchored
 Pan, tilt, and zoom pick the elevated mesh under the cursor when tiles are loaded (sea-level sphere otherwise). Zoom keeps the picked surface point fixed under the original cursor/press position when the ray hits the Earth.
 
 - LMB/RMB/MMB pick once at press; scroll picks at each wheel step.
-- RMB vertical drag tilts about screen right-to-left through the pick; horizontal drag spins about the Earth-center-to-pick axis. While RMB tilt or MMB zoom dragging, a yellow Phong-shaded sphere (7px screen radius, depth-tested) marks that pivot.
+- RMB vertical drag tilts about screen right-to-left through the pick; horizontal drag spins about the Earth-center-to-pick axis. Hold **Shift** while dragging to rotate about the camera-to-pick axis instead. While RMB tilt or MMB zoom dragging, a yellow Phong-shaded sphere (7px screen radius, depth-tested) marks that pivot.
 - With **Arrow keys pan** on, Up/Down/Left/Right orbit about Earth center (Up = grab down, Right = grab left). Uncheck it to use arrow keys for ImGui navigation instead. **WASD** pan the same way in Orbit whether or not that checkbox is on.
 - **Z** and **X** roll about the Earth-center-to-camera axis (Z clockwise, X counterclockwise when looking at Earth).
 - Keyboard pan uses smoothed FPS (frame-rate independent), scales with camera altitude (reference 1000 km), and is multiplied by **Keyboard speed** in the **camera** pane (default 0.65, range 0.25-4). Z/X roll uses the same FPS and slider (90 deg/s at 1.0) and does not scale with altitude. Hold **Shift** for half speed.

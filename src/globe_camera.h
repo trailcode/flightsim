@@ -53,9 +53,10 @@ class Globe_camera
   glm::dvec3 arcball_pivot() const { return m_arcball_pivot; }
 
   // RMB: pick earth point. Vertical = tilt about screen R->L; horizontal = spin about center->pick.
+  // Shift: rotate about camera -> pick instead.
   bool       begin_tilt(double x, double y, double viewport_w, double viewport_h);
   bool       begin_tilt_at(const glm::dvec3& pivot);
-  void       tilt_drag(double dx_pixels, double dy_pixels, double viewport_height);
+  void       tilt_drag(double dx_pixels, double dy_pixels, double viewport_height, bool eye_to_pick = false);
   void       end_tilt();
   bool       tilt_active() const { return m_tilt_active; }
   glm::dvec3 tilt_pivot() const { return m_tilt_pivot; }
