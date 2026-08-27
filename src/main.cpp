@@ -651,6 +651,7 @@ int main(int argc, char** argv)
     }
 
     const float pad_lt = pad_ok ? gamepad_trigger_01_(pad.axes[GLFW_GAMEPAD_AXIS_LEFT_TRIGGER], c_pad_deadzone) : 0.0f;
+    const float pad_rt = pad_ok ? gamepad_trigger_01_(pad.axes[GLFW_GAMEPAD_AXIS_RIGHT_TRIGGER], c_pad_deadzone) : 0.0f;
     const bool  pad_lb = pad_ok && pad.buttons[GLFW_GAMEPAD_BUTTON_LEFT_BUMPER] == GLFW_PRESS;
 
     const bool shift_down =
@@ -708,6 +709,21 @@ int main(int argc, char** argv)
         if (!tilt_dragging)
           camera.end_tilt();
       }
+    }
+
+    // Orbit RT: analog zoom in about screen center (more press = faster). Scroll/MMB still zoom out.
+    if (!fpv_mode && pad_rt > 0.0f && !zoom_dragging)
+    {
+      const float vw = io.DisplaySize.x > 1.0f ? io.DisplaySize.x : 1.0f;
+      const float vh = io.DisplaySize.y > 1.0f ? io.DisplaySize.y : 1.0f;
+      constexpr double c_pad_zoom_notches_per_s = 8.0;
+      const double     scroll =
+          static_cast<double>(pad_rt) * static_cast<double>(key_nav_dt_(io)) * c_pad_zoom_notches_per_s;
+      glm::dvec3 hit;
+      if (pick_orbit_tilt_pivot_(camera, renderer, 0.5 * static_cast<double>(vw), 0.5 * static_cast<double>(vh), vw, vh, hit))
+        camera.zoom_about(hit, scroll);
+      else
+        camera.zoom(scroll, 0.5 * static_cast<double>(vw), 0.5 * static_cast<double>(vh), vw, vh);
     }
 
     // Orbit pan: arrows (optional) and WASD. Opposite LMB (Up/W = grab down, Right/D = grab left).
@@ -1083,7 +1099,8 @@ int main(int argc, char** argv)
       ImGui::SliderFloat("Keyboard speed", &keyboard_speed, 0.25f, 4.0f, "%.2f");
       if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Orbit: WASD/arrow pan and Z/X roll (default 0.65; Shift = half). Pan scales with altitude; Z/X is "
-                          "FPS * this (90 deg/s at 1.0). FPV: WASD fly; Shift = 4x. L-stick analog; LT multiplies stick 1-4x.");
+                          "FPS * this (90 deg/s at 1.0). FPV: WASD fly; Shift = 4x. L-stick analog; LT multiplies stick 1-4x. "
+                          "Orbit RT analog zoom in.");
 #ifndef __EMSCRIPTEN__
       {
         bool shown = false;
@@ -1092,7 +1109,8 @@ int main(int argc, char** argv)
           if (glfwJoystickIsGamepad(id) == GLFW_TRUE)
           {
             const char* name = glfwGetJoystickName(id);
-            ImGui::Text("Pad: %s%s", name != nullptr ? name : "(gamepad)", pad_lb ? "  LB" : "");
+            ImGui::Text("Pad: %s%s%s", name != nullptr ? name : "(gamepad)", pad_lb ? "  LB" : "",
+                        pad_rt > 0.0f ? "  RT" : "");
             shown = true;
             break;
           }
@@ -1113,7 +1131,7 @@ int main(int argc, char** argv)
         ImGui::TextWrapped(
             "FPV: click view to look  Esc release  WASD fly  L-stick analog  LT x1-4  R-stick look  LB roll  Ctrl/Z/X roll");
       else
-        ImGui::TextWrapped("LMB arcball  RMB/R-stick tilt  LB+R-stick camera-to-pick  WASD/L-stick pan  Z/X roll");
+        ImGui::TextWrapped("LMB arcball  RMB/R-stick tilt  LB+R-stick camera-to-pick  RT zoom in  WASD/L-stick pan  Z/X roll");
       ImGui::Separator();
       ImGui::Text("Path");
       {

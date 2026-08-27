@@ -84,15 +84,16 @@ WASD speed scales with altitude and **Keyboard speed**. While **Replay** is play
 
 **Xbox / standard gamepad** (native only; GLFW mapped pads such as USB Xbox):
 
-| Input     | Orbit                          | FPV                                      |
-| --------- | ------------------------------ | ---------------------------------------- |
-| L-stick   | Analog pan (travel = speed)    | Analog fly (travel = speed)              |
-| D-pad     | Same pan as arrows             | Unused                                   |
-| R-stick   | Tilt/spin (center pick)        | Look (travel = rate)                     |
-| LB        | Hold + R-stick: camera-to-pick | Hold: R-stick X rolls about camera-Earth |
-| LT        | Multiplies L-stick 1-4x        | Multiplies L-stick 1-4x                  |
+| Input     | Orbit                            | FPV                                      |
+| --------- | -------------------------------- | ---------------------------------------- |
+| L-stick   | Analog pan (travel = speed)      | Analog fly (travel = speed)              |
+| D-pad     | Same pan as arrows               | Unused                                   |
+| R-stick   | Tilt/spin (center pick)          | Look (travel = rate)                     |
+| LB        | Hold + R-stick: camera-to-pick   | Hold: R-stick X rolls about camera-Earth |
+| LT        | Multiplies L-stick 1-4x          | Multiplies L-stick 1-4x                  |
+| RT        | Analog zoom in (press = speed)   | Unused                                   |
 
-The **camera** pane shows `Pad: ...` when GLFW sees a mapped gamepad (`LB` appears while the left bumper is held). Unmapped devices are listed but do not steer. Keyboard and mouse still work at the same time.
+The **camera** pane shows `Pad: ...` when GLFW sees a mapped gamepad (`LB` / `RT` appear while those are held). Unmapped devices are listed but do not steer. Keyboard and mouse still work at the same time.
 
 ## Data sources
 
