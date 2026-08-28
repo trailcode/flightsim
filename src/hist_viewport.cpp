@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstring>
+#include <vector>
 
 namespace hist
 {
@@ -175,6 +177,54 @@ bool Rgb_curves::delete_point(int channel, int index)
   return true;
 }
 
+void Rgb_curves::replace_channel(int channel, const std::vector<Curve_point>& pts)
+{
+  if (channel < 0 || channel >= c_hist_channels)
+    return;
+
+  if (pts.size() < 2)
+  {
+    reset_channel(channel);
+    return;
+  }
+
+  std::vector<Curve_point> next = pts;
+  std::sort(next.begin(), next.end(), [](const Curve_point& a, const Curve_point& b) { return a.x < b.x; });
+  for (Curve_point& p : next)
+  {
+    p.x = clamp01_(p.x);
+    p.y = clamp01_(p.y);
+  }
+
+  next.front().x = 0.0f;
+  next.back().x  = 1.0f;
+
+  constexpr float c_min_dx = 1.0f / 255.0f;
+  std::vector<Curve_point> kept;
+  kept.push_back(next.front());
+  for (std::size_t i = 1; i + 1 < next.size(); ++i)
+  {
+    const float dx = next[i].x - kept.back().x;
+    if (dx >= c_min_dx)
+      kept.push_back(next[i]);
+  }
+
+  if (next.back().x - kept.back().x < c_min_dx)
+    kept.back() = next.back();
+  else
+    kept.push_back(next.back());
+
+  kept.front().x = 0.0f;
+  kept.back().x  = 1.0f;
+  if (kept.size() < 2)
+  {
+    reset_channel(channel);
+    return;
+  }
+
+  ch[channel].pts = std::move(kept);
+}
+
 void Rgb_curves::bake(std::uint8_t lut[c_hist_bins][4]) const
 {
   for (int i = 0; i < c_hist_bins; ++i)
@@ -184,6 +234,104 @@ void Rgb_curves::bake(std::uint8_t lut[c_hist_bins][4]) const
     lut[i][1]     = to_u8_(sample_channel_(ch[1], t));
     lut[i][2]     = to_u8_(sample_channel_(ch[2], t));
     lut[i][3]     = 255;
+  }
+}
+
+void smooth_channel(const std::uint32_t src[c_hist_bins], float dst[c_hist_bins], float radius)
+{
+  float r = radius;
+  if (r < 0.0f)
+    r = 0.0f;
+  else if (r > c_hist_smooth_max)
+    r = c_hist_smooth_max;
+
+  if (r < 0.5f)
+  {
+    for (int i = 0; i < c_hist_bins; ++i)
+      dst[i] = static_cast<float>(src[i]);
+    return;
+  }
+
+  const int   rad   = static_cast<int>(std::ceil(r));
+  const float sigma = (r * 0.5f < 0.5f) ? 0.5f : r * 0.5f;
+  const float inv_s = 1.0f / (sigma * sigma);
+  for (int col = 0; col < c_hist_bins; ++col)
+  {
+    float sum  = 0.0f;
+    float wsum = 0.0f;
+    for (int k = -rad; k <= rad; ++k)
+    {
+      int i = col + k;
+      if (i < 0)
+        i = 0;
+      else if (i > c_hist_bins - 1)
+        i = c_hist_bins - 1;
+
+      const float w = std::exp(-0.5f * static_cast<float>(k * k) * inv_s);
+      sum += w * static_cast<float>(src[i]);
+      wsum += w;
+    }
+
+    if (wsum > 0.0f)
+      dst[col] = sum / wsum;
+    else
+      dst[col] = static_cast<float>(src[col]);
+  }
+}
+
+void fit_curves_from_bins(Rgb_curves& curves, const std::uint32_t bins[c_hist_max_slot], float radius)
+{
+  for (int ci = 0; ci < c_hist_channels; ++ci)
+  {
+    float sm[c_hist_bins];
+    smooth_channel(bins + ci * c_hist_bins, sm, radius);
+
+    double total = 0.0;
+    for (int i = 0; i < c_hist_bins; ++i)
+      total += static_cast<double>(sm[i]);
+
+    if (total > 0.0)
+    {
+      float  cdf[c_hist_bins];
+      double acc = 0.0;
+      for (int i = 0; i < c_hist_bins; ++i)
+      {
+        acc += static_cast<double>(sm[i]);
+        cdf[i] = static_cast<float>(acc / total);
+      }
+
+      int lo = 0;
+      int hi = c_hist_bins - 1;
+      while (lo < hi && cdf[lo] < 0.01f)
+        ++lo;
+      while (hi > lo && cdf[hi] > 0.99f)
+        --hi;
+
+      const float cdf_lo   = cdf[lo];
+      const float cdf_span = cdf[hi] - cdf_lo;
+
+      std::vector<Curve_point> pts;
+      pts.reserve(static_cast<std::size_t>(c_hist_fit_points));
+      for (int k = 0; k < c_hist_fit_points; ++k)
+      {
+        const float x = static_cast<float>(k) / static_cast<float>(c_hist_fit_points - 1);
+        int         i = static_cast<int>(x * 255.0f + 0.5f);
+        if (i < 0)
+          i = 0;
+        else if (i > c_hist_bins - 1)
+          i = c_hist_bins - 1;
+
+        float y = cdf[i];
+        if (cdf_span > 1.0e-6f)
+          y = clamp01_((y - cdf_lo) / cdf_span);
+
+        pts.push_back({x, y});
+      }
+
+      curves.replace_channel(ci, pts);
+    }
+    else
+      curves.reset_channel(ci);
   }
 }
 
@@ -235,13 +383,18 @@ const char* c_hist_compute_wgsl = R"(
 struct Params {
   srgb : u32,
   log_scale : u32,
+  pretty : u32,
   pad0 : u32,
-  pad1 : u32,
+  radius : f32,
+  alpha : f32,
+  pad1 : f32,
+  pad2 : f32,
 };
 
 @group(0) @binding(0) var src : texture_2d<f32>;
 @group(0) @binding(1) var<storage, read_write> bins : array<atomic<u32>>;
 @group(0) @binding(2) var<uniform> params : Params;
+@group(0) @binding(3) var stretch : texture_2d<f32>;
 
 fn linear_to_srgb(c : f32) -> f32 {
   if (c <= 0.0031308) {
@@ -258,6 +411,10 @@ fn to_bin(c : f32, srgb : bool) -> u32 {
   return u32(clamp(x, 0.0, 1.0) * 255.0 + 0.5);
 }
 
+fn to_out_bin(y : f32) -> u32 {
+  return u32(clamp(y, 0.0, 1.0) * 255.0 + 0.5);
+}
+
 @compute @workgroup_size(16, 16)
 fn hist_main(@builtin(global_invocation_id) gid : vec3u) {
   let dims = textureDimensions(src);
@@ -266,9 +423,15 @@ fn hist_main(@builtin(global_invocation_id) gid : vec3u) {
   }
   let rgba = textureLoad(src, vec2i(gid.xy), 0);
   let srgb = params.srgb != 0u;
-  atomicAdd(&bins[to_bin(rgba.r, srgb)], 1u);
-  atomicAdd(&bins[256u + to_bin(rgba.g, srgb)], 1u);
-  atomicAdd(&bins[512u + to_bin(rgba.b, srgb)], 1u);
+  let ir = to_bin(rgba.r, srgb);
+  let ig = to_bin(rgba.g, srgb);
+  let ib = to_bin(rgba.b, srgb);
+  let lr = textureLoad(stretch, vec2i(i32(ir), 0), 0).r;
+  let lg = textureLoad(stretch, vec2i(i32(ig), 0), 0).g;
+  let lb = textureLoad(stretch, vec2i(i32(ib), 0), 0).b;
+  atomicAdd(&bins[to_out_bin(lr)], 1u);
+  atomicAdd(&bins[256u + to_out_bin(lg)], 1u);
+  atomicAdd(&bins[512u + to_out_bin(lb)], 1u);
 }
 
 @compute @workgroup_size(1)
@@ -285,8 +448,12 @@ const char* c_plot_wgsl = R"(
 struct Params {
   srgb : u32,
   log_scale : u32,
+  pretty : u32,
   pad0 : u32,
-  pad1 : u32,
+  radius : f32,
+  alpha : f32,
+  pad1 : f32,
+  pad2 : f32,
 };
 
 struct VertexOutput {
@@ -328,6 +495,21 @@ fn fs_main(in : VertexOutput) -> @location(0) vec4f {
   let hr = bar_h(bins[col], maxv, log_scale);
   let hg = bar_h(bins[256u + col], maxv, log_scale);
   let hb = bar_h(bins[512u + col], maxv, log_scale);
+  if (params.pretty != 0u) {
+    let edge = 1.5 / 128.0;
+    let ar = 1.0 - smoothstep(hr - edge, hr + edge, t);
+    let ag = 1.0 - smoothstep(hg - edge, hg + edge, t);
+    let ab = 1.0 - smoothstep(hb - edge, hb + edge, t);
+    let lr = 1.0 - smoothstep(0.0, edge, abs(t - hr));
+    let lg = 1.0 - smoothstep(0.0, edge, abs(t - hg));
+    let lb = 1.0 - smoothstep(0.0, edge, abs(t - hb));
+    let r = max(ar * 0.72, lr);
+    let g = max(ag * 0.72, lg);
+    let b = max(ab * 0.72, lb);
+    let rgb = vec3f(r, g, b);
+    let a = max(rgb.r, max(rgb.g, rgb.b));
+    return vec4f(rgb, a);
+  }
   var rgb = vec3f(0.0);
   if (t <= hr) {
     rgb.r = 1.0;
@@ -346,8 +528,12 @@ const char* c_blit_wgsl = R"(
 struct Params {
   srgb : u32,
   log_scale : u32,
+  pretty : u32,
   pad0 : u32,
-  pad1 : u32,
+  radius : f32,
+  alpha : f32,
+  pad1 : f32,
+  pad2 : f32,
 };
 
 struct VertexOutput {
@@ -413,6 +599,116 @@ fn fs_main(in : VertexOutput) -> @location(0) vec4f {
   return vec4f(outc, 1.0);
 }
 )";
+
+const char* c_smooth_wgsl = R"(
+struct Params {
+  srgb : u32,
+  log_scale : u32,
+  pretty : u32,
+  pad0 : u32,
+  radius : f32,
+  alpha : f32,
+  pad1 : f32,
+  pad2 : f32,
+};
+
+@group(0) @binding(0) var<storage, read> src : array<u32>;
+@group(0) @binding(1) var<storage, read_write> dst : array<atomic<u32>>;
+@group(0) @binding(2) var<uniform> params : Params;
+
+fn sample_bin(base : u32, col : i32) -> f32 {
+  let c = u32(clamp(col, 0, 255));
+  return f32(src[base + c]);
+}
+
+@compute @workgroup_size(64)
+fn smooth_main(@builtin(global_invocation_id) gid : vec3u) {
+  let i = gid.x;
+  if (i >= 768u) {
+    return;
+  }
+  let col = i32(i % 256u);
+  let base = (i / 256u) * 256u;
+  let radius = params.radius;
+  if (radius < 0.5) {
+    atomicStore(&dst[i], src[i]);
+    return;
+  }
+  let r = i32(ceil(radius));
+  let sigma = max(radius * 0.5, 0.5);
+  let inv_s = 1.0 / (sigma * sigma);
+  var sum = 0.0;
+  var wsum = 0.0;
+  for (var k = -24; k <= 24; k++) {
+    if (k >= -r && k <= r) {
+      let w = exp(-0.5 * f32(k * k) * inv_s);
+      sum += w * sample_bin(base, col + k);
+      wsum += w;
+    }
+  }
+  var v = 0.0;
+  if (wsum > 0.0) {
+    v = sum / wsum;
+  } else {
+    v = f32(src[i]);
+  }
+  atomicStore(&dst[i], u32(v + 0.5));
+}
+
+@compute @workgroup_size(1)
+fn smooth_reduce() {
+  var m = 0u;
+  for (var i = 0u; i < 768u; i++) {
+    m = max(m, atomicLoad(&dst[i]));
+  }
+  atomicStore(&dst[768], m);
+}
+)";
+
+const char* c_overlay_wgsl = R"(
+struct Params {
+  srgb : u32,
+  log_scale : u32,
+  pretty : u32,
+  pad0 : u32,
+  radius : f32,
+  alpha : f32,
+  pad1 : f32,
+  pad2 : f32,
+};
+
+struct VertexOutput {
+  @builtin(position) position : vec4f,
+  @location(0) uv : vec2f,
+};
+
+@group(0) @binding(0) var samp : sampler;
+@group(0) @binding(1) var plot : texture_2d<f32>;
+@group(0) @binding(2) var<uniform> params : Params;
+
+@vertex
+fn vs_main(@builtin(vertex_index) i : u32) -> VertexOutput {
+  var pos = vec2f(-1.0, -1.0);
+  if (i == 1u) {
+    pos = vec2f(3.0, -1.0);
+  } else if (i == 2u) {
+    pos = vec2f(-1.0, 3.0);
+  }
+  var out : VertexOutput;
+  out.position = vec4f(pos, 0.0, 1.0);
+  out.uv = vec2f(pos.x * 0.5 + 0.5, -pos.y * 0.5 + 0.5);
+  return out;
+}
+
+@fragment
+fn fs_main(in : VertexOutput) -> @location(0) vec4f {
+  let band = 0.32;
+  let pv = (in.uv.y - (1.0 - band)) / band;
+  let c = textureSample(plot, samp, vec2f(in.uv.x, pv));
+  let mask = select(0.0, 1.0, in.uv.y >= 1.0 - band);
+  return vec4f(c.rgb, c.a * params.alpha * mask);
+}
+)";
 } // namespace
 
 bool Viewport_hist::init(WGPUDevice device, WGPUTextureFormat surface_format, WGPUTextureFormat depth_format,
@@ -449,8 +745,18 @@ bool Viewport_hist::init(WGPUDevice device, WGPUTextureFormat surface_format, WG
 
 void Viewport_hist::shutdown()
 {
+  if (m_read_state == Read_state::Mapping && m_bins_read)
+    wgpuBufferUnmap(m_bins_read);
+
+  m_read_state = Read_state::Idle;
+  m_map_done   = false;
+  m_map_ok     = false;
+  m_pretty     = false;
+
   release_scene_();
   release_bind_group_(m_plot_bg);
+  release_bind_group_(m_smooth_bg);
+  release_bind_group_(m_overlay_bg);
   release_view_(m_plot_view);
   release_tex_(m_plot_tex);
   release_view_(m_lut_view);
@@ -466,6 +772,16 @@ void Viewport_hist::shutdown()
     wgpuComputePipelineRelease(m_reduce_pipe);
     m_reduce_pipe = nullptr;
   }
+  if (m_smooth_pipe)
+  {
+    wgpuComputePipelineRelease(m_smooth_pipe);
+    m_smooth_pipe = nullptr;
+  }
+  if (m_smooth_reduce_pipe)
+  {
+    wgpuComputePipelineRelease(m_smooth_reduce_pipe);
+    m_smooth_reduce_pipe = nullptr;
+  }
   if (m_plot_pipe)
   {
     wgpuRenderPipelineRelease(m_plot_pipe);
@@ -475,6 +791,11 @@ void Viewport_hist::shutdown()
   {
     wgpuRenderPipelineRelease(m_blit_pipe);
     m_blit_pipe = nullptr;
+  }
+  if (m_overlay_pipe)
+  {
+    wgpuRenderPipelineRelease(m_overlay_pipe);
+    m_overlay_pipe = nullptr;
   }
   if (m_hist_pll)
   {
@@ -491,6 +812,16 @@ void Viewport_hist::shutdown()
     wgpuPipelineLayoutRelease(m_blit_pll);
     m_blit_pll = nullptr;
   }
+  if (m_smooth_pll)
+  {
+    wgpuPipelineLayoutRelease(m_smooth_pll);
+    m_smooth_pll = nullptr;
+  }
+  if (m_overlay_pll)
+  {
+    wgpuPipelineLayoutRelease(m_overlay_pll);
+    m_overlay_pll = nullptr;
+  }
   if (m_hist_bgl)
   {
     wgpuBindGroupLayoutRelease(m_hist_bgl);
@@ -506,15 +837,40 @@ void Viewport_hist::shutdown()
     wgpuBindGroupLayoutRelease(m_blit_bgl);
     m_blit_bgl = nullptr;
   }
+  if (m_smooth_bgl)
+  {
+    wgpuBindGroupLayoutRelease(m_smooth_bgl);
+    m_smooth_bgl = nullptr;
+  }
+  if (m_overlay_bgl)
+  {
+    wgpuBindGroupLayoutRelease(m_overlay_bgl);
+    m_overlay_bgl = nullptr;
+  }
   if (m_blit_sampler)
   {
     wgpuSamplerRelease(m_blit_sampler);
     m_blit_sampler = nullptr;
   }
+  if (m_overlay_sampler)
+  {
+    wgpuSamplerRelease(m_overlay_sampler);
+    m_overlay_sampler = nullptr;
+  }
   if (m_bins)
   {
     wgpuBufferRelease(m_bins);
     m_bins = nullptr;
+  }
+  if (m_smooth_bins)
+  {
+    wgpuBufferRelease(m_smooth_bins);
+    m_smooth_bins = nullptr;
+  }
+  if (m_bins_read)
+  {
+    wgpuBufferRelease(m_bins_read);
+    m_bins_read = nullptr;
   }
   if (m_params)
   {
@@ -535,9 +891,19 @@ void Viewport_hist::shutdown()
 bool Viewport_hist::create_pipelines_(std::string& error)
 {
   WGPUBufferDescriptor bins_desc = {};
-  bins_desc.usage                = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
+  bins_desc.usage                = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst | WGPUBufferUsage_CopySrc;
   bins_desc.size                 = static_cast<std::uint64_t>(c_hist_u32_count) * sizeof(std::uint32_t);
   m_bins                         = wgpuDeviceCreateBuffer(m_device, &bins_desc);
+
+  WGPUBufferDescriptor smooth_desc = {};
+  smooth_desc.usage                = WGPUBufferUsage_Storage | WGPUBufferUsage_CopyDst;
+  smooth_desc.size                 = bins_desc.size;
+  m_smooth_bins                    = wgpuDeviceCreateBuffer(m_device, &smooth_desc);
+
+  WGPUBufferDescriptor read_desc = {};
+  read_desc.usage                = WGPUBufferUsage_MapRead | WGPUBufferUsage_CopyDst;
+  read_desc.size                 = static_cast<std::uint64_t>(c_hist_max_slot) * sizeof(std::uint32_t);
+  m_bins_read                    = wgpuDeviceCreateBuffer(m_device, &read_desc);
 
   WGPUBufferDescriptor params_desc = {};
   params_desc.usage                = WGPUBufferUsage_Uniform | WGPUBufferUsage_CopyDst;
@@ -554,7 +920,12 @@ bool Viewport_hist::create_pipelines_(std::string& error)
   samp_desc.maxAnisotropy         = 1;
   m_blit_sampler                  = wgpuDeviceCreateSampler(m_device, &samp_desc);
 
-  WGPUBindGroupLayoutEntry hist_entries[3] = {};
+  WGPUSamplerDescriptor overlay_samp = samp_desc;
+  overlay_samp.magFilter             = WGPUFilterMode_Linear;
+  overlay_samp.minFilter             = WGPUFilterMode_Linear;
+  m_overlay_sampler                  = wgpuDeviceCreateSampler(m_device, &overlay_samp);
+
+  WGPUBindGroupLayoutEntry hist_entries[4] = {};
   hist_entries[0].binding                  = 0;
   hist_entries[0].visibility               = WGPUShaderStage_Compute;
   hist_entries[0].texture.sampleType       = WGPUTextureSampleType_Float;
@@ -567,9 +938,13 @@ bool Viewport_hist::create_pipelines_(std::string& error)
   hist_entries[2].visibility               = WGPUShaderStage_Compute;
   hist_entries[2].buffer.type              = WGPUBufferBindingType_Uniform;
   hist_entries[2].buffer.minBindingSize    = sizeof(Params);
+  hist_entries[3].binding                  = 3;
+  hist_entries[3].visibility               = WGPUShaderStage_Compute;
+  hist_entries[3].texture.sampleType       = WGPUTextureSampleType_Float;
+  hist_entries[3].texture.viewDimension    = WGPUTextureViewDimension_2D;
 
   WGPUBindGroupLayoutDescriptor hist_bgl_desc = {};
-  hist_bgl_desc.entryCount                    = 3;
+  hist_bgl_desc.entryCount                    = 4;
   hist_bgl_desc.entries                       = hist_entries;
   m_hist_bgl                                  = wgpuDeviceCreateBindGroupLayout(m_device, &hist_bgl_desc);
 
@@ -610,6 +985,43 @@ bool Viewport_hist::create_pipelines_(std::string& error)
   blit_bgl_desc.entries                       = blit_entries;
   m_blit_bgl                                  = wgpuDeviceCreateBindGroupLayout(m_device, &blit_bgl_desc);
 
+  WGPUBindGroupLayoutEntry smooth_entries[3] = {};
+  smooth_entries[0].binding                  = 0;
+  smooth_entries[0].visibility               = WGPUShaderStage_Compute;
+  smooth_entries[0].buffer.type              = WGPUBufferBindingType_ReadOnlyStorage;
+  smooth_entries[0].buffer.minBindingSize    = bins_desc.size;
+  smooth_entries[1].binding                  = 1;
+  smooth_entries[1].visibility               = WGPUShaderStage_Compute;
+  smooth_entries[1].buffer.type              = WGPUBufferBindingType_Storage;
+  smooth_entries[1].buffer.minBindingSize    = bins_desc.size;
+  smooth_entries[2].binding                  = 2;
+  smooth_entries[2].visibility               = WGPUShaderStage_Compute;
+  smooth_entries[2].buffer.type              = WGPUBufferBindingType_Uniform;
+  smooth_entries[2].buffer.minBindingSize    = sizeof(Params);
+
+  WGPUBindGroupLayoutDescriptor smooth_bgl_desc = {};
+  smooth_bgl_desc.entryCount                    = 3;
+  smooth_bgl_desc.entries                       = smooth_entries;
+  m_smooth_bgl                                  = wgpuDeviceCreateBindGroupLayout(m_device, &smooth_bgl_desc);
+
+  WGPUBindGroupLayoutEntry overlay_entries[3] = {};
+  overlay_entries[0].binding                  = 0;
+  overlay_entries[0].visibility               = WGPUShaderStage_Fragment;
+  overlay_entries[0].sampler.type             = WGPUSamplerBindingType_Filtering;
+  overlay_entries[1].binding                  = 1;
+  overlay_entries[1].visibility               = WGPUShaderStage_Fragment;
+  overlay_entries[1].texture.sampleType       = WGPUTextureSampleType_Float;
+  overlay_entries[1].texture.viewDimension    = WGPUTextureViewDimension_2D;
+  overlay_entries[2].binding                  = 2;
+  overlay_entries[2].visibility               = WGPUShaderStage_Fragment;
+  overlay_entries[2].buffer.type              = WGPUBufferBindingType_Uniform;
+  overlay_entries[2].buffer.minBindingSize    = sizeof(Params);
+
+  WGPUBindGroupLayoutDescriptor overlay_bgl_desc = {};
+  overlay_bgl_desc.entryCount                    = 3;
+  overlay_bgl_desc.entries                       = overlay_entries;
+  m_overlay_bgl                                  = wgpuDeviceCreateBindGroupLayout(m_device, &overlay_bgl_desc);
+
   WGPUPipelineLayoutDescriptor hist_pll_desc = {};
   hist_pll_desc.bindGroupLayoutCount         = 1;
   hist_pll_desc.bindGroupLayouts             = &m_hist_bgl;
@@ -625,10 +1037,22 @@ bool Viewport_hist::create_pipelines_(std::string& error)
   blit_pll_desc.bindGroupLayouts             = &m_blit_bgl;
   m_blit_pll                                 = wgpuDeviceCreatePipelineLayout(m_device, &blit_pll_desc);
 
-  WGPUShaderModule hist_shader = create_shader_module_(m_device, c_hist_compute_wgsl);
-  WGPUShaderModule plot_shader = create_shader_module_(m_device, c_plot_wgsl);
-  WGPUShaderModule blit_shader = create_shader_module_(m_device, c_blit_wgsl);
-  if (!hist_shader || !plot_shader || !blit_shader)
+  WGPUPipelineLayoutDescriptor smooth_pll_desc = {};
+  smooth_pll_desc.bindGroupLayoutCount         = 1;
+  smooth_pll_desc.bindGroupLayouts             = &m_smooth_bgl;
+  m_smooth_pll                                 = wgpuDeviceCreatePipelineLayout(m_device, &smooth_pll_desc);
+
+  WGPUPipelineLayoutDescriptor overlay_pll_desc = {};
+  overlay_pll_desc.bindGroupLayoutCount         = 1;
+  overlay_pll_desc.bindGroupLayouts             = &m_overlay_bgl;
+  m_overlay_pll                                 = wgpuDeviceCreatePipelineLayout(m_device, &overlay_pll_desc);
+
+  WGPUShaderModule hist_shader    = create_shader_module_(m_device, c_hist_compute_wgsl);
+  WGPUShaderModule plot_shader    = create_shader_module_(m_device, c_plot_wgsl);
+  WGPUShaderModule blit_shader    = create_shader_module_(m_device, c_blit_wgsl);
+  WGPUShaderModule smooth_shader  = create_shader_module_(m_device, c_smooth_wgsl);
+  WGPUShaderModule overlay_shader = create_shader_module_(m_device, c_overlay_wgsl);
+  if (!hist_shader || !plot_shader || !blit_shader || !smooth_shader || !overlay_shader)
   {
     if (hist_shader)
       wgpuShaderModuleRelease(hist_shader);
@@ -638,6 +1062,12 @@ bool Viewport_hist::create_pipelines_(std::string& error)
 
     if (blit_shader)
       wgpuShaderModuleRelease(blit_shader);
+
+    if (smooth_shader)
+      wgpuShaderModuleRelease(smooth_shader);
+
+    if (overlay_shader)
+      wgpuShaderModuleRelease(overlay_shader);
 
     error = "Failed to create histogram shaders";
     return false;
@@ -654,6 +1084,18 @@ bool Viewport_hist::create_pipelines_(std::string& error)
   reduce_pd.compute.module                = hist_shader;
   reduce_pd.compute.entryPoint            = {"reduce_max", WGPU_STRLEN};
   m_reduce_pipe                           = wgpuDeviceCreateComputePipeline(m_device, &reduce_pd);
+
+  WGPUComputePipelineDescriptor smooth_pd = {};
+  smooth_pd.layout                        = m_smooth_pll;
+  smooth_pd.compute.module                = smooth_shader;
+  smooth_pd.compute.entryPoint            = {"smooth_main", WGPU_STRLEN};
+  m_smooth_pipe                           = wgpuDeviceCreateComputePipeline(m_device, &smooth_pd);
+
+  WGPUComputePipelineDescriptor smooth_reduce_pd = {};
+  smooth_reduce_pd.layout                        = m_smooth_pll;
+  smooth_reduce_pd.compute.module                = smooth_shader;
+  smooth_reduce_pd.compute.entryPoint            = {"smooth_reduce", WGPU_STRLEN};
+  m_smooth_reduce_pipe                           = wgpuDeviceCreateComputePipeline(m_device, &smooth_reduce_pd);
 
   WGPUColorTargetState plot_target = {};
   plot_target.format               = WGPUTextureFormat_RGBA8Unorm;
@@ -705,13 +1147,53 @@ bool Viewport_hist::create_pipelines_(std::string& error)
   blit_pd.multisample.mask             = ~0u;
   m_blit_pipe                          = wgpuDeviceCreateRenderPipeline(m_device, &blit_pd);
 
+  WGPUBlendComponent blend_color = {};
+  blend_color.operation          = WGPUBlendOperation_Add;
+  blend_color.srcFactor          = WGPUBlendFactor_SrcAlpha;
+  blend_color.dstFactor          = WGPUBlendFactor_OneMinusSrcAlpha;
+
+  WGPUBlendComponent blend_alpha = {};
+  blend_alpha.operation          = WGPUBlendOperation_Add;
+  blend_alpha.srcFactor          = WGPUBlendFactor_One;
+  blend_alpha.dstFactor          = WGPUBlendFactor_OneMinusSrcAlpha;
+
+  WGPUBlendState overlay_blend = {};
+  overlay_blend.color          = blend_color;
+  overlay_blend.alpha          = blend_alpha;
+
+  WGPUColorTargetState overlay_target = {};
+  overlay_target.format               = m_surface_format;
+  overlay_target.blend                = &overlay_blend;
+  overlay_target.writeMask            = WGPUColorWriteMask_All;
+
+  WGPUFragmentState overlay_frag = {};
+  overlay_frag.module            = overlay_shader;
+  overlay_frag.entryPoint        = {"fs_main", WGPU_STRLEN};
+  overlay_frag.targetCount       = 1;
+  overlay_frag.targets           = &overlay_target;
+
+  WGPURenderPipelineDescriptor overlay_pd = {};
+  overlay_pd.layout                       = m_overlay_pll;
+  overlay_pd.vertex.module                = overlay_shader;
+  overlay_pd.vertex.entryPoint            = {"vs_main", WGPU_STRLEN};
+  overlay_pd.fragment                     = &overlay_frag;
+  overlay_pd.primitive.topology           = WGPUPrimitiveTopology_TriangleList;
+  overlay_pd.primitive.frontFace          = WGPUFrontFace_CCW;
+  overlay_pd.primitive.cullMode           = WGPUCullMode_None;
+  overlay_pd.depthStencil                 = &blit_depth;
+  overlay_pd.multisample.count            = 1;
+  overlay_pd.multisample.mask             = ~0u;
+  m_overlay_pipe                          = wgpuDeviceCreateRenderPipeline(m_device, &overlay_pd);
+
   wgpuShaderModuleRelease(hist_shader);
   wgpuShaderModuleRelease(plot_shader);
   wgpuShaderModuleRelease(blit_shader);
+  wgpuShaderModuleRelease(smooth_shader);
+  wgpuShaderModuleRelease(overlay_shader);
 
   WGPUBindGroupEntry plot_bg_entries[2] = {};
   plot_bg_entries[0].binding            = 0;
-  plot_bg_entries[0].buffer             = m_bins;
+  plot_bg_entries[0].buffer             = m_smooth_bins;
   plot_bg_entries[0].size               = bins_desc.size;
   plot_bg_entries[1].binding            = 1;
   plot_bg_entries[1].buffer             = m_params;
@@ -723,8 +1205,27 @@ bool Viewport_hist::create_pipelines_(std::string& error)
   plot_bg_desc.entries                 = plot_bg_entries;
   m_plot_bg                            = wgpuDeviceCreateBindGroup(m_device, &plot_bg_desc);
 
-  if (!m_bins || !m_params || !m_blit_sampler || !m_hist_bgl || !m_plot_bgl || !m_blit_bgl || !m_hist_pll || !m_plot_pll ||
-      !m_blit_pll || !m_hist_pipe || !m_reduce_pipe || !m_plot_pipe || !m_blit_pipe || !m_plot_bg)
+  WGPUBindGroupEntry smooth_bg_entries[3] = {};
+  smooth_bg_entries[0].binding            = 0;
+  smooth_bg_entries[0].buffer             = m_bins;
+  smooth_bg_entries[0].size               = bins_desc.size;
+  smooth_bg_entries[1].binding            = 1;
+  smooth_bg_entries[1].buffer             = m_smooth_bins;
+  smooth_bg_entries[1].size               = bins_desc.size;
+  smooth_bg_entries[2].binding            = 2;
+  smooth_bg_entries[2].buffer             = m_params;
+  smooth_bg_entries[2].size               = sizeof(Params);
+
+  WGPUBindGroupDescriptor smooth_bg_desc = {};
+  smooth_bg_desc.layout                  = m_smooth_bgl;
+  smooth_bg_desc.entryCount              = 3;
+  smooth_bg_desc.entries                 = smooth_bg_entries;
+  m_smooth_bg                            = wgpuDeviceCreateBindGroup(m_device, &smooth_bg_desc);
+
+  if (!m_bins || !m_smooth_bins || !m_bins_read || !m_params || !m_blit_sampler || !m_overlay_sampler || !m_hist_bgl ||
+      !m_plot_bgl || !m_blit_bgl || !m_smooth_bgl || !m_overlay_bgl || !m_hist_pll || !m_plot_pll || !m_blit_pll ||
+      !m_smooth_pll || !m_overlay_pll || !m_hist_pipe || !m_reduce_pipe || !m_smooth_pipe || !m_smooth_reduce_pipe ||
+      !m_plot_pipe || !m_blit_pipe || !m_overlay_pipe || !m_plot_bg || !m_smooth_bg)
   {
     error = "Failed to create histogram pipelines";
     return false;
@@ -747,6 +1248,7 @@ bool Viewport_hist::create_plot_target_()
     return false;
 
   m_plot_view = wgpuTextureCreateView(m_plot_tex, nullptr);
+  rebuild_overlay_bind_group_();
   return m_plot_view != nullptr;
 }
 
@@ -786,7 +1288,7 @@ void Viewport_hist::rebuild_scene_bind_groups_()
 
   const std::uint64_t bins_bytes = static_cast<std::uint64_t>(c_hist_u32_count) * sizeof(std::uint32_t);
 
-  WGPUBindGroupEntry hist_entries[3] = {};
+  WGPUBindGroupEntry hist_entries[4] = {};
   hist_entries[0].binding            = 0;
   hist_entries[0].textureView        = m_scene_view;
   hist_entries[1].binding            = 1;
@@ -795,10 +1297,12 @@ void Viewport_hist::rebuild_scene_bind_groups_()
   hist_entries[2].binding            = 2;
   hist_entries[2].buffer             = m_params;
   hist_entries[2].size               = sizeof(Params);
+  hist_entries[3].binding            = 3;
+  hist_entries[3].textureView        = m_lut_view;
 
   WGPUBindGroupDescriptor hist_bg_desc = {};
   hist_bg_desc.layout                  = m_hist_bgl;
-  hist_bg_desc.entryCount              = 3;
+  hist_bg_desc.entryCount              = 4;
   hist_bg_desc.entries                 = hist_entries;
   m_hist_bg                            = wgpuDeviceCreateBindGroup(m_device, &hist_bg_desc);
 
@@ -818,6 +1322,28 @@ void Viewport_hist::rebuild_scene_bind_groups_()
   blit_bg_desc.entryCount              = 4;
   blit_bg_desc.entries                 = blit_entries;
   m_blit_bg                            = wgpuDeviceCreateBindGroup(m_device, &blit_bg_desc);
+}
+
+void Viewport_hist::rebuild_overlay_bind_group_()
+{
+  release_bind_group_(m_overlay_bg);
+  if (!m_plot_view || !m_overlay_sampler || !m_params || !m_overlay_bgl)
+    return;
+
+  WGPUBindGroupEntry entries[3] = {};
+  entries[0].binding            = 0;
+  entries[0].sampler            = m_overlay_sampler;
+  entries[1].binding            = 1;
+  entries[1].textureView        = m_plot_view;
+  entries[2].binding            = 2;
+  entries[2].buffer             = m_params;
+  entries[2].size               = sizeof(Params);
+
+  WGPUBindGroupDescriptor desc = {};
+  desc.layout                  = m_overlay_bgl;
+  desc.entryCount              = 3;
+  desc.entries                 = entries;
+  m_overlay_bg                 = wgpuDeviceCreateBindGroup(m_device, &desc);
 }
 
 bool Viewport_hist::ensure_scene(int width, int height)
@@ -848,15 +1374,32 @@ bool Viewport_hist::ensure_scene(int width, int height)
   return m_scene_view && m_hist_bg && m_blit_bg;
 }
 
-void Viewport_hist::encode(WGPUCommandEncoder encoder, bool log_scale)
+void Viewport_hist::encode(WGPUCommandEncoder encoder, const Plot_opts& opts)
 {
-  if (!encoder || !m_hist_pipe || !m_reduce_pipe || !m_plot_pipe || !m_hist_bg || !m_plot_bg || !m_plot_view || !m_bins ||
-      !m_params || !m_queue)
+  if (!encoder || !m_hist_pipe || !m_reduce_pipe || !m_smooth_pipe || !m_smooth_reduce_pipe || !m_plot_pipe || !m_hist_bg ||
+      !m_smooth_bg || !m_plot_bg || !m_plot_view || !m_bins || !m_params || !m_queue)
     return;
+
+  float smooth = opts.smooth;
+  if (smooth < 0.0f)
+    smooth = 0.0f;
+  else if (smooth > c_hist_smooth_max)
+    smooth = c_hist_smooth_max;
+
+  float alpha = opts.alpha;
+  if (alpha < 0.0f)
+    alpha = 0.0f;
+  else if (alpha > 1.0f)
+    alpha = 1.0f;
+
+  m_pretty = opts.pretty;
 
   Params p{};
   p.srgb      = m_srgb ? 1u : 0u;
-  p.log_scale = log_scale ? 1u : 0u;
+  p.log_scale = opts.log_scale ? 1u : 0u;
+  p.pretty    = opts.pretty ? 1u : 0u;
+  p.radius    = smooth;
+  p.alpha     = alpha;
   wgpuQueueWriteBuffer(m_queue, m_params, 0, &p, sizeof(p));
 
   const std::uint64_t clear_bytes = static_cast<std::uint64_t>(c_hist_max_slot + 1) * sizeof(std::uint32_t);
@@ -878,11 +1421,28 @@ void Viewport_hist::encode(WGPUCommandEncoder encoder, bool log_scale)
   wgpuComputePassEncoderEnd(cp);
   wgpuComputePassEncoderRelease(cp);
 
+  cp = wgpuCommandEncoderBeginComputePass(encoder, &cp_desc);
+  wgpuComputePassEncoderSetPipeline(cp, m_smooth_pipe);
+  wgpuComputePassEncoderSetBindGroup(cp, 0, m_smooth_bg, 0, nullptr);
+  wgpuComputePassEncoderDispatchWorkgroups(cp, 12, 1, 1);
+  wgpuComputePassEncoderSetPipeline(cp, m_smooth_reduce_pipe);
+  wgpuComputePassEncoderSetBindGroup(cp, 0, m_smooth_bg, 0, nullptr);
+  wgpuComputePassEncoderDispatchWorkgroups(cp, 1, 1, 1);
+  wgpuComputePassEncoderEnd(cp);
+  wgpuComputePassEncoderRelease(cp);
+
+  if (m_read_state == Read_state::NeedCopy && m_bins_read)
+  {
+    const std::uint64_t copy_bytes = static_cast<std::uint64_t>(c_hist_max_slot) * sizeof(std::uint32_t);
+    wgpuCommandEncoderCopyBufferToBuffer(encoder, m_bins, 0, m_bins_read, 0, copy_bytes);
+    m_read_state = Read_state::Copied;
+  }
+
   WGPURenderPassColorAttachment color = {};
   color.depthSlice                    = WGPU_DEPTH_SLICE_UNDEFINED;
   color.loadOp                        = WGPULoadOp_Clear;
   color.storeOp                       = WGPUStoreOp_Store;
-  color.clearValue                    = {0.0, 0.0, 0.0, 1.0};
+  color.clearValue                    = opts.pretty ? WGPUColor{0.0, 0.0, 0.0, 0.0} : WGPUColor{0.0, 0.0, 0.0, 1.0};
   color.view                          = m_plot_view;
 
   WGPURenderPassDescriptor rp_desc = {};
@@ -904,6 +1464,80 @@ void Viewport_hist::blit(WGPURenderPassEncoder pass) const
   wgpuRenderPassEncoderSetPipeline(pass, m_blit_pipe);
   wgpuRenderPassEncoderSetBindGroup(pass, 0, m_blit_bg, 0, nullptr);
   wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+}
+
+void Viewport_hist::overlay(WGPURenderPassEncoder pass) const
+{
+  if (!m_pretty || !pass || !m_overlay_pipe || !m_overlay_bg)
+    return;
+
+  wgpuRenderPassEncoderSetPipeline(pass, m_overlay_pipe);
+  wgpuRenderPassEncoderSetBindGroup(pass, 0, m_overlay_bg, 0, nullptr);
+  wgpuRenderPassEncoderDraw(pass, 3, 1, 0, 0);
+}
+
+void Viewport_hist::on_map_(WGPUMapAsyncStatus status, WGPUStringView, void* userdata1, void*)
+{
+  Viewport_hist* self = static_cast<Viewport_hist*>(userdata1);
+  if (!self)
+    return;
+
+  self->m_map_ok   = (status == WGPUMapAsyncStatus_Success);
+  self->m_map_done = true;
+}
+
+void Viewport_hist::request_bins_copy()
+{
+  if (m_read_state == Read_state::Idle || m_read_state == Read_state::Ready)
+    m_read_state = Read_state::NeedCopy;
+}
+
+void Viewport_hist::poll_readback(WGPUInstance instance)
+{
+  if (m_read_state == Read_state::Copied && m_bins_read)
+  {
+    WGPUBufferMapCallbackInfo cb = {};
+    cb.mode                      = WGPUCallbackMode_AllowProcessEvents;
+    cb.callback                  = on_map_;
+    cb.userdata1                 = this;
+    wgpuBufferMapAsync(m_bins_read, WGPUMapMode_Read, 0,
+                       static_cast<std::size_t>(c_hist_max_slot) * sizeof(std::uint32_t), cb);
+    m_read_state = Read_state::Mapping;
+    m_map_done   = false;
+    m_map_ok     = false;
+  }
+
+  if (instance)
+    wgpuInstanceProcessEvents(instance);
+
+  if (m_read_state == Read_state::Mapping && m_map_done && m_bins_read)
+  {
+    if (m_map_ok)
+    {
+      const void* mapped = wgpuBufferGetConstMappedRange(
+          m_bins_read, 0, static_cast<std::size_t>(c_hist_max_slot) * sizeof(std::uint32_t));
+      if (mapped)
+        std::memcpy(m_cpu_bins, mapped, static_cast<std::size_t>(c_hist_max_slot) * sizeof(std::uint32_t));
+
+      wgpuBufferUnmap(m_bins_read);
+      m_read_state = mapped ? Read_state::Ready : Read_state::Idle;
+    }
+    else
+      m_read_state = Read_state::Idle;
+
+    m_map_done = false;
+    m_map_ok   = false;
+  }
+}
+
+bool Viewport_hist::take_bins(std::uint32_t out[c_hist_max_slot])
+{
+  if (m_read_state != Read_state::Ready || !out)
+    return false;
+
+  std::memcpy(out, m_cpu_bins, static_cast<std::size_t>(c_hist_max_slot) * sizeof(std::uint32_t));
+  m_read_state = Read_state::Idle;
+  return true;
 }
 
 void Viewport_hist::upload_lut(const std::uint8_t lut[c_hist_bins][4])

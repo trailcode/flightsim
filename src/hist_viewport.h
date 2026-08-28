@@ -8,13 +8,15 @@
 
 namespace hist
 {
-constexpr int c_hist_bins         = 256;
-constexpr int c_hist_channels     = 3;
-constexpr int c_hist_max_slot     = c_hist_bins * c_hist_channels;
-constexpr int c_hist_u32_count    = 780;
-constexpr int c_hist_plot_width   = 256;
-constexpr int c_hist_plot_height  = 128;
-constexpr int c_hist_workgroup    = 16;
+constexpr int   c_hist_bins         = 256;
+constexpr int   c_hist_channels     = 3;
+constexpr int   c_hist_max_slot     = c_hist_bins * c_hist_channels;
+constexpr int   c_hist_u32_count    = 780;
+constexpr int   c_hist_plot_width   = 256;
+constexpr int   c_hist_plot_height  = 128;
+constexpr int   c_hist_workgroup    = 16;
+constexpr int   c_hist_fit_points   = 8;
+constexpr float c_hist_smooth_max   = 24.0f;
 
 struct Curve_point
 {
@@ -39,10 +41,22 @@ struct Rgb_curves
   int  add_point(int channel, float x, float y);
   void move_point(int channel, int index, float x, float y);
   bool delete_point(int channel, int index);
+  void replace_channel(int channel, const std::vector<Curve_point>& pts);
   void bake(std::uint8_t lut[c_hist_bins][4]) const;
 };
 
-// GPU RGB histogram of an offscreen scene color target (no ImGui pixels, no readback).
+void smooth_channel(const std::uint32_t src[c_hist_bins], float dst[c_hist_bins], float radius);
+void fit_curves_from_bins(Rgb_curves& curves, const std::uint32_t bins[c_hist_max_slot], float radius);
+
+struct Plot_opts
+{
+  bool  log_scale = false;
+  bool  pretty    = false;
+  float smooth    = 0.0f;
+  float alpha     = 1.0f;
+};
+
+// GPU RGB histogram of an offscreen scene color target (no ImGui pixels).
 class Viewport_hist
 {
  public:
@@ -55,21 +69,41 @@ class Viewport_hist
   WGPUTextureView scene_view() const { return m_scene_view; }
   WGPUTextureView plot_view() const { return m_plot_view; }
 
-  // Clear bins, histogram the scene, reduce max, draw the RGB overlay plot. No open render pass.
-  void encode(WGPUCommandEncoder encoder, bool log_scale);
+  // Clear bins, histogram the scene, smooth, reduce max, draw the RGB overlay plot. No open render pass.
+  void encode(WGPUCommandEncoder encoder, const Plot_opts& opts);
 
   // Fullscreen copy of the scene into the current surface pass (applies the RGB LUT).
   void blit(WGPURenderPassEncoder pass) const;
 
+  // Blend the pretty plot onto the surface (bottom band). No-op when Pretty is off.
+  void overlay(WGPURenderPassEncoder pass) const;
+
   void upload_lut(const std::uint8_t lut[c_hist_bins][4]);
+
+  void request_bins_copy();
+  void poll_readback(WGPUInstance instance);
+  bool take_bins(std::uint32_t out[c_hist_max_slot]);
 
  private:
   struct Params
   {
     std::uint32_t srgb      = 0;
     std::uint32_t log_scale = 0;
+    std::uint32_t pretty    = 0;
     std::uint32_t pad0      = 0;
-    std::uint32_t pad1      = 0;
+    float         radius    = 0.0f;
+    float         alpha     = 1.0f;
+    float         pad1      = 0.0f;
+    float         pad2      = 0.0f;
+  };
+
+  enum class Read_state
+  {
+    Idle,
+    NeedCopy,
+    Copied,
+    Mapping,
+    Ready
   };
 
   bool create_pipelines_(std::string& error);
@@ -77,6 +111,8 @@ class Viewport_hist
   bool create_lut_target_();
   void release_scene_();
   void rebuild_scene_bind_groups_();
+  void rebuild_overlay_bind_group_();
+  static void on_map_(WGPUMapAsyncStatus status, WGPUStringView message, void* userdata1, void* userdata2);
 
   WGPUDevice        m_device         = nullptr;
   WGPUQueue         m_queue          = nullptr;
@@ -98,20 +134,39 @@ class Viewport_hist
   WGPUBuffer m_bins   = nullptr;
   WGPUBuffer m_params = nullptr;
 
-  WGPUSampler m_blit_sampler = nullptr;
+  WGPUSampler m_blit_sampler    = nullptr;
+  WGPUSampler m_overlay_sampler = nullptr;
 
-  WGPUBindGroupLayout m_hist_bgl  = nullptr;
-  WGPUBindGroupLayout m_plot_bgl  = nullptr;
-  WGPUBindGroupLayout m_blit_bgl  = nullptr;
-  WGPUPipelineLayout  m_hist_pll  = nullptr;
-  WGPUPipelineLayout  m_plot_pll  = nullptr;
-  WGPUPipelineLayout  m_blit_pll  = nullptr;
-  WGPUComputePipeline m_hist_pipe = nullptr;
+  WGPUBuffer m_smooth_bins = nullptr;
+  WGPUBuffer m_bins_read   = nullptr;
+
+  WGPUBindGroupLayout m_hist_bgl    = nullptr;
+  WGPUBindGroupLayout m_plot_bgl    = nullptr;
+  WGPUBindGroupLayout m_blit_bgl    = nullptr;
+  WGPUBindGroupLayout m_smooth_bgl  = nullptr;
+  WGPUBindGroupLayout m_overlay_bgl = nullptr;
+  WGPUPipelineLayout  m_hist_pll    = nullptr;
+  WGPUPipelineLayout  m_plot_pll    = nullptr;
+  WGPUPipelineLayout  m_blit_pll    = nullptr;
+  WGPUPipelineLayout  m_smooth_pll  = nullptr;
+  WGPUPipelineLayout  m_overlay_pll = nullptr;
+  WGPUComputePipeline m_hist_pipe   = nullptr;
   WGPUComputePipeline m_reduce_pipe = nullptr;
-  WGPURenderPipeline  m_plot_pipe = nullptr;
-  WGPURenderPipeline  m_blit_pipe = nullptr;
-  WGPUBindGroup       m_hist_bg   = nullptr;
-  WGPUBindGroup       m_plot_bg   = nullptr;
-  WGPUBindGroup       m_blit_bg   = nullptr;
+  WGPUComputePipeline m_smooth_pipe = nullptr;
+  WGPUComputePipeline m_smooth_reduce_pipe = nullptr;
+  WGPURenderPipeline  m_plot_pipe    = nullptr;
+  WGPURenderPipeline  m_blit_pipe    = nullptr;
+  WGPURenderPipeline  m_overlay_pipe = nullptr;
+  WGPUBindGroup       m_hist_bg      = nullptr;
+  WGPUBindGroup       m_plot_bg      = nullptr;
+  WGPUBindGroup       m_blit_bg      = nullptr;
+  WGPUBindGroup       m_smooth_bg    = nullptr;
+  WGPUBindGroup       m_overlay_bg   = nullptr;
+
+  bool              m_pretty     = false;
+  Read_state        m_read_state = Read_state::Idle;
+  bool              m_map_done   = false;
+  bool              m_map_ok     = false;
+  std::uint32_t     m_cpu_bins[c_hist_max_slot]{};
 };
 } // namespace hist

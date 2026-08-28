@@ -19,6 +19,7 @@
 #include "job_cpu.h"
 #include "camera_path.h"
 #include "prefs_cache.h"
+#include "prefs_ui.h"
 #include "hist_viewport.h"
 
 #include <atomic>
@@ -1504,4 +1505,81 @@ TEST(Hist, RgbCurvesResetChannel)
   EXPECT_FALSE(curves.is_identity());
   curves.reset_channel(1);
   EXPECT_TRUE(curves.is_identity());
+}
+
+TEST(Hist, SmoothChannelCopiesWhenRadiusZero)
+{
+  std::uint32_t src[hist::c_hist_bins];
+  float         dst[hist::c_hist_bins];
+  for (int i = 0; i < hist::c_hist_bins; ++i)
+    src[i] = static_cast<std::uint32_t>(i);
+
+  hist::smooth_channel(src, dst, 0.0f);
+  for (int i = 0; i < hist::c_hist_bins; ++i)
+    EXPECT_FLOAT_EQ(dst[i], static_cast<float>(src[i]));
+}
+
+TEST(Hist, SmoothChannelBlursSpike)
+{
+  std::uint32_t src[hist::c_hist_bins]{};
+  float         dst[hist::c_hist_bins];
+  src[128] = 1000;
+  hist::smooth_channel(src, dst, 4.0f);
+  EXPECT_GT(dst[127], 0.0f);
+  EXPECT_GT(dst[129], 0.0f);
+  EXPECT_LT(dst[128], 1000.0f);
+}
+
+TEST(Hist, FitCurvesFromPeakedHistogram)
+{
+  std::uint32_t bins[hist::c_hist_max_slot]{};
+  bins[40]  = 50;
+  bins[200] = 50;
+  hist::Rgb_curves curves;
+  hist::fit_curves_from_bins(curves, bins, 0.0f);
+  EXPECT_FALSE(curves.is_identity());
+  EXPECT_GE(curves.ch[0].pts.size(), 2u);
+}
+
+TEST(Hist, FitCurvesEmptyIsIdentity)
+{
+  std::uint32_t    bins[hist::c_hist_max_slot]{};
+  hist::Rgb_curves curves;
+  hist::fit_curves_from_bins(curves, bins, 2.0f);
+  EXPECT_TRUE(curves.is_identity());
+}
+
+TEST(UiPrefs, RoundTripAndClamp)
+{
+  ui::Ui_prefs p;
+  p.ui_alpha    = 0.5f;
+  p.window_fill = 0.25f;
+  p.rounding    = 8.0f;
+  p.frame_pad   = 6.0f;
+  p.hist_pretty = true;
+  p.hist_alpha  = 0.4f;
+  p.hist_smooth = 5.0f;
+
+  std::string text;
+  ASSERT_TRUE(ui::ui_prefs_to_text(p, text));
+  EXPECT_NE(text.find("flightsim-ui-prefs 1"), std::string::npos);
+
+  ui::Ui_prefs loaded;
+  std::string  err;
+  ASSERT_TRUE(ui::ui_prefs_from_text(text, loaded, err)) << err;
+  EXPECT_NEAR(loaded.ui_alpha, 0.5f, 1e-5);
+  EXPECT_NEAR(loaded.window_fill, 0.25f, 1e-5);
+  EXPECT_NEAR(loaded.rounding, 8.0f, 1e-5);
+  EXPECT_NEAR(loaded.frame_pad, 6.0f, 1e-5);
+  EXPECT_TRUE(loaded.hist_pretty);
+  EXPECT_NEAR(loaded.hist_alpha, 0.4f, 1e-5);
+  EXPECT_NEAR(loaded.hist_smooth, 5.0f, 1e-5);
+
+  ui::Ui_prefs clamped;
+  ASSERT_TRUE(ui::ui_prefs_from_text("flightsim-ui-prefs 1\nui_alpha 9\nhist_smooth 99\n", clamped, err)) << err;
+  EXPECT_FLOAT_EQ(clamped.ui_alpha, ui::c_ui_alpha_max);
+  EXPECT_FLOAT_EQ(clamped.hist_smooth, hist::c_hist_smooth_max);
+
+  ui::Ui_prefs bad;
+  EXPECT_FALSE(ui::ui_prefs_from_text("not-prefs\n", bad, err));
 }
