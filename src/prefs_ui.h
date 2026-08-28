@@ -18,8 +18,9 @@ struct Ui_prefs
   float window_fill = 0.94f;
   float rounding    = 0.00f;
   float frame_pad   = 4.00f;
-  bool  hist_pretty = false;
-  float hist_alpha  = 0.55f;
+  bool  hist_pretty  = false;
+  bool  hist_overlay = false;
+  float hist_alpha   = 0.55f;
   float hist_smooth = 0.00f;
 };
 

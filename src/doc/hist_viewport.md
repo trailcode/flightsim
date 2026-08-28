@@ -8,9 +8,9 @@ Maintainers: update this file when the offscreen scene target, compute bins, plo
 
 When the ImGui **histogram** pane is open, or the RGB stretch is not identity, `main` draws globe (+ clouds) into a sampleable offscreen color texture matching the swapchain size and format.
 
-A compute pass bins every pixel into 256 R/G/B counts (displayed 8-bit; linear samples are encoded back to sRGB when the surface is sRGB, then the RGB stretch LUT is applied). A second pass Gaussian-smooths those bins (**Smooth** radius, 0 is a copy). A small RGBA8 plot texture (256x128) draws overlapping R/G/B bars, or **Pretty** filled curves with a transparent background. The histogram matches the stretched globe, not the pre-LUT scene.
+A compute pass bins every pixel into 256 R/G/B counts of the unstretched scene (displayed 8-bit; linear samples are encoded back to sRGB when the surface is sRGB). A remap pass scatters those counts through the RGB stretch LUT so the plot matches the stretched globe. A second pass Gaussian-smooths the remapped bins (**Smooth** radius, 0 is a copy). A small RGBA8 plot texture (256x128) draws overlapping R/G/B bars, or **Pretty** filled curves with a transparent background.
 
-`main` blits the scene to the surface (applying the 256-entry RGB LUT). When **Pretty** is on, a blended overlay stretches the plot across the bottom of the view. ImGui samples the plot with `ImGui::Image` / `ImageWithBg`. There is no framebuffer readback. **Fit** copies the 768 bin counts (not pixels) to build stretch curves.
+`main` blits the scene to the surface (applying the 256-entry RGB LUT). When **Viewport** is on, a blended overlay stretches the plot across the bottom of the view (filled/transparent plot style, same as **Pretty**). ImGui samples the plot with `ImGui::Image` / `ImageWithBg`. There is no framebuffer readback. **Fit** copies the unstretched 768 bin counts (not the remapped plot) to build stretch curves. Pressing **Fit** again uses the same source histogram, not the last breakpoints.
 
 When the histogram pane is closed **and** the LUT is identity, `main` keeps the previous path (globe / clouds / ImGui on the swapchain; no extra blit).
 
@@ -28,14 +28,14 @@ The blit shader converts the scene to display 8-bit (same as the histogram), loo
 | `ensure_scene(w, h)`                                | Recreate offscreen color if the framebuffer size changed          |
 | `scene_view()`                                      | Color attachment for globe / clouds                               |
 | `plot_view()`                                       | `ImTextureID` for the pane                                        |
-| `encode(encoder, opts)`                             | Clear bins, histogram, smooth, reduce max, draw plot              |
+| `encode(encoder, opts)`                             | Clear bins, histogram source, LUT-remap for plot, smooth, draw    |
 | `blit(pass)`                                        | Fullscreen copy of the scene with LUT onto the surface            |
-| `overlay(pass)`                                     | Pretty plot blended onto the bottom of the surface                |
+| `overlay(pass)`                                     | Blend plot on the view bottom when **Viewport** is on             |
 | `upload_lut(lut)`                                   | Write the 256x1 RGBA LUT texture                                  |
-| `request_bins_copy` / `poll_readback` / `take_bins` | Optional 768-count copy for **Fit**                               |
+| `request_bins_copy` / `poll_readback` / `take_bins` | Copy unstretched 768 counts for **Fit**                           |
 | `shutdown()`                                        | Release GPU objects                                               |
 
-**Log** (histogram pane checkbox) scales bar height with `log(1+count)` in the plot shader only. **Pretty** draws filled translucent curves and blends them with the scene. **Smooth** is a Gaussian radius in bins. **Fit** writes stretch curves from the current RGB histograms.
+**Log** (histogram pane checkbox) scales bar height with `log(1+count)` in the plot shader only. **Pretty** draws filled translucent curves in the pane. **Viewport** blends the plot onto the 3D view (uses the filled plot so the HUD is not an opaque band). **Smooth** is a Gaussian radius in bins. **Fit** writes stretch curves from the unstretched RGB histograms.
 
 ## Related
 
@@ -44,4 +44,4 @@ The blit shader converts the scene to display 8-bit (same as the histogram), loo
 | [main.md](main.md)                     | View menu, panes, pass split             |
 | [globe_renderer.md](globe_renderer.md) | Globe / clouds still take a pass encoder |
 | [architecture.md](architecture.md)     | Frame loop                               |
-| [prefs_ui.md](prefs_ui.md)             | UI / Pretty / Smooth persist             |
+| [prefs_ui.md](prefs_ui.md)             | UI / Pretty / Viewport / Smooth persist  |

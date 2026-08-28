@@ -1374,7 +1374,13 @@ int main(int argc, char** argv)
       if (ImGui::Checkbox("Pretty", &ui_prefs.hist_pretty))
         save_ui_prefs_();
 
-      if (ui_prefs.hist_pretty)
+      ImGui::SameLine();
+      if (ImGui::Checkbox("Viewport", &ui_prefs.hist_overlay))
+        save_ui_prefs_();
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Draw the histogram on the 3D view.");
+
+      if (ui_prefs.hist_pretty || ui_prefs.hist_overlay)
       {
         ImGui::SliderFloat("Alpha", &ui_prefs.hist_alpha, ui::c_ui_hist_alpha_min, 1.0f, "%.2f");
         if (ImGui::IsItemDeactivatedAfterEdit())
@@ -1391,7 +1397,7 @@ int main(int argc, char** argv)
         viewport_hist.request_bins_copy();
       }
       if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Fit stretch curves to the RGB histograms.");
+        ImGui::SetTooltip("Fit stretch curves to the unstretched RGB histograms.");
 
       if (WGPUTextureView plot = viewport_hist.plot_view())
       {
@@ -1399,7 +1405,7 @@ int main(int argc, char** argv)
         if (avail.x > 1.0f && avail.y > 1.0f)
         {
           const ImTextureRef tex(static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(plot)));
-          if (ui_prefs.hist_pretty)
+          if (ui_prefs.hist_pretty || ui_prefs.hist_overlay)
             ImGui::ImageWithBg(tex, avail, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), ImVec4(0.0f, 0.0f, 0.0f, 0.0f),
                                ImVec4(1.0f, 1.0f, 1.0f, ui_prefs.hist_alpha));
           else
@@ -1733,6 +1739,7 @@ int main(int argc, char** argv)
         hist::Plot_opts hopts;
         hopts.log_scale = hist_log;
         hopts.pretty    = ui_prefs.hist_pretty;
+        hopts.overlay   = ui_prefs.hist_overlay;
         hopts.smooth    = ui_prefs.hist_smooth;
         hopts.alpha     = ui_prefs.hist_alpha;
         viewport_hist.encode(encoder, hopts);

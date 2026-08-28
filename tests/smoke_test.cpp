@@ -1549,6 +1549,59 @@ TEST(Hist, FitCurvesEmptyIsIdentity)
   EXPECT_TRUE(curves.is_identity());
 }
 
+TEST(Hist, RemapBinsIdentityCopies)
+{
+  std::uint32_t src[hist::c_hist_max_slot]{};
+  src[40]  = 7;
+  src[300] = 9;
+  std::uint8_t lut[hist::c_hist_bins][4];
+  hist::Rgb_curves{}.bake(lut);
+  std::uint32_t dst[hist::c_hist_max_slot];
+  hist::remap_bins_through_lut(src, lut, dst);
+  EXPECT_EQ(dst[40], 7u);
+  EXPECT_EQ(dst[300], 9u);
+}
+
+TEST(Hist, FitTwiceOnSourceMatches)
+{
+  std::uint32_t bins[hist::c_hist_max_slot]{};
+  bins[40]  = 50;
+  bins[200] = 50;
+  hist::Rgb_curves a;
+  hist::Rgb_curves b;
+  hist::fit_curves_from_bins(a, bins, 0.0f);
+  hist::fit_curves_from_bins(b, bins, 0.0f);
+  ASSERT_EQ(a.ch[0].pts.size(), b.ch[0].pts.size());
+  for (std::size_t i = 0; i < a.ch[0].pts.size(); ++i)
+  {
+    EXPECT_NEAR(a.ch[0].pts[i].x, b.ch[0].pts[i].x, 1e-5);
+    EXPECT_NEAR(a.ch[0].pts[i].y, b.ch[0].pts[i].y, 1e-5);
+  }
+}
+
+TEST(Hist, FitOnRemappedBinsDiffers)
+{
+  std::uint32_t src[hist::c_hist_max_slot]{};
+  src[40]  = 50;
+  src[200] = 50;
+  hist::Rgb_curves from_src;
+  hist::fit_curves_from_bins(from_src, src, 0.0f);
+  std::uint8_t lut[hist::c_hist_bins][4];
+  from_src.bake(lut);
+  std::uint32_t remapped[hist::c_hist_max_slot];
+  hist::remap_bins_through_lut(src, lut, remapped);
+  hist::Rgb_curves from_remap;
+  hist::fit_curves_from_bins(from_remap, remapped, 0.0f);
+  ASSERT_EQ(from_src.ch[0].pts.size(), from_remap.ch[0].pts.size());
+  bool differ = false;
+  for (std::size_t i = 0; i < from_src.ch[0].pts.size(); ++i)
+  {
+    if (std::fabs(from_src.ch[0].pts[i].y - from_remap.ch[0].pts[i].y) > 1e-4f)
+      differ = true;
+  }
+  EXPECT_TRUE(differ);
+}
+
 TEST(UiPrefs, RoundTripAndClamp)
 {
   ui::Ui_prefs p;
@@ -1556,9 +1609,10 @@ TEST(UiPrefs, RoundTripAndClamp)
   p.window_fill = 0.25f;
   p.rounding    = 8.0f;
   p.frame_pad   = 6.0f;
-  p.hist_pretty = true;
-  p.hist_alpha  = 0.4f;
-  p.hist_smooth = 5.0f;
+  p.hist_pretty  = true;
+  p.hist_overlay = false;
+  p.hist_alpha   = 0.4f;
+  p.hist_smooth  = 5.0f;
 
   std::string text;
   ASSERT_TRUE(ui::ui_prefs_to_text(p, text));
@@ -1572,8 +1626,14 @@ TEST(UiPrefs, RoundTripAndClamp)
   EXPECT_NEAR(loaded.rounding, 8.0f, 1e-5);
   EXPECT_NEAR(loaded.frame_pad, 6.0f, 1e-5);
   EXPECT_TRUE(loaded.hist_pretty);
+  EXPECT_FALSE(loaded.hist_overlay);
   EXPECT_NEAR(loaded.hist_alpha, 0.4f, 1e-5);
   EXPECT_NEAR(loaded.hist_smooth, 5.0f, 1e-5);
+
+  ui::Ui_prefs migrated;
+  ASSERT_TRUE(ui::ui_prefs_from_text("flightsim-ui-prefs 1\nhist_pretty 1\n", migrated, err)) << err;
+  EXPECT_TRUE(migrated.hist_pretty);
+  EXPECT_TRUE(migrated.hist_overlay);
 
   ui::Ui_prefs clamped;
   ASSERT_TRUE(ui::ui_prefs_from_text("flightsim-ui-prefs 1\nui_alpha 9\nhist_smooth 99\n", clamped, err)) << err;

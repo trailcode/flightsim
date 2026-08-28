@@ -46,12 +46,15 @@ struct Rgb_curves
 };
 
 void smooth_channel(const std::uint32_t src[c_hist_bins], float dst[c_hist_bins], float radius);
+void remap_bins_through_lut(const std::uint32_t src[c_hist_max_slot], const std::uint8_t lut[c_hist_bins][4],
+                            std::uint32_t dst[c_hist_max_slot]);
 void fit_curves_from_bins(Rgb_curves& curves, const std::uint32_t bins[c_hist_max_slot], float radius);
 
 struct Plot_opts
 {
   bool  log_scale = false;
   bool  pretty    = false;
+  bool  overlay   = false;
   float smooth    = 0.0f;
   float alpha     = 1.0f;
 };
@@ -69,17 +72,18 @@ class Viewport_hist
   WGPUTextureView scene_view() const { return m_scene_view; }
   WGPUTextureView plot_view() const { return m_plot_view; }
 
-  // Clear bins, histogram the scene, smooth, reduce max, draw the RGB overlay plot. No open render pass.
+  // Clear bins, histogram the unstretched scene, remap through the LUT for the plot, smooth, draw. No open render pass.
   void encode(WGPUCommandEncoder encoder, const Plot_opts& opts);
 
   // Fullscreen copy of the scene into the current surface pass (applies the RGB LUT).
   void blit(WGPURenderPassEncoder pass) const;
 
-  // Blend the pretty plot onto the surface (bottom band). No-op when Pretty is off.
+  // Blend the plot onto the surface (bottom band). No-op when Viewport is off.
   void overlay(WGPURenderPassEncoder pass) const;
 
   void upload_lut(const std::uint8_t lut[c_hist_bins][4]);
 
+  // Copy the unstretched 768 bin counts for Fit (not the LUT-remapped plot).
   void request_bins_copy();
   void poll_readback(WGPUInstance instance);
   bool take_bins(std::uint32_t out[c_hist_max_slot]);
@@ -112,6 +116,7 @@ class Viewport_hist
   void release_scene_();
   void rebuild_scene_bind_groups_();
   void rebuild_overlay_bind_group_();
+  void rebuild_remap_bind_group_();
   static void on_map_(WGPUMapAsyncStatus status, WGPUStringView message, void* userdata1, void* userdata2);
 
   WGPUDevice        m_device         = nullptr;
@@ -144,16 +149,19 @@ class Viewport_hist
   WGPUBindGroupLayout m_plot_bgl    = nullptr;
   WGPUBindGroupLayout m_blit_bgl    = nullptr;
   WGPUBindGroupLayout m_smooth_bgl  = nullptr;
+  WGPUBindGroupLayout m_remap_bgl   = nullptr;
   WGPUBindGroupLayout m_overlay_bgl = nullptr;
   WGPUPipelineLayout  m_hist_pll    = nullptr;
   WGPUPipelineLayout  m_plot_pll    = nullptr;
   WGPUPipelineLayout  m_blit_pll    = nullptr;
   WGPUPipelineLayout  m_smooth_pll  = nullptr;
+  WGPUPipelineLayout  m_remap_pll   = nullptr;
   WGPUPipelineLayout  m_overlay_pll = nullptr;
   WGPUComputePipeline m_hist_pipe   = nullptr;
   WGPUComputePipeline m_reduce_pipe = nullptr;
   WGPUComputePipeline m_smooth_pipe = nullptr;
   WGPUComputePipeline m_smooth_reduce_pipe = nullptr;
+  WGPUComputePipeline m_remap_pipe         = nullptr;
   WGPURenderPipeline  m_plot_pipe    = nullptr;
   WGPURenderPipeline  m_blit_pipe    = nullptr;
   WGPURenderPipeline  m_overlay_pipe = nullptr;
@@ -161,9 +169,11 @@ class Viewport_hist
   WGPUBindGroup       m_plot_bg      = nullptr;
   WGPUBindGroup       m_blit_bg      = nullptr;
   WGPUBindGroup       m_smooth_bg    = nullptr;
+  WGPUBindGroup       m_remap_bg     = nullptr;
   WGPUBindGroup       m_overlay_bg   = nullptr;
 
   bool              m_pretty     = false;
+  bool              m_overlay    = false;
   Read_state        m_read_state = Read_state::Idle;
   bool              m_map_done   = false;
   bool              m_map_ok     = false;

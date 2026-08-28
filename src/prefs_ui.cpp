@@ -77,6 +77,7 @@ bool ui_prefs_to_text(const Ui_prefs& p, std::string& out)
   std::snprintf(buf, sizeof(buf), "%.6f", static_cast<double>(c.frame_pad));
   os << "frame_pad " << buf << "\n";
   os << "hist_pretty " << (c.hist_pretty ? 1 : 0) << "\n";
+  os << "hist_overlay " << (c.hist_overlay ? 1 : 0) << "\n";
   std::snprintf(buf, sizeof(buf), "%.6f", static_cast<double>(c.hist_alpha));
   os << "hist_alpha " << buf << "\n";
   std::snprintf(buf, sizeof(buf), "%.6f", static_cast<double>(c.hist_smooth));
@@ -103,6 +104,7 @@ bool ui_prefs_from_text(const std::string& text, Ui_prefs& p, std::string& error
   }
 
   Ui_prefs next;
+  bool     overlay_set = false;
   while (std::getline(is, line))
   {
     if (line.empty() || line[0] == '#')
@@ -124,11 +126,19 @@ bool ui_prefs_from_text(const std::string& text, Ui_prefs& p, std::string& error
       next.frame_pad = static_cast<float>(dv);
     else if (std::sscanf(line.c_str(), "hist_pretty %d", &iv) == 1)
       next.hist_pretty = iv != 0;
+    else if (std::sscanf(line.c_str(), "hist_overlay %d", &iv) == 1)
+    {
+      next.hist_overlay = iv != 0;
+      overlay_set       = true;
+    }
     else if (std::sscanf(line.c_str(), "hist_alpha %lf", &dv) == 1)
       next.hist_alpha = static_cast<float>(dv);
     else if (std::sscanf(line.c_str(), "hist_smooth %lf", &dv) == 1)
       next.hist_smooth = static_cast<float>(dv);
   }
+
+  if (!overlay_set)
+    next.hist_overlay = next.hist_pretty;
 
   clamp_ui_prefs(next);
   p = next;
