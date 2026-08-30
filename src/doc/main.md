@@ -10,17 +10,19 @@ Maintainers: update this file when startup, the frame loop, or ImGui/host wiring
 - `globe::Globe_renderer`
 - `hist::Viewport_hist`
 - Global WebGPU handles (`WGPUInstance` / device / surface / queue) and surface size
+- Session restore: GLFW client rect + ECEF camera pose ([prefs_session.md](prefs_session.md))
 
 ## Startup
 
-1. Init GLFW (`GLFW_NO_API`), create window (scaled by monitor content scale on native).
+1. Init GLFW (`GLFW_NO_API`). Load **session** prefs ([prefs_session.md](prefs_session.md)). Native: create a hidden window at the saved client size/pos (or `1280 *` monitor scale), restore maximized, then `glfwShowWindow` after WebGPU init.
 2. `init_wgpu_` -- adapter/device/surface; configure swapchain format.
-3. ImGui context + GLFW/WebGPU backends (docking on; multi-viewport off -- not supported by `imgui_impl_wgpu`).
+3. ImGui context + GLFW/WebGPU backends (docking on; multi-viewport off -- not supported by `imgui_impl_wgpu`). Native `io.IniFilename` is `%LOCALAPPDATA%\flightsim\imgui.ini`.
 4. `Globe_renderer::init` with the negotiated surface format.
 5. `hist::Viewport_hist::init` with the surface and depth formats.
-6. Load basemap catalog via `load_basemaps_or_default_` (`tiles::load_basemap_config`, else built-in Esri + OSM).
-7. Load **cache** pane prefs ([prefs_cache.md](prefs_cache.md)); missing file keeps first-run defaults (**Total** and **Hide RAM** on).
-8. Load **UI** pane prefs ([prefs_ui.md](prefs_ui.md)); missing file keeps the scaled ImGui dark theme.
+6. Construct `Globe_camera`; apply saved ECEF pose when `has_pose`.
+7. Load basemap catalog via `load_basemaps_or_default_` (`tiles::load_basemap_config`, else built-in Esri + OSM).
+8. Load **cache** pane prefs ([prefs_cache.md](prefs_cache.md)); missing file keeps first-run defaults (**Total** and **Hide RAM** on).
+9. Load **UI** pane prefs ([prefs_ui.md](prefs_ui.md)); missing file keeps the scaled ImGui dark theme.
 
 ## Frame loop
 
@@ -53,4 +55,5 @@ Per frame:
 | [plans/clouds.md](plans/clouds.md)         | Cloud shell next pass                         |
 | [prefs_ui.md](prefs_ui.md)                 | UI pane persist                                |
 | [prefs_cache.md](prefs_cache.md)           | Cache pane persist                            |
+| [prefs_session.md](prefs_session.md)       | Window geometry + camera pose                 |
 | [basemap_config.md](basemap_config.md)     | Catalog load                                  |

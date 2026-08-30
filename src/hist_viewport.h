@@ -15,7 +15,6 @@ constexpr int   c_hist_u32_count    = 780;
 constexpr int   c_hist_plot_width   = 256;
 constexpr int   c_hist_plot_height  = 128;
 constexpr int   c_hist_workgroup    = 16;
-constexpr int   c_hist_fit_points   = 8;
 constexpr float c_hist_smooth_max   = 24.0f;
 
 struct Curve_point

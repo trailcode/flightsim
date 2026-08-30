@@ -20,6 +20,7 @@
 #include "camera_path.h"
 #include "prefs_cache.h"
 #include "prefs_ui.h"
+#include "prefs_session.h"
 #include "hist_viewport.h"
 
 #include <atomic>
@@ -1538,7 +1539,14 @@ TEST(Hist, FitCurvesFromPeakedHistogram)
   hist::Rgb_curves curves;
   hist::fit_curves_from_bins(curves, bins, 0.0f);
   EXPECT_FALSE(curves.is_identity());
-  EXPECT_GE(curves.ch[0].pts.size(), 2u);
+  ASSERT_EQ(curves.ch[0].pts.size(), 4u);
+  EXPECT_NEAR(curves.ch[0].pts[1].x, 40.0f / 255.0f, 1e-5);
+  EXPECT_NEAR(curves.ch[0].pts[1].y, 0.0f, 1e-5);
+  EXPECT_NEAR(curves.ch[0].pts[2].x, 200.0f / 255.0f, 1e-5);
+  EXPECT_NEAR(curves.ch[0].pts[2].y, 1.0f, 1e-5);
+  ASSERT_EQ(curves.ch[1].pts.size(), 2u);
+  EXPECT_NEAR(curves.ch[1].pts[0].y, 0.0f, 1e-5);
+  EXPECT_NEAR(curves.ch[1].pts[1].y, 1.0f, 1e-5);
 }
 
 TEST(Hist, FitCurvesEmptyIsIdentity)
@@ -1592,10 +1600,15 @@ TEST(Hist, FitOnRemappedBinsDiffers)
   hist::remap_bins_through_lut(src, lut, remapped);
   hist::Rgb_curves from_remap;
   hist::fit_curves_from_bins(from_remap, remapped, 0.0f);
-  ASSERT_EQ(from_src.ch[0].pts.size(), from_remap.ch[0].pts.size());
-  bool differ = false;
-  for (std::size_t i = 0; i < from_src.ch[0].pts.size(); ++i)
+  ASSERT_GE(from_src.ch[0].pts.size(), 2u);
+  ASSERT_GE(from_remap.ch[0].pts.size(), 2u);
+  bool differ = from_src.ch[0].pts.size() != from_remap.ch[0].pts.size();
+  const std::size_t n = (from_src.ch[0].pts.size() < from_remap.ch[0].pts.size()) ? from_src.ch[0].pts.size()
+                                                                                 : from_remap.ch[0].pts.size();
+  for (std::size_t i = 0; i < n; ++i)
   {
+    if (std::fabs(from_src.ch[0].pts[i].x - from_remap.ch[0].pts[i].x) > 1e-4f)
+      differ = true;
     if (std::fabs(from_src.ch[0].pts[i].y - from_remap.ch[0].pts[i].y) > 1e-4f)
       differ = true;
   }
@@ -1642,4 +1655,52 @@ TEST(UiPrefs, RoundTripAndClamp)
 
   ui::Ui_prefs bad;
   EXPECT_FALSE(ui::ui_prefs_from_text("not-prefs\n", bad, err));
+}
+
+TEST(SessionPrefs, RoundTripAndClamp)
+{
+  ui::Session_prefs p;
+  p.window_x   = 40;
+  p.window_y   = 80;
+  p.window_w   = 1600;
+  p.window_h   = 900;
+  p.maximized  = true;
+  p.has_window = true;
+  p.eye        = glm::dvec3(1.0e6, 2.0e6, 3.0e6);
+  p.target     = glm::dvec3(10.0, 20.0, 30.0);
+  p.up         = glm::dvec3(0.0, 0.0, 1.0);
+  p.has_pose   = true;
+
+  std::string text;
+  ASSERT_TRUE(ui::session_prefs_to_text(p, text));
+  EXPECT_NE(text.find("flightsim-session-prefs 1"), std::string::npos);
+
+  ui::Session_prefs loaded;
+  std::string       err;
+  ASSERT_TRUE(ui::session_prefs_from_text(text, loaded, err)) << err;
+  EXPECT_EQ(loaded.window_x, 40);
+  EXPECT_EQ(loaded.window_y, 80);
+  EXPECT_EQ(loaded.window_w, 1600);
+  EXPECT_EQ(loaded.window_h, 900);
+  EXPECT_TRUE(loaded.maximized);
+  EXPECT_TRUE(loaded.has_window);
+  EXPECT_NEAR(loaded.eye.x, 1.0e6, 1e-3);
+  EXPECT_NEAR(loaded.target.y, 20.0, 1e-9);
+  EXPECT_NEAR(loaded.up.z, 1.0, 1e-12);
+  EXPECT_TRUE(loaded.has_pose);
+
+  ui::Session_prefs tiny;
+  ASSERT_TRUE(ui::session_prefs_from_text("flightsim-session-prefs 1\nwindow_w 8\nwindow_h 8\n", tiny, err)) << err;
+  EXPECT_EQ(tiny.window_w, ui::c_session_min_window_w);
+  EXPECT_EQ(tiny.window_h, ui::c_session_min_window_h);
+  EXPECT_TRUE(tiny.has_window);
+  EXPECT_FALSE(tiny.has_pose);
+
+  ui::Session_prefs no_up;
+  no_up.up = glm::dvec3(0.0);
+  ui::clamp_session_prefs(no_up);
+  EXPECT_NEAR(no_up.up.z, 1.0, 1e-12);
+
+  ui::Session_prefs bad;
+  EXPECT_FALSE(ui::session_prefs_from_text("not-prefs\n", bad, err));
 }

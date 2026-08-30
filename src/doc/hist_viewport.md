@@ -16,7 +16,7 @@ When the histogram pane is closed **and** the LUT is identity, `main` keeps the 
 
 ## `Rgb_curves`
 
-Independent piecewise-linear R/G/B breakpoints in 0-1. Identity is two points `(0,0)` and `(1,1)` per channel. Endpoints stay (y movable, x locked). Interior points can be added, moved, or deleted (`add_point` / `move_point` / `delete_point`). `reset_channel` restores one channel; `reset_linear` restores all three. `replace_channel` loads a sorted point list. `bake` writes a 256x1 RGBA LUT (A=255). The **curve R**, **curve G**, and **curve B** panes each edit one channel; **Fit** on **histogram** calls `fit_curves_from_bins` (smoothed CDF, percentile clip) then `upload_lut`.
+Independent piecewise-linear R/G/B breakpoints in 0-1. Identity is two points `(0,0)` and `(1,1)` per channel. Endpoints stay (y movable, x locked). Interior points can be added, moved, or deleted (`add_point` / `move_point` / `delete_point`). `reset_channel` restores one channel; `reset_linear` restores all three. `replace_channel` loads a sorted point list. `bake` writes a 256x1 RGBA LUT (A=255). The **curve R**, **curve G**, and **curve B** panes each edit one channel; **Fit** on **histogram** calls `fit_curves_from_bins` (occupied min/max bins as black/white points) then `upload_lut`.
 
 The blit shader converts the scene to display 8-bit (same as the histogram), looks up the LUT per channel, then converts back to linear when the surface is sRGB.
 
@@ -35,7 +35,7 @@ The blit shader converts the scene to display 8-bit (same as the histogram), loo
 | `request_bins_copy` / `poll_readback` / `take_bins` | Copy unstretched 768 counts for **Fit**                           |
 | `shutdown()`                                        | Release GPU objects                                               |
 
-**Log** (histogram pane checkbox) scales bar height with `log(1+count)` in the plot shader only. **Pretty** draws filled translucent curves in the pane. **Viewport** blends the plot onto the 3D view (uses the filled plot so the HUD is not an opaque band). **Smooth** is a Gaussian radius in bins. **Fit** writes stretch curves from the unstretched RGB histograms.
+**Log** (histogram pane checkbox) scales bar height with `log(1+count)` in the plot shader only. **Pretty** draws filled translucent curves in the pane. **Viewport** blends the plot onto the 3D view (uses the filled plot so the HUD is not an opaque band). **Smooth** is a Gaussian radius in bins. **Fit** sets each channel to a min/max levels stretch: black at the first occupied bin, white at the last (optional Smooth on the source bins). Empty channels stay identity.
 
 ## Related
 

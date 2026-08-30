@@ -300,48 +300,32 @@ void fit_curves_from_bins(Rgb_curves& curves, const std::uint32_t bins[c_hist_ma
     float sm[c_hist_bins];
     smooth_channel(bins + ci * c_hist_bins, sm, radius);
 
-    double total = 0.0;
-    for (int i = 0; i < c_hist_bins; ++i)
-      total += static_cast<double>(sm[i]);
+    int lo = 0;
+    int hi = c_hist_bins - 1;
+    while (lo < hi && sm[lo] <= 0.0f)
+      ++lo;
+    while (hi > lo && sm[hi] <= 0.0f)
+      --hi;
 
-    if (total > 0.0)
+    if (sm[lo] > 0.0f)
     {
-      float  cdf[c_hist_bins];
-      double acc = 0.0;
-      for (int i = 0; i < c_hist_bins; ++i)
+      if (hi <= lo)
       {
-        acc += static_cast<double>(sm[i]);
-        cdf[i] = static_cast<float>(acc / total);
+        if (lo < c_hist_bins - 1)
+          hi = lo + 1;
+        else
+          lo = hi - 1;
       }
 
-      int lo = 0;
-      int hi = c_hist_bins - 1;
-      while (lo < hi && cdf[lo] < 0.01f)
-        ++lo;
-      while (hi > lo && cdf[hi] > 0.99f)
-        --hi;
-
-      const float cdf_lo   = cdf[lo];
-      const float cdf_span = cdf[hi] - cdf_lo;
-
+      const float              x_lo = static_cast<float>(lo) / 255.0f;
+      const float              x_hi = static_cast<float>(hi) / 255.0f;
       std::vector<Curve_point> pts;
-      pts.reserve(static_cast<std::size_t>(c_hist_fit_points));
-      for (int k = 0; k < c_hist_fit_points; ++k)
-      {
-        const float x = static_cast<float>(k) / static_cast<float>(c_hist_fit_points - 1);
-        int         i = static_cast<int>(x * 255.0f + 0.5f);
-        if (i < 0)
-          i = 0;
-        else if (i > c_hist_bins - 1)
-          i = c_hist_bins - 1;
-
-        float y = cdf[i];
-        if (cdf_span > 1.0e-6f)
-          y = clamp01_((y - cdf_lo) / cdf_span);
-
-        pts.push_back({x, y});
-      }
-
+      pts.push_back({0.0f, 0.0f});
+      if (lo > 0)
+        pts.push_back({x_lo, 0.0f});
+      if (hi < c_hist_bins - 1)
+        pts.push_back({x_hi, 1.0f});
+      pts.push_back({1.0f, 1.0f});
       curves.replace_channel(ci, pts);
     }
     else

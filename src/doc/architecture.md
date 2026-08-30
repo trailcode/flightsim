@@ -70,6 +70,7 @@ Doc filenames match `src/` stems (same idea as EzyCad `src/doc/`). Flat layout: 
 | [`tile_manifest.*`](../tile_manifest.h)         | [tile_manifest.md](tile_manifest.md)     |
 | [`prefs_cache.*`](../prefs_cache.h)             | [prefs_cache.md](prefs_cache.md)         |
 | [`prefs_ui.*`](../prefs_ui.h)                   | [prefs_ui.md](prefs_ui.md)               |
+| [`prefs_session.*`](../prefs_session.h)         | [prefs_session.md](prefs_session.md)     |
 | [`decoder_imagery.*`](../decoder_imagery.h)     | [decoder_imagery.md](decoder_imagery.md) |
 | [`mesh_terrain.*`](../mesh_terrain.h)           | [mesh_terrain.md](mesh_terrain.md)       |
 | [`lerc_decoder.*`](../lerc_decoder.h)           | [lerc_decoder.md](lerc_decoder.md)       |
@@ -118,6 +119,7 @@ See [geo.md](geo.md). Meshes sample Terrain3D heights when the elevation tile is
 | Window / input | GLFW (NuGet on MSVC)                | contrib.glfw3 / Emscripten GLFW                        |
 | Tile HTTP      | WinHTTP + threads                   | Workers + `fetch` (page Referer; no custom User-Agent) |
 | Tile disk      | SQLite `%LOCALAPPDATA%\flightsim`   | Cache Storage (`flightsim-tiles`)                      |
+| Session        | `session_prefs.txt` + `imgui.ini`   | camera `localStorage`; ImGui ini off                   |
 | Basemaps file  | Copied next to the exe              | `--preload-file`                                       |
 | Tests          | `flightsim_tests` (Google Test)     | Not built                                              |
 | Present        | `wgpuSurfacePresent`                | Browser compositor                                     |

@@ -34,13 +34,15 @@ The ImGui **cache** pane uses a property table for RAM working set (entries / re
 - **Clear tiles** drops GPU meshes/textures and the RAM tile cache; bodies still on disk reload from there (or the network if **Disk cache** is off).
 - **Clear cache** does the same and also deletes the persistent store (native SQLite file contents / WASM Cache Storage), so tiles refetch from the network.
 
+On native exit the app writes the GLFW window position, size, and maximized flag plus the camera eye/target/up to `%LOCALAPPDATA%\flightsim\session_prefs.txt` and restores them on the next start (off-screen positions snap back onto a monitor). ImGui panel layout is `%LOCALAPPDATA%\flightsim\imgui.ini`. WASM restores the camera from `localStorage` on reload (`beforeunload`).
+
 ## Panels
 
 - **flightsim**: **Camera mode** (Orbit / FPV), basemap, LoD, lighting, sky, atmosphere, and debug. **Draw axes** shows camera-to-Earth (orange) and Earth north-south (blue). **Wireframe tiles** draws each mesh as a grid.
 - **clouds**: enable the shell, base/top, coverage, density, steps, wind, and scale. **View** shows or hides it.
 - **camera**: pose, near/far, keyboard / gamepad, and a camera **path**. **Record** samples eye/target/up on an adjustable interval (default 0.2 s). **Save** / **Load** a path file (`%LOCALAPPDATA%\flightsim\camera_path.txt` on native; download / file picker on WASM). **Replay** interpolates between samples and logs every requested tile URL to `camera_path_tiles.txt` (same folder). **Load tiles** downloads any missing bodies into the disk cache.
 - **Stats**: FPS, zoom, and tile/GPU counts.
-- **histogram**: RGB plot of the 3D viewport (ImGui pixels excluded). **Log** uses a log scale. **Pretty** draws filled curves in the pane. **Viewport** draws that plot on the 3D view (bottom band). **Smooth** is a Gaussian radius. **Fit** sets the R/G/B stretch curves from the unstretched histograms (repeat Fit does not compound). **View** shows or hides the pane.
+- **histogram**: RGB plot of the 3D viewport (ImGui pixels excluded). **Log** uses a log scale. **Pretty** draws filled curves in the pane. **Viewport** draws that plot on the 3D view (bottom band). **Smooth** is a Gaussian radius. **Fit** sets each channel's black/white points from the occupied histogram range (min/max; repeat Fit does not compound). **View** shows or hides the pane.
 - **UI**: window **Alpha**, **Window fill**, **Rounding**, and **Frame pad**. Histogram Pretty / Alpha / Smooth persist with these. **View** shows or hides it.
 - **curve R**, **curve G**, **curve B**: one pane per channel for display stretch. Each starts as a linear line; add, drag, or right-click-delete breakpoints; **Reset** restores that channel. The LUT stretches both the globe and the histogram.
 - **View** shows or hides **flightsim**, **camera**, **Stats**, **cache**, **histogram**, **UI**, **curve R**, **curve G**, **curve B**, and **clouds**.

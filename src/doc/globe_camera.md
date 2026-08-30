@@ -48,3 +48,4 @@ Helpers for UI/stats: `range()` (approx altitude), `tilt_deg()`, `eye_lat` / `ey
 | [camera_path.md](camera_path.md)       | Record / replay                                    |
 | [geo.md](geo.md)                       | ECEF / geodetic helpers                            |
 | [globe_renderer.md](globe_renderer.md) | Consumes view; supplies near/far for draw          |
+| [prefs_session.md](prefs_session.md)   | Persist eye/target/up on exit                      |

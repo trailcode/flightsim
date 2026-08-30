@@ -12,6 +12,7 @@
 #include "tile_store.h"
 #include "tile_manifest.h"
 #include "prefs_cache.h"
+#include "prefs_session.h"
 #include "prefs_ui.h"
 
 #include "imgui.h"
@@ -24,6 +25,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -146,8 +148,20 @@ WGPUQueue                g_queue          = nullptr;
 WGPUSurfaceConfiguration g_surface_config = {};
 int                      g_surface_width  = 1280;
 int                      g_surface_height = 800;
+GLFWwindow*              g_session_window = nullptr;
+camera::Globe_camera*    g_session_cam    = nullptr;
+int                      g_restore_x      = 0;
+int                      g_restore_y      = 0;
+int                      g_restore_w      = 1280;
+int                      g_restore_h      = 800;
 
 void                            glfw_error_callback_(int error, const char* description);
+void                            clamp_session_window_(ui::Session_prefs& p);
+void                            fill_session_prefs_(ui::Session_prefs& p);
+void                            save_session_prefs_();
+#ifdef __EMSCRIPTEN__
+const char*                     session_beforeunload_(int event_type, const void* reserved, void* userdata);
+#endif
 void                            resize_surface_(int width, int height);
 bool                            init_wgpu_(GLFWwindow* window);
 void                            imgui_prop_row_(const char* name, const char* value, const char* tip);
@@ -176,14 +190,50 @@ int main(int argc, char** argv)
     return 1;
 
   glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+#ifndef __EMSCRIPTEN__
+  glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+#endif
 
   float main_scale = ImGui_ImplGlfw_GetContentScaleForMonitor(glfwGetPrimaryMonitor());
   g_surface_width  = static_cast<int>(1280 * main_scale);
   g_surface_height = static_cast<int>(800 * main_scale);
 
+  ui::Session_prefs session_prefs;
+  {
+    std::string session_err;
+    ui::session_prefs_load(session_prefs, session_err);
+  }
+#ifndef __EMSCRIPTEN__
+  if (session_prefs.has_window)
+  {
+    clamp_session_window_(session_prefs);
+    g_surface_width  = session_prefs.window_w;
+    g_surface_height = session_prefs.window_h;
+  }
+#endif
+
   GLFWwindow* window = glfwCreateWindow(g_surface_width, g_surface_height, "flightsim", nullptr, nullptr);
   if (!window)
     return 1;
+
+  g_session_window = window;
+#ifndef __EMSCRIPTEN__
+  if (session_prefs.has_window)
+  {
+    glfwSetWindowPos(window, session_prefs.window_x, session_prefs.window_y);
+    if (session_prefs.maximized)
+      glfwMaximizeWindow(window);
+  }
+  glfwGetWindowPos(window, &g_restore_x, &g_restore_y);
+  glfwGetWindowSize(window, &g_restore_w, &g_restore_h);
+  if (session_prefs.has_window)
+  {
+    g_restore_x = session_prefs.window_x;
+    g_restore_y = session_prefs.window_y;
+    g_restore_w = session_prefs.window_w;
+    g_restore_h = session_prefs.window_h;
+  }
+#endif
 
   if (!init_wgpu_(window))
   {
@@ -231,6 +281,13 @@ int main(int argc, char** argv)
 #ifdef __EMSCRIPTEN__
   ImGui_ImplGlfw_InstallEmscriptenCallbacks(window, "#canvas");
   io.IniFilename = nullptr;
+#else
+  {
+    static std::string imgui_ini_path = ui::session_prefs_imgui_path();
+    std::error_code    imgui_ec;
+    std::filesystem::create_directories(std::filesystem::path(imgui_ini_path).parent_path(), imgui_ec);
+    io.IniFilename = imgui_ini_path.c_str();
+  }
 #endif
 
   ImGui_ImplWGPU_InitInfo init_info;
@@ -323,8 +380,11 @@ int main(int argc, char** argv)
   }
 
   camera::Globe_camera camera;
-  camera::Camera_path  cam_path;
-  std::string          cam_path_status;
+  g_session_cam = &camera;
+  if (session_prefs.has_pose)
+    camera.set_pose(session_prefs.eye, session_prefs.target, session_prefs.up);
+  camera::Camera_path cam_path;
+  std::string         cam_path_status;
 
   bool   show_demo        = false;
   bool   show_flightsim   = true;
@@ -414,12 +474,20 @@ int main(int argc, char** argv)
   apply_ui_prefs_();
 
 #ifdef __EMSCRIPTEN__
+  emscripten_set_beforeunload_callback(nullptr, session_beforeunload_);
   EMSCRIPTEN_MAINLOOP_BEGIN
 #else
   while (!glfwWindowShouldClose(window))
 #endif
   {
     glfwPollEvents();
+#ifndef __EMSCRIPTEN__
+    if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) == 0 && glfwGetWindowAttrib(window, GLFW_MAXIMIZED) == 0)
+    {
+      glfwGetWindowPos(window, &g_restore_x, &g_restore_y);
+      glfwGetWindowSize(window, &g_restore_w, &g_restore_h);
+    }
+#endif
     if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) != 0)
     {
       ImGui_ImplGlfw_Sleep(10);
@@ -1397,7 +1465,7 @@ int main(int argc, char** argv)
         viewport_hist.request_bins_copy();
       }
       if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Fit stretch curves to the unstretched RGB histograms.");
+        ImGui::SetTooltip("Set black/white points from the occupied histogram range.");
 
       if (WGPUTextureView plot = viewport_hist.plot_view())
       {
@@ -1800,8 +1868,11 @@ int main(int argc, char** argv)
   EMSCRIPTEN_MAINLOOP_END;
 #endif
 
+  save_session_prefs_();
   save_cache_prefs_();
   save_ui_prefs_();
+  g_session_cam    = nullptr;
+  g_session_window = nullptr;
   viewport_hist.shutdown();
   renderer.shutdown();
   ImGui_ImplWGPU_Shutdown();
@@ -1853,6 +1924,79 @@ void glfw_error_callback_(int error, const char* description)
 {
   std::fprintf(stderr, "GLFW Error %d: %s\n", error, description);
 }
+
+void clamp_session_window_(ui::Session_prefs& p)
+{
+  ui::clamp_session_prefs(p);
+  int           count = 0;
+  GLFWmonitor** mons  = glfwGetMonitors(&count);
+  if (mons == nullptr || count < 1)
+    return;
+
+  bool hit = false;
+  for (int i = 0; i < count; ++i)
+  {
+    int mx = 0, my = 0, mw = 0, mh = 0;
+    glfwGetMonitorWorkarea(mons[i], &mx, &my, &mw, &mh);
+    if (p.window_x + p.window_w > mx && p.window_x < mx + mw && p.window_y + p.window_h > my && p.window_y < my + mh)
+      hit = true;
+  }
+  if (!hit)
+  {
+    int mx = 0, my = 0, mw = 0, mh = 0;
+    glfwGetMonitorWorkarea(glfwGetPrimaryMonitor(), &mx, &my, &mw, &mh);
+    p.window_x = mx + 40;
+    p.window_y = my + 40;
+    if (p.window_w > mw)
+      p.window_w = mw;
+    if (p.window_h > mh)
+      p.window_h = mh;
+  }
+}
+
+void fill_session_prefs_(ui::Session_prefs& p)
+{
+  p = ui::Session_prefs{};
+#ifndef __EMSCRIPTEN__
+  if (g_session_window != nullptr)
+  {
+    p.window_x   = g_restore_x;
+    p.window_y   = g_restore_y;
+    p.window_w   = g_restore_w;
+    p.window_h   = g_restore_h;
+    p.maximized  = glfwGetWindowAttrib(g_session_window, GLFW_MAXIMIZED) != 0;
+    p.has_window = true;
+    if (glfwGetWindowAttrib(g_session_window, GLFW_ICONIFIED) == 0 && !p.maximized)
+    {
+      glfwGetWindowPos(g_session_window, &p.window_x, &p.window_y);
+      glfwGetWindowSize(g_session_window, &p.window_w, &p.window_h);
+    }
+  }
+#endif
+  if (g_session_cam != nullptr)
+  {
+    p.eye      = g_session_cam->eye_ecef();
+    p.target   = g_session_cam->target_ecef();
+    p.up       = g_session_cam->up_ecef();
+    p.has_pose = true;
+  }
+}
+
+void save_session_prefs_()
+{
+  ui::Session_prefs p;
+  fill_session_prefs_(p);
+  std::string err;
+  ui::session_prefs_save(p, err);
+}
+
+#ifdef __EMSCRIPTEN__
+const char* session_beforeunload_(int, const void*, void*)
+{
+  save_session_prefs_();
+  return nullptr;
+}
+#endif
 
 void save_request_log_(globe::Globe_renderer& renderer, std::string& status)
 {
