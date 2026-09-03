@@ -21,6 +21,7 @@ flowchart TB
   main --> ImGui
   main --> Cam[camera::Globe_camera]
   main --> Globe[globe::Globe_renderer]
+  main --> Hist[hist::Viewport_hist]
 
   Globe --> Sel[globe::select_tiles]
   Globe --> Cache[tiles::Tile_cache]
@@ -68,12 +69,15 @@ Doc filenames match `src/` stems (same idea as EzyCad `src/doc/`). Flat layout: 
 | [`tile_cache.*`](../tile_cache.h)               | [tile_cache.md](tile_cache.md)           |
 | [`tile_manifest.*`](../tile_manifest.h)         | [tile_manifest.md](tile_manifest.md)     |
 | [`prefs_cache.*`](../prefs_cache.h)             | [prefs_cache.md](prefs_cache.md)         |
+| [`prefs_ui.*`](../prefs_ui.h)                   | [prefs_ui.md](prefs_ui.md)               |
+| [`prefs_session.*`](../prefs_session.h)         | [prefs_session.md](prefs_session.md)     |
 | [`decoder_imagery.*`](../decoder_imagery.h)     | [decoder_imagery.md](decoder_imagery.md) |
 | [`mesh_terrain.*`](../mesh_terrain.h)           | [mesh_terrain.md](mesh_terrain.md)       |
 | [`lerc_decoder.*`](../lerc_decoder.h)           | [lerc_decoder.md](lerc_decoder.md)       |
 | [`job_cpu.*`](../job_cpu.h)                     | [job_cpu.md](job_cpu.md)                 |
+| [`hist_viewport.*`](../hist_viewport.h)         | [hist_viewport.md](hist_viewport.md)     |
 
-Namespaces (not folders): `camera`, `geo`, `globe`, `tiles`.
+Namespaces (not folders): `camera`, `geo`, `globe`, `tiles`, `hist`, `ui`.
 
 ## Frame loop
 
@@ -81,9 +85,9 @@ Owned by [`main.cpp`](../main.cpp) (native `while` / Emscripten main-loop stub):
 
 1. **Poll events** -- GLFW; ImGui NewFrame.
 2. **Camera input** -- **Orbit**: LMB pan/arcball, RMB tilt/spin (Shift: rotate about camera to pick), scroll/MMB zoom; WASD pan (and optional arrows as LMB-direction pan); Z/X roll about Earth-center -> eye (pan rate: 1/FPS, altitude, **Keyboard speed**; Z/X: 1/FPS and speed only); mesh pick at gesture start (mouse skipped when ImGui wants the mouse). **FPV** (**Camera mode** in **flightsim**): click-to-capture mouse look (`look_fpv`), **Ctrl** + mouse X rolls about camera-to-Earth (`roll_about_radial`), WASD fly (`translate_fpv`, Shift = 4x), Z/X roll. Native GLFW gamepad (Xbox): L-stick analog pan or fly (deflection = speed), **LT** multiplies stick speed 1-4x, R-stick look (FPV) or tilt/spin (Orbit; **LB** or Shift = camera-to-pick), **RT** analog zoom in (Orbit), **LB** remaps FPV look-X to radial roll.
-3. **ImGui** -- **View** menu toggles **flightsim**, **camera**, **Stats**, **cache**, **clouds**. **flightsim**: **Camera mode**, basemap, LoD / Elevation LoD, sun, skybox, atmosphere, debug. **clouds**: shell on/off, base/top, coverage, density, steps, wind, scale. **camera**: pose, near/far, keyboard pan/roll, path record/replay and **Load tiles**. **Stats**: FPS, zoom, tile/GPU counts. **cache**: property table, **Total** / **Hide RAM** (default on), disk cache / size, workers, GPU uploads (persisted, [prefs_cache.md](prefs_cache.md)).
+3. **ImGui** -- **View** menu toggles **flightsim**, **camera**, **Stats**, **cache**, **histogram**, **UI**, **curve R**, **curve G**, **curve B**, **clouds**. **flightsim**: **Camera mode**, basemap, LoD / Elevation LoD, sun, skybox, atmosphere, debug. **clouds**: shell on/off, base/top, coverage, density, steps, wind, scale. **camera**: pose, near/far, keyboard pan/roll, path record/replay and **Load tiles**. **Stats**: FPS, zoom, tile/GPU counts. **cache**: property table, **Total** / **Hide RAM** (default on), disk cache / size, workers, GPU uploads (persisted, [prefs_cache.md](prefs_cache.md)). **histogram**: RGB plot of the 3D viewport (no ImGui pixels); **Log**, **Pretty**, **Viewport**, **Smooth**, **Fit**. **UI**: window alpha, fill, rounding, frame pad ([prefs_ui.md](prefs_ui.md)). **curve R** / **curve G** / **curve B**: one piecewise-linear display-stretch pane per channel ([hist_viewport.md](hist_viewport.md)).
 4. **`Globe_renderer::update(cam)`** -- advance HTTP/cache, select visible tiles, apply CPU-job completions, upload GPU meshes/textures, tighten near/far.
-5. **Begin WebGPU render pass** (clear color + depth) -> **`Globe_renderer::draw`**. If **Clouds** is on: end pass, second pass (`draw_clouds`, sample depth, no depth attach), third pass for ImGui. Else ImGui in the first pass. Then submit (and present on native).
+5. **Begin WebGPU render pass** (clear color + depth) -> **`Globe_renderer::draw`**. If **histogram** is open or the RGB LUT is not identity: globe (+ **Clouds**) draw to an offscreen color target, optional histogram compute, blit through the LUT to the surface, optional **Viewport** overlay, then ImGui. If that path is off and **Clouds** is on: end pass, second pass (`draw_clouds`, sample depth, no depth attach), third pass for ImGui. Else ImGui in the first pass. Then submit (and present on native).
 
 GPU and ImGui work stay on the thread that calls `Http_client::poll()` (the render thread). Download workers fetch bytes; `Job_cpu` workers decode JPEG/LERC, build meshes (including wireframe indices), and stitch neighbor normals. Neither touches WebGPU.
 
@@ -115,6 +119,7 @@ See [geo.md](geo.md). Meshes sample Terrain3D heights when the elevation tile is
 | Window / input | GLFW (NuGet on MSVC)                | contrib.glfw3 / Emscripten GLFW                        |
 | Tile HTTP      | WinHTTP + threads                   | Workers + `fetch` (page Referer; no custom User-Agent) |
 | Tile disk      | SQLite `%LOCALAPPDATA%\flightsim`   | Cache Storage (`flightsim-tiles`)                      |
+| Session        | `session_prefs.txt` + `imgui.ini`   | camera `localStorage`; ImGui ini off                   |
 | Basemaps file  | Copied next to the exe              | `--preload-file`                                       |
 | Tests          | `flightsim_tests` (Google Test)     | Not built                                              |
 | Present        | `wgpuSurfacePresent`                | Browser compositor                                     |

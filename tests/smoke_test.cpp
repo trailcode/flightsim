@@ -19,6 +19,9 @@
 #include "job_cpu.h"
 #include "camera_path.h"
 #include "prefs_cache.h"
+#include "prefs_ui.h"
+#include "prefs_session.h"
+#include "hist_viewport.h"
 
 #include <atomic>
 #include <chrono>
@@ -1455,4 +1458,249 @@ TEST(Tiles, CachePrefsRoundtripAndClamp)
 
   tiles::Cache_prefs bad;
   EXPECT_FALSE(tiles::cache_prefs_from_text("not-prefs\n", bad, err));
+}
+
+TEST(Hist, RgbCurvesIdentityBake)
+{
+  hist::Rgb_curves curves;
+  EXPECT_TRUE(curves.is_identity());
+
+  std::uint8_t lut[hist::c_hist_bins][4];
+  curves.bake(lut);
+  for (int i = 0; i < hist::c_hist_bins; ++i)
+  {
+    EXPECT_EQ(lut[i][0], i);
+    EXPECT_EQ(lut[i][1], i);
+    EXPECT_EQ(lut[i][2], i);
+    EXPECT_EQ(lut[i][3], 255);
+  }
+}
+
+TEST(Hist, RgbCurvesInteriorPointBake)
+{
+  hist::Rgb_curves curves;
+  const int        idx = curves.add_point(0, 0.5f, 0.25f);
+  ASSERT_GE(idx, 0);
+  EXPECT_FALSE(curves.is_identity());
+  EXPECT_FALSE(curves.delete_point(0, 0));
+  EXPECT_TRUE(curves.delete_point(0, idx));
+  EXPECT_TRUE(curves.is_identity());
+
+  curves.add_point(0, 0.5f, 0.25f);
+  std::uint8_t lut[hist::c_hist_bins][4];
+  curves.bake(lut);
+  EXPECT_EQ(lut[0][0], 0);
+  EXPECT_EQ(lut[255][0], 255);
+  EXPECT_NEAR(lut[127][0], 64, 1);
+  EXPECT_EQ(lut[127][1], 127);
+}
+
+TEST(Hist, RgbCurvesResetChannel)
+{
+  hist::Rgb_curves curves;
+  ASSERT_GE(curves.add_point(0, 0.5f, 0.25f), 0);
+  ASSERT_GE(curves.add_point(1, 0.5f, 0.75f), 0);
+  curves.reset_channel(0);
+  EXPECT_EQ(curves.ch[0].pts.size(), 2u);
+  EXPECT_EQ(curves.ch[1].pts.size(), 3u);
+  EXPECT_FALSE(curves.is_identity());
+  curves.reset_channel(1);
+  EXPECT_TRUE(curves.is_identity());
+}
+
+TEST(Hist, SmoothChannelCopiesWhenRadiusZero)
+{
+  std::uint32_t src[hist::c_hist_bins];
+  float         dst[hist::c_hist_bins];
+  for (int i = 0; i < hist::c_hist_bins; ++i)
+    src[i] = static_cast<std::uint32_t>(i);
+
+  hist::smooth_channel(src, dst, 0.0f);
+  for (int i = 0; i < hist::c_hist_bins; ++i)
+    EXPECT_FLOAT_EQ(dst[i], static_cast<float>(src[i]));
+}
+
+TEST(Hist, SmoothChannelBlursSpike)
+{
+  std::uint32_t src[hist::c_hist_bins]{};
+  float         dst[hist::c_hist_bins];
+  src[128] = 1000;
+  hist::smooth_channel(src, dst, 4.0f);
+  EXPECT_GT(dst[127], 0.0f);
+  EXPECT_GT(dst[129], 0.0f);
+  EXPECT_LT(dst[128], 1000.0f);
+}
+
+TEST(Hist, FitCurvesFromPeakedHistogram)
+{
+  std::uint32_t bins[hist::c_hist_max_slot]{};
+  bins[40]  = 50;
+  bins[200] = 50;
+  hist::Rgb_curves curves;
+  hist::fit_curves_from_bins(curves, bins, 0.0f);
+  EXPECT_FALSE(curves.is_identity());
+  ASSERT_EQ(curves.ch[0].pts.size(), 4u);
+  EXPECT_NEAR(curves.ch[0].pts[1].x, 40.0f / 255.0f, 1e-5);
+  EXPECT_NEAR(curves.ch[0].pts[1].y, 0.0f, 1e-5);
+  EXPECT_NEAR(curves.ch[0].pts[2].x, 200.0f / 255.0f, 1e-5);
+  EXPECT_NEAR(curves.ch[0].pts[2].y, 1.0f, 1e-5);
+  ASSERT_EQ(curves.ch[1].pts.size(), 2u);
+  EXPECT_NEAR(curves.ch[1].pts[0].y, 0.0f, 1e-5);
+  EXPECT_NEAR(curves.ch[1].pts[1].y, 1.0f, 1e-5);
+}
+
+TEST(Hist, FitCurvesEmptyIsIdentity)
+{
+  std::uint32_t    bins[hist::c_hist_max_slot]{};
+  hist::Rgb_curves curves;
+  hist::fit_curves_from_bins(curves, bins, 2.0f);
+  EXPECT_TRUE(curves.is_identity());
+}
+
+TEST(Hist, RemapBinsIdentityCopies)
+{
+  std::uint32_t src[hist::c_hist_max_slot]{};
+  src[40]  = 7;
+  src[300] = 9;
+  std::uint8_t lut[hist::c_hist_bins][4];
+  hist::Rgb_curves{}.bake(lut);
+  std::uint32_t dst[hist::c_hist_max_slot];
+  hist::remap_bins_through_lut(src, lut, dst);
+  EXPECT_EQ(dst[40], 7u);
+  EXPECT_EQ(dst[300], 9u);
+}
+
+TEST(Hist, FitTwiceOnSourceMatches)
+{
+  std::uint32_t bins[hist::c_hist_max_slot]{};
+  bins[40]  = 50;
+  bins[200] = 50;
+  hist::Rgb_curves a;
+  hist::Rgb_curves b;
+  hist::fit_curves_from_bins(a, bins, 0.0f);
+  hist::fit_curves_from_bins(b, bins, 0.0f);
+  ASSERT_EQ(a.ch[0].pts.size(), b.ch[0].pts.size());
+  for (std::size_t i = 0; i < a.ch[0].pts.size(); ++i)
+  {
+    EXPECT_NEAR(a.ch[0].pts[i].x, b.ch[0].pts[i].x, 1e-5);
+    EXPECT_NEAR(a.ch[0].pts[i].y, b.ch[0].pts[i].y, 1e-5);
+  }
+}
+
+TEST(Hist, FitOnRemappedBinsDiffers)
+{
+  std::uint32_t src[hist::c_hist_max_slot]{};
+  src[40]  = 50;
+  src[200] = 50;
+  hist::Rgb_curves from_src;
+  hist::fit_curves_from_bins(from_src, src, 0.0f);
+  std::uint8_t lut[hist::c_hist_bins][4];
+  from_src.bake(lut);
+  std::uint32_t remapped[hist::c_hist_max_slot];
+  hist::remap_bins_through_lut(src, lut, remapped);
+  hist::Rgb_curves from_remap;
+  hist::fit_curves_from_bins(from_remap, remapped, 0.0f);
+  ASSERT_GE(from_src.ch[0].pts.size(), 2u);
+  ASSERT_GE(from_remap.ch[0].pts.size(), 2u);
+  bool differ = from_src.ch[0].pts.size() != from_remap.ch[0].pts.size();
+  const std::size_t n = (from_src.ch[0].pts.size() < from_remap.ch[0].pts.size()) ? from_src.ch[0].pts.size()
+                                                                                 : from_remap.ch[0].pts.size();
+  for (std::size_t i = 0; i < n; ++i)
+  {
+    if (std::fabs(from_src.ch[0].pts[i].x - from_remap.ch[0].pts[i].x) > 1e-4f)
+      differ = true;
+    if (std::fabs(from_src.ch[0].pts[i].y - from_remap.ch[0].pts[i].y) > 1e-4f)
+      differ = true;
+  }
+  EXPECT_TRUE(differ);
+}
+
+TEST(UiPrefs, RoundTripAndClamp)
+{
+  ui::Ui_prefs p;
+  p.ui_alpha    = 0.5f;
+  p.window_fill = 0.25f;
+  p.rounding    = 8.0f;
+  p.frame_pad   = 6.0f;
+  p.hist_pretty  = true;
+  p.hist_overlay = false;
+  p.hist_alpha   = 0.4f;
+  p.hist_smooth  = 5.0f;
+
+  std::string text;
+  ASSERT_TRUE(ui::ui_prefs_to_text(p, text));
+  EXPECT_NE(text.find("flightsim-ui-prefs 1"), std::string::npos);
+
+  ui::Ui_prefs loaded;
+  std::string  err;
+  ASSERT_TRUE(ui::ui_prefs_from_text(text, loaded, err)) << err;
+  EXPECT_NEAR(loaded.ui_alpha, 0.5f, 1e-5);
+  EXPECT_NEAR(loaded.window_fill, 0.25f, 1e-5);
+  EXPECT_NEAR(loaded.rounding, 8.0f, 1e-5);
+  EXPECT_NEAR(loaded.frame_pad, 6.0f, 1e-5);
+  EXPECT_TRUE(loaded.hist_pretty);
+  EXPECT_FALSE(loaded.hist_overlay);
+  EXPECT_NEAR(loaded.hist_alpha, 0.4f, 1e-5);
+  EXPECT_NEAR(loaded.hist_smooth, 5.0f, 1e-5);
+
+  ui::Ui_prefs migrated;
+  ASSERT_TRUE(ui::ui_prefs_from_text("flightsim-ui-prefs 1\nhist_pretty 1\n", migrated, err)) << err;
+  EXPECT_TRUE(migrated.hist_pretty);
+  EXPECT_TRUE(migrated.hist_overlay);
+
+  ui::Ui_prefs clamped;
+  ASSERT_TRUE(ui::ui_prefs_from_text("flightsim-ui-prefs 1\nui_alpha 9\nhist_smooth 99\n", clamped, err)) << err;
+  EXPECT_FLOAT_EQ(clamped.ui_alpha, ui::c_ui_alpha_max);
+  EXPECT_FLOAT_EQ(clamped.hist_smooth, hist::c_hist_smooth_max);
+
+  ui::Ui_prefs bad;
+  EXPECT_FALSE(ui::ui_prefs_from_text("not-prefs\n", bad, err));
+}
+
+TEST(SessionPrefs, RoundTripAndClamp)
+{
+  ui::Session_prefs p;
+  p.window_x   = 40;
+  p.window_y   = 80;
+  p.window_w   = 1600;
+  p.window_h   = 900;
+  p.maximized  = true;
+  p.has_window = true;
+  p.eye        = glm::dvec3(1.0e6, 2.0e6, 3.0e6);
+  p.target     = glm::dvec3(10.0, 20.0, 30.0);
+  p.up         = glm::dvec3(0.0, 0.0, 1.0);
+  p.has_pose   = true;
+
+  std::string text;
+  ASSERT_TRUE(ui::session_prefs_to_text(p, text));
+  EXPECT_NE(text.find("flightsim-session-prefs 1"), std::string::npos);
+
+  ui::Session_prefs loaded;
+  std::string       err;
+  ASSERT_TRUE(ui::session_prefs_from_text(text, loaded, err)) << err;
+  EXPECT_EQ(loaded.window_x, 40);
+  EXPECT_EQ(loaded.window_y, 80);
+  EXPECT_EQ(loaded.window_w, 1600);
+  EXPECT_EQ(loaded.window_h, 900);
+  EXPECT_TRUE(loaded.maximized);
+  EXPECT_TRUE(loaded.has_window);
+  EXPECT_NEAR(loaded.eye.x, 1.0e6, 1e-3);
+  EXPECT_NEAR(loaded.target.y, 20.0, 1e-9);
+  EXPECT_NEAR(loaded.up.z, 1.0, 1e-12);
+  EXPECT_TRUE(loaded.has_pose);
+
+  ui::Session_prefs tiny;
+  ASSERT_TRUE(ui::session_prefs_from_text("flightsim-session-prefs 1\nwindow_w 8\nwindow_h 8\n", tiny, err)) << err;
+  EXPECT_EQ(tiny.window_w, ui::c_session_min_window_w);
+  EXPECT_EQ(tiny.window_h, ui::c_session_min_window_h);
+  EXPECT_TRUE(tiny.has_window);
+  EXPECT_FALSE(tiny.has_pose);
+
+  ui::Session_prefs no_up;
+  no_up.up = glm::dvec3(0.0);
+  ui::clamp_session_prefs(no_up);
+  EXPECT_NEAR(no_up.up.z, 1.0, 1e-12);
+
+  ui::Session_prefs bad;
+  EXPECT_FALSE(ui::session_prefs_from_text("not-prefs\n", bad, err));
 }

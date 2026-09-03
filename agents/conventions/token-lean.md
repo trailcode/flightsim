@@ -54,6 +54,8 @@ Module notes live under `src/doc/` (IDE folder `src\doc`; see root `CMakeLists.t
 | [src/doc/decoder_imagery.md](../../src/doc/decoder_imagery.md) | `src/decoder_imagery.*`                                            |
 | [src/doc/mesh_terrain.md](../../src/doc/mesh_terrain.md)       | `src/mesh_terrain.*`                                               |
 | [src/doc/lerc_decoder.md](../../src/doc/lerc_decoder.md)       | `src/lerc_decoder.*`                                               |
+| [src/doc/hist_viewport.md](../../src/doc/hist_viewport.md)     | `src/hist_viewport.*`                                              |
+| [src/doc/prefs_session.md](../../src/doc/prefs_session.md)     | `src/prefs_session.*`                                              |
 
 **On module changes:** read the matching `src/doc/<stem>.md` first. Update it in the same branch when you change public API, invariants, or developer usage patterns. Skip updates for internal-only refactors with no doc impact. Update [architecture.md](../../src/doc/architecture.md) when module boundaries or the frame/streaming pipeline change.
 

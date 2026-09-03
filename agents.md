@@ -16,6 +16,8 @@ Pointer for AI coding assistants. Details live in [agents/README.md](agents/READ
 
 ## When needed
 
+- Greenfield / agent rebuild (behavior match): [agents/reproduce/](agents/reproduce/) — not for day-to-day edits
+- Human rebuild tutorials (lesson stubs): [docs/tutorials/](docs/tutorials/)
 - Windows native configure/build: [agents/conventions/windows-build.md](agents/conventions/windows-build.md) — **VS 2026** (`Visual Studio 18 2026`, toolset v145)
 - Tile HTTP concurrency (native pool / WASM Workers): [agents/conventions/tile-download.md](agents/conventions/tile-download.md)
 - Module / architecture notes: [src/doc/architecture.md](src/doc/architecture.md) (`arch`) — then `src/doc/<stem>.md` matching the files you edit

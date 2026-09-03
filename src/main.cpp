@@ -6,21 +6,26 @@
 #include "camera_path.h"
 #include "constants.h"
 #include "globe_renderer.h"
+#include "hist_viewport.h"
 #include "basemap_config.h"
 #include "config_download.h"
 #include "tile_store.h"
 #include "tile_manifest.h"
 #include "prefs_cache.h"
+#include "prefs_session.h"
+#include "prefs_ui.h"
 
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_wgpu.h"
 
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -143,11 +148,24 @@ WGPUQueue                g_queue          = nullptr;
 WGPUSurfaceConfiguration g_surface_config = {};
 int                      g_surface_width  = 1280;
 int                      g_surface_height = 800;
+GLFWwindow*              g_session_window = nullptr;
+camera::Globe_camera*    g_session_cam    = nullptr;
+int                      g_restore_x      = 0;
+int                      g_restore_y      = 0;
+int                      g_restore_w      = 1280;
+int                      g_restore_h      = 800;
 
 void                            glfw_error_callback_(int error, const char* description);
+void                            clamp_session_window_(ui::Session_prefs& p);
+void                            fill_session_prefs_(ui::Session_prefs& p);
+void                            save_session_prefs_();
+#ifdef __EMSCRIPTEN__
+const char*                     session_beforeunload_(int event_type, const void* reserved, void* userdata);
+#endif
 void                            resize_surface_(int width, int height);
 bool                            init_wgpu_(GLFWwindow* window);
 void                            imgui_prop_row_(const char* name, const char* value, const char* tip);
+bool                            draw_curve_editor_(hist::Rgb_curves& curves, int channel, int& drag_idx);
 void                            save_request_log_(globe::Globe_renderer& renderer, std::string& status);
 std::vector<tiles::Basemap_def> load_basemaps_or_default_();
 bool   pick_surface_(camera::Globe_camera& cam, globe::Globe_renderer& renderer, double x, double y, double vw, double vh,
@@ -172,14 +190,50 @@ int main(int argc, char** argv)
     return 1;
 
   glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+#ifndef __EMSCRIPTEN__
+  glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
+#endif
 
   float main_scale = ImGui_ImplGlfw_GetContentScaleForMonitor(glfwGetPrimaryMonitor());
   g_surface_width  = static_cast<int>(1280 * main_scale);
   g_surface_height = static_cast<int>(800 * main_scale);
 
+  ui::Session_prefs session_prefs;
+  {
+    std::string session_err;
+    ui::session_prefs_load(session_prefs, session_err);
+  }
+#ifndef __EMSCRIPTEN__
+  if (session_prefs.has_window)
+  {
+    clamp_session_window_(session_prefs);
+    g_surface_width  = session_prefs.window_w;
+    g_surface_height = session_prefs.window_h;
+  }
+#endif
+
   GLFWwindow* window = glfwCreateWindow(g_surface_width, g_surface_height, "flightsim", nullptr, nullptr);
   if (!window)
     return 1;
+
+  g_session_window = window;
+#ifndef __EMSCRIPTEN__
+  if (session_prefs.has_window)
+  {
+    glfwSetWindowPos(window, session_prefs.window_x, session_prefs.window_y);
+    if (session_prefs.maximized)
+      glfwMaximizeWindow(window);
+  }
+  glfwGetWindowPos(window, &g_restore_x, &g_restore_y);
+  glfwGetWindowSize(window, &g_restore_w, &g_restore_h);
+  if (session_prefs.has_window)
+  {
+    g_restore_x = session_prefs.window_x;
+    g_restore_y = session_prefs.window_y;
+    g_restore_w = session_prefs.window_w;
+    g_restore_h = session_prefs.window_h;
+  }
+#endif
 
   if (!init_wgpu_(window))
   {
@@ -227,6 +281,13 @@ int main(int argc, char** argv)
 #ifdef __EMSCRIPTEN__
   ImGui_ImplGlfw_InstallEmscriptenCallbacks(window, "#canvas");
   io.IniFilename = nullptr;
+#else
+  {
+    static std::string imgui_ini_path = ui::session_prefs_imgui_path();
+    std::error_code    imgui_ec;
+    std::filesystem::create_directories(std::filesystem::path(imgui_ini_path).parent_path(), imgui_ec);
+    io.IniFilename = imgui_ini_path.c_str();
+  }
 #endif
 
   ImGui_ImplWGPU_InitInfo init_info;
@@ -310,15 +371,33 @@ int main(int argc, char** argv)
   renderer.resize(g_surface_width, g_surface_height);
   renderer.set_basemap_catalog(load_basemaps_or_default_());
 
+  hist::Viewport_hist viewport_hist;
+  std::string         hist_error;
+  if (!viewport_hist.init(g_device, g_surface_config.format, globe::Globe_renderer::depth_attachment_format(), hist_error))
+  {
+    std::fprintf(stderr, "Histogram init failed: %s\n", hist_error.c_str());
+    return 1;
+  }
+
   camera::Globe_camera camera;
-  camera::Camera_path  cam_path;
-  std::string          cam_path_status;
+  g_session_cam = &camera;
+  if (session_prefs.has_pose)
+    camera.set_pose(session_prefs.eye, session_prefs.target, session_prefs.up);
+  camera::Camera_path cam_path;
+  std::string         cam_path_status;
 
   bool   show_demo        = false;
   bool   show_flightsim   = true;
   bool   show_camera      = true;
   bool   show_stats       = true;
   bool   show_cache       = true;
+  bool   show_hist        = true;
+  bool   hist_log         = false;
+  bool   show_ui          = true;
+  bool   fit_pending      = false;
+  bool   show_curve[hist::c_hist_channels]     = {true, true, true};
+  int    curves_drag_idx[hist::c_hist_channels] = {-1, -1, -1};
+  hist::Rgb_curves rgb_curves;
   bool   show_clouds      = true;
   bool   hide_ram         = true;
   bool   arrow_keys_pan   = true;
@@ -360,13 +439,55 @@ int main(int argc, char** argv)
     tiles::cache_prefs_save(p, err);
   };
 
+  ui::Ui_prefs ui_prefs;
+  ui_prefs.rounding    = style.WindowRounding;
+  ui_prefs.frame_pad   = style.FramePadding.x;
+  ui_prefs.window_fill = style.Colors[ImGuiCol_WindowBg].w;
+  {
+    ui::Ui_prefs loaded;
+    std::string  ui_err;
+    if (ui::ui_prefs_load(loaded, ui_err))
+      ui_prefs = loaded;
+  }
+
+  auto save_ui_prefs_ = [&]()
+  {
+    std::string err;
+    ui::ui_prefs_save(ui_prefs, err);
+  };
+
+  auto apply_ui_prefs_ = [&]()
+  {
+    ui::clamp_ui_prefs(ui_prefs);
+    ImGuiStyle& st = ImGui::GetStyle();
+    st.Alpha           = ui_prefs.ui_alpha;
+    st.WindowRounding  = ui_prefs.rounding;
+    st.ChildRounding   = ui_prefs.rounding;
+    st.FrameRounding   = ui_prefs.rounding;
+    st.GrabRounding    = ui_prefs.rounding;
+    st.FramePadding    = ImVec2(ui_prefs.frame_pad, ui_prefs.frame_pad * 0.75f);
+    st.Colors[ImGuiCol_WindowBg].w = ui_prefs.window_fill;
+    st.Colors[ImGuiCol_ChildBg].w  = ui_prefs.window_fill;
+    st.Colors[ImGuiCol_PopupBg].w  = ui_prefs.window_fill;
+  };
+
+  apply_ui_prefs_();
+
 #ifdef __EMSCRIPTEN__
+  emscripten_set_beforeunload_callback(nullptr, session_beforeunload_);
   EMSCRIPTEN_MAINLOOP_BEGIN
 #else
   while (!glfwWindowShouldClose(window))
 #endif
   {
     glfwPollEvents();
+#ifndef __EMSCRIPTEN__
+    if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) == 0 && glfwGetWindowAttrib(window, GLFW_MAXIMIZED) == 0)
+    {
+      glfwGetWindowPos(window, &g_restore_x, &g_restore_y);
+      glfwGetWindowSize(window, &g_restore_w, &g_restore_h);
+    }
+#endif
     if (glfwGetWindowAttrib(window, GLFW_ICONIFIED) != 0)
     {
       ImGui_ImplGlfw_Sleep(10);
@@ -405,6 +526,7 @@ int main(int argc, char** argv)
     ImGui_ImplWGPU_NewFrame();
     ImGui_ImplGlfw_NewFrame();
     ImGui::NewFrame();
+    apply_ui_prefs_();
 
 #ifdef __EMSCRIPTEN__
     if (g_cam_path_load_ready)
@@ -440,6 +562,11 @@ int main(int argc, char** argv)
         ImGui::MenuItem("camera", nullptr, &show_camera);
         ImGui::MenuItem("Stats", nullptr, &show_stats);
         ImGui::MenuItem("cache", nullptr, &show_cache);
+        ImGui::MenuItem("histogram", nullptr, &show_hist);
+        ImGui::MenuItem("UI", nullptr, &show_ui);
+        ImGui::MenuItem("curve R", nullptr, &show_curve[0]);
+        ImGui::MenuItem("curve G", nullptr, &show_curve[1]);
+        ImGui::MenuItem("curve B", nullptr, &show_curve[2]);
         ImGui::MenuItem("clouds", nullptr, &show_clouds);
         ImGui::Separator();
         ImGui::MenuItem("ImGui Demo", nullptr, &show_demo);
@@ -1306,6 +1433,101 @@ int main(int argc, char** argv)
       ImGui::End();
     }
 
+    if (show_hist)
+    {
+      ImGui::SetNextWindowSize(ImVec2(320, 240), ImGuiCond_FirstUseEver);
+      ImGui::Begin("histogram", &show_hist);
+      ImGui::Checkbox("Log", &hist_log);
+      ImGui::SameLine();
+      if (ImGui::Checkbox("Pretty", &ui_prefs.hist_pretty))
+        save_ui_prefs_();
+
+      ImGui::SameLine();
+      if (ImGui::Checkbox("Viewport", &ui_prefs.hist_overlay))
+        save_ui_prefs_();
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Draw the histogram on the 3D view.");
+
+      if (ui_prefs.hist_pretty || ui_prefs.hist_overlay)
+      {
+        ImGui::SliderFloat("Alpha", &ui_prefs.hist_alpha, ui::c_ui_hist_alpha_min, 1.0f, "%.2f");
+        if (ImGui::IsItemDeactivatedAfterEdit())
+          save_ui_prefs_();
+      }
+
+      ImGui::SliderFloat("Smooth", &ui_prefs.hist_smooth, 0.0f, hist::c_hist_smooth_max, "%.1f");
+      if (ImGui::IsItemDeactivatedAfterEdit())
+        save_ui_prefs_();
+
+      if (ImGui::Button("Fit"))
+      {
+        fit_pending = true;
+        viewport_hist.request_bins_copy();
+      }
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Set black/white points from the occupied histogram range.");
+
+      if (WGPUTextureView plot = viewport_hist.plot_view())
+      {
+        const ImVec2 avail = ImGui::GetContentRegionAvail();
+        if (avail.x > 1.0f && avail.y > 1.0f)
+        {
+          const ImTextureRef tex(static_cast<ImTextureID>(reinterpret_cast<std::uintptr_t>(plot)));
+          if (ui_prefs.hist_pretty || ui_prefs.hist_overlay)
+            ImGui::ImageWithBg(tex, avail, ImVec2(0.0f, 0.0f), ImVec2(1.0f, 1.0f), ImVec4(0.0f, 0.0f, 0.0f, 0.0f),
+                               ImVec4(1.0f, 1.0f, 1.0f, ui_prefs.hist_alpha));
+          else
+            ImGui::Image(tex, avail);
+        }
+      }
+      ImGui::End();
+    }
+
+    if (show_ui)
+    {
+      ImGui::SetNextWindowSize(ImVec2(280, 200), ImGuiCond_FirstUseEver);
+      ImGui::Begin("UI", &show_ui);
+      ImGui::SliderFloat("Alpha", &ui_prefs.ui_alpha, ui::c_ui_alpha_min, ui::c_ui_alpha_max, "%.2f");
+      if (ImGui::IsItemDeactivatedAfterEdit())
+        save_ui_prefs_();
+
+      ImGui::SliderFloat("Window fill", &ui_prefs.window_fill, ui::c_ui_fill_min, ui::c_ui_fill_max, "%.2f");
+      if (ImGui::IsItemDeactivatedAfterEdit())
+        save_ui_prefs_();
+
+      ImGui::SliderFloat("Rounding", &ui_prefs.rounding, 0.0f, ui::c_ui_rounding_max, "%.1f");
+      if (ImGui::IsItemDeactivatedAfterEdit())
+        save_ui_prefs_();
+
+      ImGui::SliderFloat("Frame pad", &ui_prefs.frame_pad, 0.0f, ui::c_ui_frame_pad_max, "%.1f");
+      if (ImGui::IsItemDeactivatedAfterEdit())
+        save_ui_prefs_();
+
+      ImGui::End();
+    }
+
+    const char* curve_titles[hist::c_hist_channels] = {"curve R", "curve G", "curve B"};
+    bool        lut_dirty                           = false;
+    for (int ci = 0; ci < hist::c_hist_channels; ++ci)
+    {
+      if (show_curve[ci])
+      {
+        ImGui::SetNextWindowSize(ImVec2(280, 320), ImGuiCond_FirstUseEver);
+        ImGui::Begin(curve_titles[ci], &show_curve[ci]);
+        if (draw_curve_editor_(rgb_curves, ci, curves_drag_idx[ci]))
+          lut_dirty = true;
+
+        ImGui::End();
+      }
+    }
+
+    if (lut_dirty)
+    {
+      std::uint8_t lut[hist::c_hist_bins][4];
+      rgb_curves.bake(lut);
+      viewport_hist.upload_lut(lut);
+    }
+
     if (show_cache)
     {
       ImGui::SetNextWindowSize(ImVec2(460, 420), ImGuiCond_FirstUseEver);
@@ -1505,13 +1727,15 @@ int main(int argc, char** argv)
 
     renderer.ensure_depth(width, height);
 
+    const bool scene_on = (show_hist || !rgb_curves.is_identity()) && viewport_hist.ensure_scene(width, height);
+
     const glm::vec4               cc                = renderer.get_clear_color();
     WGPURenderPassColorAttachment color_attachments = {};
     color_attachments.depthSlice                    = WGPU_DEPTH_SLICE_UNDEFINED;
     color_attachments.loadOp                        = WGPULoadOp_Clear;
     color_attachments.storeOp                       = WGPUStoreOp_Store;
     color_attachments.clearValue                    = {cc.r * cc.a, cc.g * cc.a, cc.b * cc.a, cc.a};
-    color_attachments.view                          = texture_view;
+    color_attachments.view                          = scene_on ? viewport_hist.scene_view() : texture_view;
 
     WGPURenderPassDepthStencilAttachment depth_attachment = {};
     depth_attachment.view                                 = renderer.depth_view();
@@ -1532,10 +1756,12 @@ int main(int argc, char** argv)
     WGPUCommandEncoder           encoder  = wgpuDeviceCreateCommandEncoder(g_device, &enc_desc);
     WGPURenderPassEncoder        pass     = wgpuCommandEncoderBeginRenderPass(encoder, &render_pass_desc);
 
-    const float aspect = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
+    const float aspect    = height > 0 ? static_cast<float>(width) / static_cast<float>(height) : 1.0f;
+    const bool  clouds_on = renderer.clouds_enabled();
+
     renderer.draw(pass, camera, aspect);
 
-    if (renderer.clouds_enabled())
+    if (clouds_on)
     {
       wgpuRenderPassEncoderEnd(pass);
       wgpuRenderPassEncoderRelease(pass);
@@ -1552,14 +1778,56 @@ int main(int argc, char** argv)
       wgpuRenderPassEncoderEnd(pass);
       wgpuRenderPassEncoderRelease(pass);
 
+      if (!scene_on)
+      {
+        depth_attachment.depthLoadOp  = WGPULoadOp_Load;
+        depth_attachment.depthStoreOp = WGPUStoreOp_Store;
+
+        WGPURenderPassDescriptor ui_pass_desc = {};
+        ui_pass_desc.colorAttachmentCount     = 1;
+        ui_pass_desc.colorAttachments         = &color_attachments;
+        ui_pass_desc.depthStencilAttachment   = renderer.depth_view() ? &depth_attachment : nullptr;
+        pass                                  = wgpuCommandEncoderBeginRenderPass(encoder, &ui_pass_desc);
+      }
+    }
+
+    if (scene_on)
+    {
+      if (!clouds_on)
+      {
+        wgpuRenderPassEncoderEnd(pass);
+        wgpuRenderPassEncoderRelease(pass);
+      }
+
+      if (show_hist)
+      {
+        if (fit_pending)
+          viewport_hist.request_bins_copy();
+
+        hist::Plot_opts hopts;
+        hopts.log_scale = hist_log;
+        hopts.pretty    = ui_prefs.hist_pretty;
+        hopts.overlay   = ui_prefs.hist_overlay;
+        hopts.smooth    = ui_prefs.hist_smooth;
+        hopts.alpha     = ui_prefs.hist_alpha;
+        viewport_hist.encode(encoder, hopts);
+      }
+
+      color_attachments.view       = texture_view;
+      color_attachments.loadOp     = WGPULoadOp_Clear;
+      color_attachments.storeOp    = WGPUStoreOp_Store;
+      color_attachments.clearValue = {0.0, 0.0, 0.0, 1.0};
+
       depth_attachment.depthLoadOp  = WGPULoadOp_Load;
       depth_attachment.depthStoreOp = WGPUStoreOp_Store;
 
-      WGPURenderPassDescriptor ui_pass_desc = {};
-      ui_pass_desc.colorAttachmentCount     = 1;
-      ui_pass_desc.colorAttachments         = &color_attachments;
-      ui_pass_desc.depthStencilAttachment   = renderer.depth_view() ? &depth_attachment : nullptr;
-      pass                                  = wgpuCommandEncoderBeginRenderPass(encoder, &ui_pass_desc);
+      WGPURenderPassDescriptor present_desc = {};
+      present_desc.colorAttachmentCount     = 1;
+      present_desc.colorAttachments         = &color_attachments;
+      present_desc.depthStencilAttachment   = renderer.depth_view() ? &depth_attachment : nullptr;
+      pass                                  = wgpuCommandEncoderBeginRenderPass(encoder, &present_desc);
+      viewport_hist.blit(pass);
+      viewport_hist.overlay(pass);
     }
 
     ImGui_ImplWGPU_RenderDrawData(ImGui::GetDrawData(), pass);
@@ -1568,6 +1836,19 @@ int main(int argc, char** argv)
     WGPUCommandBufferDescriptor cmd_buffer_desc = {};
     WGPUCommandBuffer           cmd_buffer      = wgpuCommandEncoderFinish(encoder, &cmd_buffer_desc);
     wgpuQueueSubmit(g_queue, 1, &cmd_buffer);
+    viewport_hist.poll_readback(g_instance);
+    if (fit_pending)
+    {
+      std::uint32_t bins[hist::c_hist_max_slot];
+      if (viewport_hist.take_bins(bins))
+      {
+        hist::fit_curves_from_bins(rgb_curves, bins, ui_prefs.hist_smooth);
+        std::uint8_t lut[hist::c_hist_bins][4];
+        rgb_curves.bake(lut);
+        viewport_hist.upload_lut(lut);
+        fit_pending = false;
+      }
+    }
 
 #ifndef __EMSCRIPTEN__
     wgpuSurfacePresent(g_surface);
@@ -1587,7 +1868,12 @@ int main(int argc, char** argv)
   EMSCRIPTEN_MAINLOOP_END;
 #endif
 
+  save_session_prefs_();
   save_cache_prefs_();
+  save_ui_prefs_();
+  g_session_cam    = nullptr;
+  g_session_window = nullptr;
+  viewport_hist.shutdown();
   renderer.shutdown();
   ImGui_ImplWGPU_Shutdown();
   ImGui_ImplGlfw_Shutdown();
@@ -1639,6 +1925,79 @@ void glfw_error_callback_(int error, const char* description)
   std::fprintf(stderr, "GLFW Error %d: %s\n", error, description);
 }
 
+void clamp_session_window_(ui::Session_prefs& p)
+{
+  ui::clamp_session_prefs(p);
+  int           count = 0;
+  GLFWmonitor** mons  = glfwGetMonitors(&count);
+  if (mons == nullptr || count < 1)
+    return;
+
+  bool hit = false;
+  for (int i = 0; i < count; ++i)
+  {
+    int mx = 0, my = 0, mw = 0, mh = 0;
+    glfwGetMonitorWorkarea(mons[i], &mx, &my, &mw, &mh);
+    if (p.window_x + p.window_w > mx && p.window_x < mx + mw && p.window_y + p.window_h > my && p.window_y < my + mh)
+      hit = true;
+  }
+  if (!hit)
+  {
+    int mx = 0, my = 0, mw = 0, mh = 0;
+    glfwGetMonitorWorkarea(glfwGetPrimaryMonitor(), &mx, &my, &mw, &mh);
+    p.window_x = mx + 40;
+    p.window_y = my + 40;
+    if (p.window_w > mw)
+      p.window_w = mw;
+    if (p.window_h > mh)
+      p.window_h = mh;
+  }
+}
+
+void fill_session_prefs_(ui::Session_prefs& p)
+{
+  p = ui::Session_prefs{};
+#ifndef __EMSCRIPTEN__
+  if (g_session_window != nullptr)
+  {
+    p.window_x   = g_restore_x;
+    p.window_y   = g_restore_y;
+    p.window_w   = g_restore_w;
+    p.window_h   = g_restore_h;
+    p.maximized  = glfwGetWindowAttrib(g_session_window, GLFW_MAXIMIZED) != 0;
+    p.has_window = true;
+    if (glfwGetWindowAttrib(g_session_window, GLFW_ICONIFIED) == 0 && !p.maximized)
+    {
+      glfwGetWindowPos(g_session_window, &p.window_x, &p.window_y);
+      glfwGetWindowSize(g_session_window, &p.window_w, &p.window_h);
+    }
+  }
+#endif
+  if (g_session_cam != nullptr)
+  {
+    p.eye      = g_session_cam->eye_ecef();
+    p.target   = g_session_cam->target_ecef();
+    p.up       = g_session_cam->up_ecef();
+    p.has_pose = true;
+  }
+}
+
+void save_session_prefs_()
+{
+  ui::Session_prefs p;
+  fill_session_prefs_(p);
+  std::string err;
+  ui::session_prefs_save(p, err);
+}
+
+#ifdef __EMSCRIPTEN__
+const char* session_beforeunload_(int, const void*, void*)
+{
+  save_session_prefs_();
+  return nullptr;
+}
+#endif
+
 void save_request_log_(globe::Globe_renderer& renderer, std::string& status)
 {
   tiles::Tile_manifest man;
@@ -1668,6 +2027,125 @@ void imgui_prop_row_(const char* name, const char* value, const char* tip)
 
   ImGui::TableNextColumn();
   ImGui::TextUnformatted(value);
+}
+
+bool draw_curve_editor_(hist::Rgb_curves& curves, int channel, int& drag_idx)
+{
+  if (channel < 0 || channel >= hist::c_hist_channels)
+    return false;
+
+  bool dirty = false;
+  if (ImGui::Button("Reset"))
+  {
+    curves.reset_channel(channel);
+    drag_idx = -1;
+    dirty    = true;
+  }
+
+  const ImVec2 avail = ImGui::GetContentRegionAvail();
+  float        side  = avail.x;
+  if (avail.y < side)
+    side = avail.y;
+
+  if (side < 128.0f)
+    side = 128.0f;
+
+  const ImVec2 plot_sz(side, side);
+  const ImVec2 p0 = ImGui::GetCursorScreenPos();
+  char         plot_id[24];
+  std::snprintf(plot_id, sizeof(plot_id), "curve_plot_%d", channel);
+  ImGui::InvisibleButton(plot_id, plot_sz);
+
+  ImDrawList*  dl = ImGui::GetWindowDrawList();
+  const ImVec2 p1(p0.x + plot_sz.x, p0.y + plot_sz.y);
+  dl->AddRectFilled(p0, p1, IM_COL32(18, 18, 18, 255));
+  dl->AddRect(p0, p1, IM_COL32(70, 70, 70, 255));
+  for (int g = 1; g < 4; ++g)
+  {
+    const float t = static_cast<float>(g) * 0.25f;
+    const float x = p0.x + t * plot_sz.x;
+    const float y = p0.y + t * plot_sz.y;
+    dl->AddLine(ImVec2(x, p0.y), ImVec2(x, p1.y), IM_COL32(40, 40, 40, 255));
+    dl->AddLine(ImVec2(p0.x, y), ImVec2(p1.x, y), IM_COL32(40, 40, 40, 255));
+  }
+
+  auto to_screen = [p0, plot_sz](float x, float y)
+  { return ImVec2(p0.x + x * plot_sz.x, p0.y + (1.0f - y) * plot_sz.y); };
+
+  auto from_screen = [p0, plot_sz](ImVec2 p)
+  { return ImVec2((p.x - p0.x) / plot_sz.x, 1.0f - (p.y - p0.y) / plot_sz.y); };
+
+  const ImU32 cols[hist::c_hist_channels] = {IM_COL32(255, 70, 70, 255), IM_COL32(70, 220, 70, 255),
+                                             IM_COL32(80, 150, 255, 255)};
+  const ImU32 col                         = cols[channel];
+
+  const float               hit_r   = 10.0f;
+  int                       hit_idx = -1;
+  float                     hit_d2  = hit_r * hit_r;
+  const ImVec2              mouse   = ImGui::GetIO().MousePos;
+  const hist::Curve_channel& ch     = curves.ch[channel];
+  for (int i = 0; i < static_cast<int>(ch.pts.size()); ++i)
+  {
+    const ImVec2 s  = to_screen(ch.pts[static_cast<std::size_t>(i)].x, ch.pts[static_cast<std::size_t>(i)].y);
+    const float  dx = mouse.x - s.x;
+    const float  dy = mouse.y - s.y;
+    const float  d2 = dx * dx + dy * dy;
+    if (d2 <= hit_d2)
+    {
+      hit_d2  = d2;
+      hit_idx = i;
+    }
+  }
+
+  if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && hit_idx >= 0)
+  {
+    if (curves.delete_point(channel, hit_idx))
+    {
+      drag_idx = -1;
+      dirty    = true;
+    }
+  }
+
+  if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+  {
+    if (hit_idx >= 0)
+      drag_idx = hit_idx;
+    else
+    {
+      const ImVec2 uv    = from_screen(mouse);
+      const int    added = curves.add_point(channel, uv.x, uv.y);
+      if (added >= 0)
+      {
+        drag_idx = added;
+        dirty    = true;
+      }
+    }
+  }
+
+  if (drag_idx >= 0 && ImGui::IsMouseDown(ImGuiMouseButton_Left) && ImGui::IsItemActive())
+  {
+    const ImVec2 uv = from_screen(mouse);
+    curves.move_point(channel, drag_idx, uv.x, uv.y);
+    dirty = true;
+  }
+
+  if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+    drag_idx = -1;
+
+  if (ch.pts.size() >= 2)
+  {
+    for (std::size_t i = 0; i + 1 < ch.pts.size(); ++i)
+    {
+      const ImVec2 a = to_screen(ch.pts[i].x, ch.pts[i].y);
+      const ImVec2 b = to_screen(ch.pts[i + 1].x, ch.pts[i + 1].y);
+      dl->AddLine(a, b, col, 2.5f);
+    }
+
+    for (const hist::Curve_point& pt : ch.pts)
+      dl->AddCircleFilled(to_screen(pt.x, pt.y), 5.0f, col);
+  }
+
+  return dirty;
 }
 
 bool pick_surface_(camera::Globe_camera& cam, globe::Globe_renderer& renderer, double x, double y, double vw, double vh,
@@ -1906,12 +2384,17 @@ void handle_request_adapter_(WGPURequestAdapterStatus status, WGPUAdapter adapte
 }
 
 void handle_request_device_(WGPURequestDeviceStatus status, WGPUDevice device, WGPUStringView message, void* userdata1,
-                            void* /*userdata2*/)
+                             void* /*userdata2*/)
 {
   if (status == WGPURequestDeviceStatus_Success)
     *static_cast<WGPUDevice*>(userdata1) = device;
   else
     std::printf("Request_device status=%#.8x message=%.*s\n", status, (int)message.length, message.data);
+}
+
+void handle_uncaptured_error_(WGPUDevice const*, WGPUErrorType type, WGPUStringView message, void*, void*)
+{
+  std::fprintf(stderr, "WebGPU error %#.8x: %.*s\n", (unsigned)type, (int)message.length, message.data);
 }
 
 // wgpu-native v24: WaitAny is unimplemented; drive async ops via ProcessEvents.
@@ -1933,11 +2416,13 @@ WGPUAdapter request_adapter_(WGPUInstance& instance)
 WGPUDevice request_device_(WGPUInstance& instance, WGPUAdapter& adapter)
 {
   WGPUDevice                    local_device = nullptr;
+  WGPUDeviceDescriptor          device_desc  = {};
+  device_desc.uncapturedErrorCallbackInfo.callback = handle_uncaptured_error_;
   WGPURequestDeviceCallbackInfo device_cb    = {};
   device_cb.mode                             = WGPUCallbackMode_AllowProcessEvents;
   device_cb.callback                         = handle_request_device_;
   device_cb.userdata1                        = &local_device;
-  wgpuAdapterRequestDevice(adapter, nullptr, device_cb);
+  wgpuAdapterRequestDevice(adapter, &device_desc, device_cb);
   while (!local_device)
     wgpuInstanceProcessEvents(instance);
   return local_device;
