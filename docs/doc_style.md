@@ -4,15 +4,17 @@ Use this guide when editing **user-facing Markdown** in `docs/`, the root `READM
 
 ## Canonical files (edit these)
 
-| File                 | Purpose                                                                                |
-| -------------------- | -------------------------------------------------------------------------------------- |
-| `README.md` (root)   | Project overview, build/run, scaffold                                                  |
-| `src/doc/`           | Developer module notes (stems match `src/`; overview `architecture.md` / **arch**)     |
-| `src/doc/plans/`     | Open technical plans (intent / gaps / next pass); not module reference                 |
-| `docs/code_style.md` | C++ style (in `src/` / `tests/`)                                                       |
-| `docs/doc_style.md`  | This file — Markdown / user docs style                                                 |
-| `agents/README.md`   | Agent / contributor index                                                              |
-| `CHANGELOG.md` (root)| Release notes ([Keep a Changelog](https://keepachangelog.com/)) when present           |
+| File                   | Purpose                                                                                |
+| ---------------------- | -------------------------------------------------------------------------------------- |
+| `README.md` (root)     | Project overview, build/run, scaffold                                                  |
+| `src/doc/`             | Developer module notes (stems match `src/`; overview `architecture.md` / **arch**)     |
+| `src/doc/plans/`       | Open technical plans (intent / gaps / next pass); not module reference                 |
+| `docs/tutorials/`      | Human guided-rebuild lessons (stubs -> full); see [tutorials/README.md](tutorials/README.md) |
+| `docs/code_style.md`   | C++ style (in `src/` / `tests/`)                                                       |
+| `docs/doc_style.md`    | This file — Markdown / user docs style                                                 |
+| `agents/README.md`     | Agent / contributor index                                                              |
+| `agents/reproduce/`    | Agent phased rebuild playbook (behavior match); not day-to-day edits                   |
+| `CHANGELOG.md` (root)  | Release notes ([Keep a Changelog](https://keepachangelog.com/)) when present           |
 
 ## Writing conventions
 
@@ -35,5 +37,6 @@ Follow [agents/conventions/user-docs-sync.md](../agents/conventions/user-docs-sy
 ## Related
 
 - **[src/doc/architecture.md](../src/doc/architecture.md)** — Developer overview (`arch`); sibling pages named after `src/` stems.
+- **[tutorials/README.md](tutorials/README.md)** — Human rebuild lessons (parallel to `agents/reproduce/`).
 - **[code_style.md](code_style.md)** — C++ style.
 - **[../agents/conventions/user-docs-sync.md](../agents/conventions/user-docs-sync.md)** — Checklist for which docs to update when features change.
