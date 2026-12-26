@@ -197,6 +197,7 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Emscripten")
     "--preload-file=${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf@/DroidSans.ttf"
     "--preload-file=${CMAKE_SOURCE_DIR}/data/basemaps.json@/basemaps.json"
     "--preload-file=${CMAKE_SOURCE_DIR}/data/starmap@/starmap"
+    "--preload-file=${CMAKE_SOURCE_DIR}/data/osm_buildings@/osm_buildings"
     "--shell-file" "${CMAKE_SOURCE_DIR}/web/shell.html"
   )
 
@@ -267,7 +268,7 @@ else()
       "-framework Cocoa" "-framework IOKit" "-framework CoreVideo" "-framework QuartzCore" "-framework Metal")
   endif()
 
-  # Stage DroidSans and the basemap catalog next to the executable.
+  # Stage DroidSans, basemap catalog, starmap, and OSM buildings next to the executable.
   add_custom_command(
     TARGET ${PROJECT_NAME} POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_if_different
@@ -279,7 +280,10 @@ else()
     COMMAND ${CMAKE_COMMAND} -E copy_directory
       ${CMAKE_SOURCE_DIR}/data/starmap
       $<TARGET_FILE_DIR:${PROJECT_NAME}>/starmap
-    COMMENT "Copying DroidSans.ttf, basemaps.json, and starmap cube faces for native run")
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+      ${CMAKE_SOURCE_DIR}/data/osm_buildings
+      $<TARGET_FILE_DIR:${PROJECT_NAME}>/osm_buildings
+    COMMENT "Copying DroidSans.ttf, basemaps.json, starmap, and osm_buildings for native run")
 
   if(MSVC_VERSION AND NOT CMAKE_TOOLCHAIN_FILE)
     set(_runtime_dlls
@@ -287,6 +291,7 @@ else()
     set(_font_file ${CMAKE_SOURCE_DIR}/third_party/imgui/fonts/DroidSans.ttf)
     set(_basemaps_file ${CMAKE_SOURCE_DIR}/data/basemaps.json)
     set(_starmap_dir ${CMAKE_SOURCE_DIR}/data/starmap)
+    set(_osm_buildings_dir ${CMAKE_SOURCE_DIR}/data/osm_buildings)
     foreach(_dll ${_runtime_dlls})
       foreach(_cfg Release RelWithDebInfo MinSizeRel Debug)
         if(EXISTS "${_dll}")
@@ -303,6 +308,9 @@ else()
       endif()
       if(EXISTS "${_starmap_dir}")
         file(COPY "${_starmap_dir}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/${_cfg}")
+      endif()
+      if(EXISTS "${_osm_buildings_dir}")
+        file(COPY "${_osm_buildings_dir}" DESTINATION "${CMAKE_CURRENT_BINARY_DIR}/${_cfg}")
       endif()
     endforeach()
   endif()

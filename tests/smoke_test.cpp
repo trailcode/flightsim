@@ -22,6 +22,7 @@
 #include "prefs_ui.h"
 #include "prefs_session.h"
 #include "hist_viewport.h"
+#include "buildings_osm.h"
 
 #include <atomic>
 #include <chrono>
@@ -1703,4 +1704,62 @@ TEST(SessionPrefs, RoundTripAndClamp)
 
   ui::Session_prefs bad;
   EXPECT_FALSE(ui::session_prefs_from_text("not-prefs\n", bad, err));
+}
+
+TEST(OsmBuildings, LoadBundledMeshes)
+{
+  const std::filesystem::path meshes = std::filesystem::path(EMGUI_DATA_DIR) / "osm_buildings" / "meshes.bin";
+  ASSERT_TRUE(std::filesystem::is_regular_file(meshes)) << meshes;
+
+  globe::Osm_buildings buildings;
+  std::string          err;
+  ASSERT_TRUE(buildings.load(meshes.string(), err)) << err;
+  ASSERT_GE(buildings.landmarks().size(), 10u);
+
+  bool saw_burj = false;
+  for (const globe::Osm_landmark& lm : buildings.landmarks())
+  {
+    EXPECT_FALSE(lm.id.empty());
+    EXPECT_FALSE(lm.name.empty());
+    EXPECT_FALSE(lm.osm.empty());
+    EXPECT_GT(lm.view_alt_m, 10.0f);
+    EXPECT_GT(lm.vertex_count, 0u);
+    EXPECT_GT(lm.index_count, 0u);
+    EXPECT_EQ(lm.index_count % 3u, 0u);
+    if (lm.id == "burj_khalifa")
+    {
+      saw_burj = true;
+      EXPECT_NEAR(lm.lat_deg, 25.1972, 0.01);
+      EXPECT_NEAR(lm.lon_deg, 55.2744, 0.01);
+    }
+  }
+  EXPECT_TRUE(saw_burj);
+
+  const globe::Osm_landmark& burj = [&]() -> const globe::Osm_landmark& {
+    for (const globe::Osm_landmark& lm : buildings.landmarks())
+      if (lm.id == "burj_khalifa")
+        return lm;
+    return buildings.landmarks().front();
+  }();
+
+  glm::dvec3 eye, target, up;
+  globe::Osm_buildings::fly_to_pose(burj, eye, target, up);
+  EXPECT_NEAR(glm::length(target), 0.0, 1e-9);
+  EXPECT_NEAR(glm::length(eye), geo::c_earth_radius + static_cast<double>(burj.view_alt_m), 1.0);
+  EXPECT_GT(glm::length(up), 0.5);
+}
+
+TEST(OsmBuildings, RejectBadMagic)
+{
+  const std::filesystem::path tmp =
+      std::filesystem::temp_directory_path() / "flightsim_osm_buildings_bad.bin";
+  {
+    std::ofstream out(tmp, std::ios::binary);
+    out.write("XXXX", 4);
+  }
+  globe::Osm_buildings buildings;
+  std::string          err;
+  EXPECT_FALSE(buildings.load(tmp.string(), err));
+  EXPECT_FALSE(err.empty());
+  std::filesystem::remove(tmp);
 }

@@ -1,6 +1,9 @@
 build/
 build-*/
 build-em/
+data/osm_buildings/_cache/
+scripts/__pycache__/
+**/__pycache__/
 cmake-build-*/
 out/
 _ref/
