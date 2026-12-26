@@ -40,12 +40,13 @@ On native exit the app writes the GLFW window position, size, and maximized flag
 
 - **flightsim**: **Camera mode** (Orbit / FPV), basemap, LoD, lighting, sky, atmosphere, and debug. **Draw axes** shows camera-to-Earth (orange) and Earth north-south (blue). **Wireframe tiles** draws each mesh as a grid.
 - **clouds**: enable the shell, base/top, coverage, density, steps, wind, and scale. **View** shows or hides it.
+- **osm buildings** (experimental): toggle curated OpenStreetMap Simple 3D Buildings on the globe and **Fly to** each landmark (Burj Khalifa, Empire State, Sagrada Familia, and others). Bundled under `data/osm_buildings/` (regen via `scripts/fetch_osm_buildings.py`). Map data (c) OpenStreetMap contributors (ODbL).
 - **camera**: pose, near/far, keyboard / gamepad, and a camera **path**. **Record** samples eye/target/up on an adjustable interval (default 0.2 s). **Save** / **Load** a path file (`%LOCALAPPDATA%\flightsim\camera_path.txt` on native; download / file picker on WASM). **Replay** interpolates between samples and logs every requested tile URL to `camera_path_tiles.txt` (same folder). **Load tiles** downloads any missing bodies into the disk cache.
 - **Stats**: FPS, zoom, and tile/GPU counts.
 - **histogram**: RGB plot of the 3D viewport (ImGui pixels excluded). **Log** uses a log scale. **Pretty** draws filled curves in the pane. **Viewport** draws that plot on the 3D view (bottom band). **Smooth** is a Gaussian radius. **Fit** sets each channel's black/white points from the occupied histogram range (min/max; repeat Fit does not compound). **View** shows or hides the pane.
 - **UI**: window **Alpha**, **Window fill**, **Rounding**, and **Frame pad**. Histogram Pretty / Alpha / Smooth persist with these. **View** shows or hides it.
 - **curve R**, **curve G**, **curve B**: one pane per channel for display stretch. Each starts as a linear line; add, drag, or right-click-delete breakpoints; **Reset** restores that channel. The LUT stretches both the globe and the histogram.
-- **View** shows or hides **flightsim**, **camera**, **Stats**, **cache**, **histogram**, **UI**, **curve R**, **curve G**, **curve B**, and **clouds**.
+- **View** shows or hides **flightsim**, **camera**, **Stats**, **cache**, **histogram**, **UI**, **curve R**, **curve G**, **curve B**, **clouds**, and **osm buildings**.
 
 Camera navigation is **Orbit** (surface-pick arcball, tilt/spin, cursor-anchored zoom) or **FPV** (mouse look + WASD). Choose **Camera mode** in the **flightsim** pane (see [Controls](#controls)). Native builds also read a USB Xbox / GLFW-mapped gamepad.
 
@@ -217,9 +218,9 @@ Google Test is native-only (not built for Emscripten).
 ```
 agents/           AI/contributor conventions (style, docs, GitHub drafts)
 cmake/modules/    FindGLFW3 (native)
-data/             Runtime config (basemaps.json), NASA star cubemap (starmap/), staged/preloaded alongside the app
+data/             Runtime config (basemaps.json), NASA star cubemap (starmap/), OSM buildings (osm_buildings/), staged/preloaded alongside the app
 docs/             C++ and Markdown style guides
-scripts/          format-src.*; check-nonascii-src.*
+scripts/          format-src.*; check-nonascii-src.*; fetch_osm_buildings.py
 src/              Flat C++ sources (globe, tiles, camera, geo) + src/doc/ module notes
 src/doc/          Developer module notes (named after src stems; overview `architecture.md` / `arch`)
 src/doc/plans/    Open technical plans (next-pass design; see that folder's README)

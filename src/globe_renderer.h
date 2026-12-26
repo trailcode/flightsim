@@ -4,6 +4,7 @@
 #include "web_mercator.h"
 #include "tile_cache.h"
 #include "mesh_terrain.h"
+#include "buildings_osm.h"
 
 #include <webgpu/webgpu.h>
 
@@ -145,6 +146,10 @@ class Globe_renderer
   // Depth buffer format: sampleable so the cloud pass can occlude against terrain.
   static WGPUTextureFormat depth_attachment_format();
   void                     set_debug_wireframe(bool enabled) { m_debug_wireframe = enabled; }
+  void                     set_osm_buildings_enabled(bool enabled) { m_osm_buildings.set_enabled(enabled); }
+  bool                     osm_buildings_enabled() const { return m_osm_buildings.enabled(); }
+  bool                     osm_buildings_loaded() const { return m_osm_buildings.loaded(); }
+  const std::vector<Osm_landmark>& osm_landmarks() const { return m_osm_buildings.landmarks(); }
   void                     set_max_concurrent_downloads(unsigned n) { m_http.set_max_concurrent_downloads(n); }
   void                     set_max_gpu_uploads_per_frame(int n);
   int                      max_gpu_uploads_per_frame() const { return m_max_gpu_uploads_per_frame; }
@@ -406,5 +411,7 @@ class Globe_renderer
   std::deque<Cpu_stitch>                              m_pending_stitches;
   std::unordered_set<geo::Tile_id, geo::Tile_id_hash> m_obb_elev_pins;
   std::vector<geo::Tile_id>                           m_obb_atlas_ids;
+
+  Osm_buildings m_osm_buildings;
 };
 } // namespace globe

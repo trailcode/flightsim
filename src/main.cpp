@@ -398,7 +398,8 @@ int main(int argc, char** argv)
   bool   show_curve[hist::c_hist_channels]     = {true, true, true};
   int    curves_drag_idx[hist::c_hist_channels] = {-1, -1, -1};
   hist::Rgb_curves rgb_curves;
-  bool   show_clouds      = true;
+  bool   show_clouds         = true;
+  bool   show_osm_buildings  = true;
   bool   hide_ram         = true;
   bool   arrow_keys_pan   = true;
   float  keyboard_speed   = 0.65f;
@@ -568,6 +569,7 @@ int main(int argc, char** argv)
         ImGui::MenuItem("curve G", nullptr, &show_curve[1]);
         ImGui::MenuItem("curve B", nullptr, &show_curve[2]);
         ImGui::MenuItem("clouds", nullptr, &show_clouds);
+        ImGui::MenuItem("osm buildings", nullptr, &show_osm_buildings);
         ImGui::Separator();
         ImGui::MenuItem("ImGui Demo", nullptr, &show_demo);
         ImGui::EndMenu();
@@ -1149,6 +1151,46 @@ int main(int argc, char** argv)
                              "servers may 403-block this basemap here. Try another basemap in a browser.");
 #endif
       }
+      ImGui::End();
+    }
+
+    if (show_osm_buildings)
+    {
+      ImGui::SetNextWindowSize(ImVec2(360, 420), ImGuiCond_FirstUseEver);
+      ImGui::Begin("osm buildings", &show_osm_buildings);
+
+      if (!renderer.osm_buildings_loaded())
+        ImGui::TextWrapped("OSM building pack not loaded (data/osm_buildings/meshes.bin missing).");
+      else
+      {
+        bool osm_on = renderer.osm_buildings_enabled();
+        if (ImGui::Checkbox("Show OSM buildings", &osm_on))
+          renderer.set_osm_buildings_enabled(osm_on);
+        if (ImGui::IsItemHovered())
+          ImGui::SetTooltip(
+              "Experimental: curated OpenStreetMap Simple 3D Buildings footprints extruded on the globe.");
+
+        ImGui::Separator();
+        ImGui::Text("Fly to landmark");
+        const auto& landmarks = renderer.osm_landmarks();
+        for (const globe::Osm_landmark& lm : landmarks)
+        {
+          if (ImGui::Button(lm.name.c_str(), ImVec2(-1, 0)))
+          {
+            glm::dvec3 eye, target, up;
+            globe::Osm_buildings::fly_to_pose(lm, eye, target, up);
+            camera.set_pose(eye, target, up);
+            if (!renderer.osm_buildings_enabled())
+              renderer.set_osm_buildings_enabled(true);
+          }
+          if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("%s (%s)\nlat %.4f lon %.4f", lm.osm.c_str(), lm.id.c_str(), lm.lat_deg, lm.lon_deg);
+        }
+
+        ImGui::Separator();
+        ImGui::TextWrapped("Map data (c) OpenStreetMap contributors, ODbL. https://www.openstreetmap.org/copyright");
+      }
+
       ImGui::End();
     }
 

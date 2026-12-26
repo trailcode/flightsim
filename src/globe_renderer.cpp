@@ -14,12 +14,14 @@
 #include <cmath>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <memory>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -1188,6 +1190,29 @@ void collect_ready_descendants_(const std::unordered_set<geo::Tile_id, geo::Tile
       covered_selected.insert(id);
   }
 }
+
+std::filesystem::path find_osm_buildings_meshes_()
+{
+  std::vector<std::filesystem::path> candidates;
+#ifdef __EMSCRIPTEN__
+  candidates.emplace_back("/osm_buildings/meshes.bin");
+#else
+  candidates.emplace_back(std::filesystem::path("osm_buildings") / "meshes.bin");
+  candidates.emplace_back(std::filesystem::path("data") / "osm_buildings" / "meshes.bin");
+#ifdef EMGUI_DATA_DIR
+  candidates.emplace_back(std::filesystem::path(EMGUI_DATA_DIR) / "osm_buildings" / "meshes.bin");
+#endif
+  candidates.emplace_back(std::filesystem::path("..") / "data" / "osm_buildings" / "meshes.bin");
+  candidates.emplace_back(std::filesystem::path("..") / ".." / "data" / "osm_buildings" / "meshes.bin");
+#endif
+  for (const std::filesystem::path& p : candidates)
+  {
+    std::error_code ec;
+    if (std::filesystem::is_regular_file(p, ec))
+      return p;
+  }
+  return {};
+}
 } // namespace
 
 std::vector<geo::Tile_id> gpu_draw_ids(const std::vector<geo::Tile_id>&                           selected,
@@ -1292,7 +1317,25 @@ bool Globe_renderer::init(WGPUDevice device, WGPUTextureFormat surface_format, s
 
   m_placeholder_tex  = create_placeholder_texture_();
   m_placeholder_view = wgpuTextureCreateView(m_placeholder_tex, nullptr);
-  return m_placeholder_tex && m_placeholder_view;
+  if (!m_placeholder_tex || !m_placeholder_view)
+    return false;
+
+  const std::filesystem::path meshes = find_osm_buildings_meshes_();
+  if (!meshes.empty())
+  {
+    std::string osm_err;
+    if (!m_osm_buildings.load(meshes.string(), osm_err))
+      std::fprintf(stderr, "OSM buildings load failed: %s\n", osm_err.c_str());
+    else if (!m_osm_buildings.gpu_init(m_device, m_queue, m_surface_format, osm_err))
+      std::fprintf(stderr, "OSM buildings GPU init failed: %s\n", osm_err.c_str());
+    else
+      std::fprintf(stderr, "Loaded OSM buildings: %s (%zu landmarks)\n", meshes.string().c_str(),
+                   m_osm_buildings.landmarks().size());
+  }
+  else
+    std::fprintf(stderr, "OSM buildings meshes.bin not found (experimental feature inactive)\n");
+
+  return true;
 }
 
 void Globe_renderer::clear_tiles()
@@ -1903,6 +1946,8 @@ void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera
   }
   m_stats.tiles_drawn = drawn;
 
+  m_osm_buildings.draw(pass, cam, aspect, m_near, m_far, m_sun_offset_deg);
+
   draw_atmosphere_(pass, view, proj, eye, sun);
 
   if (m_debug_draw_obbs)
@@ -1916,6 +1961,8 @@ void Globe_renderer::draw(WGPURenderPassEncoder pass, const camera::Globe_camera
 
 void Globe_renderer::shutdown()
 {
+  m_osm_buildings.gpu_shutdown();
+
   for (auto& kv : m_gpu_tiles)
     release_gpu_tile_(kv.second);
   m_gpu_tiles.clear();
