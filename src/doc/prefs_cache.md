@@ -17,7 +17,7 @@ Maintainers: update this file when keys, defaults, or storage paths change (see 
 
 **Clear hits**, **Clear tiles**, and **Clear cache** are actions, not saved.
 
-Native file: `%LOCALAPPDATA%\flightsim\cache_prefs.txt` (temp fallback). WASM: `localStorage` key `flightsim-cache-prefs`. Header `flightsim-cache-prefs 1`. Missing file uses defaults. `main` writes on checkbox/slider commit and on native shutdown.
+Native file: `%LOCALAPPDATA%\globe\cache_prefs.txt` (temp fallback). WASM: `localStorage` key `globe-cache-prefs`. Header `globe-cache-prefs 1`. Missing file uses defaults. `main` writes on checkbox/slider commit and on native shutdown.
 
 ## Related
 

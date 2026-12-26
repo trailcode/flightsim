@@ -5,7 +5,7 @@
 ## Prompt
 
 ```text
-You are rebuilding flightsim (behavior match). This chat is PHASE 09 only.
+You are rebuilding globe (behavior match). This chat is PHASE 09 only.
 
 Read first:
 - agents/reproduce/09-sky-atmosphere-lighting.md
@@ -17,7 +17,7 @@ Goal:
 - Sun offset 0-360; smooth terrain normals
 - Skybox from data/starmap/ (default on); fade ~80-100 km — stage/preload for WASM
 - Atmosphere ~100 km shell (sky inside / limb from orbit)
-- flightsim pane knobs; attribution as appropriate
+- globe pane knobs; attribution as appropriate
 - Verify both targets
 
 Out of scope: cloud shell (phase 10), histogram.
@@ -42,7 +42,7 @@ Stop when native AND WASM Verify pass. Do not git commit/push.
 
 ```powershell
 cmake --build build --config Release
-.\build\Release\flightsim.exe
+.\build\Release\globe.exe
 ```
 
 - [ ] Sun offset; atmosphere limb; skybox fade; toggles safe

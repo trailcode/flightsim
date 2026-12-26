@@ -73,7 +73,7 @@ struct Tile_store_stats
 class Tile_store
 {
  public:
-  // Empty path: native %LOCALAPPDATA%/flightsim/tiles.sqlite (or temp fallback).
+  // Empty path: native %LOCALAPPDATA%/globe/tiles.sqlite (or temp fallback).
   // ":memory:" is an in-process SQLite DB for tests. WASM ignores the path.
   explicit Tile_store(std::string path = {});
   ~Tile_store();

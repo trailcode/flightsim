@@ -13,7 +13,7 @@ Lighting and atmosphere sell the “from space / near surface” feel once terra
 - Sun offset (0-360) relative to camera longitude; smooth terrain normals
 - Skybox from `data/starmap/` (default on); fade ~80-100 km
 - Atmosphere shell (~100 km): in-atmosphere sky + orbital limb
-- flightsim pane toggles/knobs
+- globe pane toggles/knobs
 - Attribution (NASA/GSFC SVS, Gaia) as appropriate
 
 ## Concepts

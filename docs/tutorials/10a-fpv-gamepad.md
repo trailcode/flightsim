@@ -10,7 +10,7 @@ Orbit is for inspecting the globe; FPV is the flight-sim navigation mode. Gamepa
 
 ## You will build
 
-- Orbit / FPV mode toggle (flightsim pane)
+- Orbit / FPV mode toggle (globe pane)
 - FPV: click-to-capture look; WASD fly (Shift = 4x); Ctrl+mouse X radial roll
 - Native gamepad: L-stick pan/fly, LT speed, R-stick look or tilt/spin, RT zoom (Orbit), LB modifiers
 - Unit tests if you mirror oracle `Camera.Fpv*` / tilt-shift cases

@@ -5,7 +5,7 @@
 ## Prompt
 
 ```text
-You are rebuilding flightsim (behavior match). This chat is PHASE 06 only.
+You are rebuilding globe (behavior match). This chat is PHASE 06 only.
 
 Read first:
 - agents/reproduce/06-tile-select-lod.md
@@ -42,8 +42,8 @@ Stop when native AND WASM Verify pass. Do not git commit/push.
 
 ```powershell
 cmake --build build --config Release
-.\build\Release\flightsim_tests.exe --gtest_filter=Globe.*
-.\build\Release\flightsim.exe
+.\build\Release\globe_tests.exe --gtest_filter=Globe.*
+.\build\Release\globe.exe
 ```
 
 - [ ] Zoom refines; pan has no permanent holes; tilted close-up still multi-tile; LoD multiplier works

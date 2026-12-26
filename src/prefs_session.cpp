@@ -20,8 +20,8 @@
 #endif
 
 #if defined(__EMSCRIPTEN__)
-EM_JS(char*, flightsim_session_prefs_ls_get, (), {
-  var s = localStorage.getItem("flightsim-session-prefs");
+EM_JS(char*, globe_session_prefs_ls_get, (), {
+  var s = localStorage.getItem("globe-session-prefs");
   if (!s)
     s = "";
   var n = lengthBytesUTF8(s) + 1;
@@ -30,8 +30,8 @@ EM_JS(char*, flightsim_session_prefs_ls_get, (), {
   return p;
 });
 
-EM_JS(void, flightsim_session_prefs_ls_set, (const char* text),
-      { localStorage.setItem("flightsim-session-prefs", UTF8ToString(text)); });
+EM_JS(void, globe_session_prefs_ls_set, (const char* text),
+      { localStorage.setItem("globe-session-prefs", UTF8ToString(text)); });
 #endif
 
 namespace ui
@@ -44,9 +44,9 @@ std::filesystem::path session_dir_()
   wchar_t     appdata[MAX_PATH]{};
   const DWORD n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
   if (n == 0 || n >= MAX_PATH)
-    return std::filesystem::temp_directory_path() / "flightsim";
+    return std::filesystem::temp_directory_path() / "globe";
   else
-    return std::filesystem::path(appdata) / "flightsim";
+    return std::filesystem::path(appdata) / "globe";
 }
 #endif
 
@@ -75,7 +75,7 @@ bool session_prefs_to_text(const Session_prefs& p, std::string& out)
   Session_prefs c = p;
   clamp_session_prefs(c);
   std::ostringstream os;
-  os << "flightsim-session-prefs 1\n";
+  os << "globe-session-prefs 1\n";
   os << "window_x " << c.window_x << "\n";
   os << "window_y " << c.window_y << "\n";
   os << "window_w " << c.window_w << "\n";
@@ -99,9 +99,9 @@ bool session_prefs_from_text(const std::string& text, Session_prefs& p, std::str
   }
 
   int ver = 0;
-  if (std::sscanf(line.c_str(), "flightsim-session-prefs %d", &ver) != 1 || ver != 1)
+  if (std::sscanf(line.c_str(), "globe-session-prefs %d", &ver) != 1 || ver != 1)
   {
-    error = "not flightsim session prefs (v1)";
+    error = "not globe session prefs (v1)";
     return false;
   }
 
@@ -166,7 +166,7 @@ bool session_prefs_from_text(const std::string& text, Session_prefs& p, std::str
 std::string session_prefs_default_path()
 {
 #if defined(__EMSCRIPTEN__)
-  return "localStorage:flightsim-session-prefs";
+  return "localStorage:globe-session-prefs";
 #else
   return (session_dir_() / "session_prefs.txt").string();
 #endif
@@ -175,7 +175,7 @@ std::string session_prefs_default_path()
 std::string session_prefs_imgui_path()
 {
 #if defined(__EMSCRIPTEN__)
-  return "localStorage:flightsim-imgui-ini";
+  return "localStorage:globe-imgui-ini";
 #else
   return (session_dir_() / "imgui.ini").string();
 #endif
@@ -187,7 +187,7 @@ bool session_prefs_save(const Session_prefs& p, std::string& error)
   session_prefs_to_text(p, text);
 
 #if defined(__EMSCRIPTEN__)
-  flightsim_session_prefs_ls_set(text.c_str());
+  globe_session_prefs_ls_set(text.c_str());
   error.clear();
   return true;
 #else
@@ -209,7 +209,7 @@ bool session_prefs_save(const Session_prefs& p, std::string& error)
 bool session_prefs_load(Session_prefs& p, std::string& error)
 {
 #if defined(__EMSCRIPTEN__)
-  char* raw = flightsim_session_prefs_ls_get();
+  char* raw = globe_session_prefs_ls_get();
   if (raw == nullptr)
   {
     error = "no session prefs";

@@ -15,7 +15,7 @@ FPV camera mode and Xbox gamepad navigation
 
 ## Body (GitHub)
 
-Filed: https://github.com/trailcode/flightsim/issues/23
+Filed: https://github.com/trailcode/globe/issues/23
 
 ### Summary
 
@@ -43,12 +43,12 @@ Add an **FPV** camera mode next to Orbit, native Xbox/GLFW gamepad steering, Shi
 
 ### Acceptance criteria
 
-- [x] **Camera mode** Orbit (default) and FPV in the **flightsim** pane.
+- [x] **Camera mode** Orbit (default) and FPV in the **globe** pane.
 - [x] FPV: click empty view to look, Esc releases, WASD fly, Shift 4x, Ctrl+mouse X rolls about camera-to-Earth.
 - [x] Orbit: WASD pans like arrows; Shift+RMB rolls about camera-to-pick; R-stick matches RMB tilt; LB+R-stick is the pad Shift+RMB; RT analog zoom in.
 - [x] Native pad polling; WASM does not steer from a gamepad.
 - [x] User-facing docs match controls.
-- [x] Native Release compile of `flightsim` / tests (`Camera.TiltShiftRotatesAboutEyeToPick`).
+- [x] Native Release compile of `globe` / tests (`Camera.TiltShiftRotatesAboutEyeToPick`).
 
 ### Files touched
 
@@ -61,12 +61,12 @@ Add an **FPV** camera mode next to Orbit, native Xbox/GLFW gamepad steering, Shi
 
 ### Related
 
-- PR: https://github.com/trailcode/flightsim/pull/24
+- PR: https://github.com/trailcode/globe/pull/24
 - Branch: `Trailcode/camera-nav`
 
 ### Test plan
 
-- [ ] Close a running `flightsim.exe` and rebuild Release so the linker can replace the binary.
+- [ ] Close a running `globe.exe` and rebuild Release so the linker can replace the binary.
 - [ ] Orbit: LMB/RMB/scroll unchanged; WASD pan; Shift+RMB camera-to-pick; yellow pivot while RMB/MMB/R-stick tilt.
 - [ ] FPV: click-capture look, Esc, WASD, Shift, Ctrl+mouse roll.
 - [ ] Xbox pad: L-stick pan/fly, LT boost, R-stick tilt/look, LB modifier, RT zoom in; **camera** pane `Pad:` shows `LB` / `RT` while held.

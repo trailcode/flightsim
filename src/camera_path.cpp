@@ -190,7 +190,7 @@ bool Camera_path::to_text(std::string& out) const
 {
   std::ostringstream os;
   os.precision(17);
-  os << "flightsim-camera-path 1\n";
+  os << "globe-camera-path 1\n";
   os << "interval " << m_interval_s << "\n";
   for (const Path_sample& s : m_samples)
   {
@@ -212,9 +212,9 @@ bool Camera_path::from_text(const std::string& text, std::string& error)
   }
 
   int ver = 0;
-  if (std::sscanf(line.c_str(), "flightsim-camera-path %d", &ver) != 1 || ver != 1)
+  if (std::sscanf(line.c_str(), "globe-camera-path %d", &ver) != 1 || ver != 1)
   {
-    error = "not a flightsim camera path (v1)";
+    error = "not a globe camera path (v1)";
     return false;
   }
 
@@ -259,9 +259,9 @@ std::string Camera_path::default_file_path() const
   const DWORD           n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
   std::filesystem::path dir;
   if (n == 0 || n >= MAX_PATH)
-    dir = std::filesystem::temp_directory_path() / "flightsim";
+    dir = std::filesystem::temp_directory_path() / "globe";
   else
-    dir = std::filesystem::path(appdata) / "flightsim";
+    dir = std::filesystem::path(appdata) / "globe";
   return (dir / "camera_path.txt").string();
 #endif
 }

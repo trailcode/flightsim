@@ -35,21 +35,21 @@ Fix missing tiles and triangles at mid-orbit zoom
 
 ## Related
 
-- Issue: https://github.com/trailcode/flightsim/issues/20
-- PR: https://github.com/trailcode/flightsim/pull/21
+- Issue: https://github.com/trailcode/globe/issues/20
+- PR: https://github.com/trailcode/globe/pull/21
 - Branch: `Trailcode/fixes`
 
 ## Test Plan
 
-- [x] Native Release `flightsim_tests` (60 passed), including `Globe.SelectTilesTiltedOrbitHasNoSiblingHoles`.
-- [ ] Rebuild `flightsim` (close the running exe first) and check ~715 km / 43 deg tilt: solid coverage, near not 0.05 m.
+- [x] Native Release `globe_tests` (60 passed), including `Globe.SelectTilesTiltedOrbitHasNoSiblingHoles`.
+- [ ] Rebuild `globe` (close the running exe first) and check ~715 km / 43 deg tilt: solid coverage, near not 0.05 m.
 - [ ] **Clear tiles** vs **Clear cache** as documented in README.
 - [x] Docs review ([user-docs-sync.md](../../conventions/user-docs-sync.md)).
 
 ## Notes
 
 - Drafts were added after the branch was pushed; commit them on `Trailcode/fixes` if they should land in the PR.
-- `flightsim.exe` may be locked while the app is running.
+- `globe.exe` may be locked while the app is running.
 
 ## Post-merge (checklist for the author)
 

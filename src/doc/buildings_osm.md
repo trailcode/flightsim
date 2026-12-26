@@ -6,7 +6,7 @@ Experimental curated OpenStreetMap Simple 3D Buildings on the ECEF globe. API: [
 
 | Path | Role |
 | ---- | ---- |
-| [`data/osm_buildings/meshes.bin`](../../data/osm_buildings/meshes.bin) | Little-endian `FSBM` v1 pack (landmarks + ENU meshes) |
+| [`data/osm_buildings/meshes.bin`](../../data/osm_buildings/meshes.bin) | Little-endian `GLBM` v1 pack (landmarks + ENU meshes) |
 | [`data/osm_buildings/catalog.json`](../../data/osm_buildings/catalog.json) | Human-readable landmark list (regen metadata) |
 | [`data/osm_buildings/README.md`](../../data/osm_buildings/README.md) | Attribution + regenerate steps |
 | [`scripts/fetch_osm_buildings.py`](../../scripts/fetch_osm_buildings.py) | OSM map.json fetch + extrude + bake |

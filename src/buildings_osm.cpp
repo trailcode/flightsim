@@ -13,7 +13,7 @@ namespace globe
 {
 namespace
 {
-constexpr char          c_magic[4]       = {'F', 'S', 'B', 'M'};
+constexpr char          c_magic[4]       = {'G', 'L', 'B', 'M'};
 constexpr std::uint16_t c_version        = 1;
 constexpr double        c_draw_horizon_m = 250000.0;
 

@@ -6,7 +6,7 @@ Know what you are building, how these tutorials relate to the agent playbook, an
 
 ## Why
 
-flightsim is an ECEF globe viewer: stream map tiles onto a sphere, optionally drape elevation, navigate with Orbit/FPV, and layer sky/atmosphere/clouds. Rebuilding it in order teaches the streaming pipeline without drowning in the full tree at once.
+globe is an ECEF globe viewer: stream map tiles onto a sphere, optionally drape elevation, navigate with Orbit/FPV, and layer sky/atmosphere/clouds. Rebuilding it in order teaches the streaming pipeline without drowning in the full tree at once.
 
 ## You will learn
 

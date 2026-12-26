@@ -1,4 +1,4 @@
-# flightsim
+# globe
 
 ECEF globe viewer (Google Earth-like foundation for a flight simulator): **CMake**, **Dear ImGui**, **WebGPU**, **GLM**. Native Windows is the primary target.
 
@@ -22,33 +22,33 @@ Streams ArcGIS **World Imagery** onto a spherical Earth (WGS84 mean radius) with
 
 ## Cache
 
-The ImGui **cache** pane uses a property table for RAM working set (entries / ready / loading / failed / MB), **Rasters** and **Elevation** hit-miss counts this frame, and disk-cache size. Settings persist in `%LOCALAPPDATA%\flightsim\cache_prefs.txt` on native and browser `localStorage` on WASM.
+The ImGui **cache** pane uses a property table for RAM working set (entries / ready / loading / failed / MB), **Rasters** and **Elevation** hit-miss counts this frame, and disk-cache size. Settings persist in `%LOCALAPPDATA%\globe\cache_prefs.txt` on native and browser `localStorage` on WASM.
 
 - **Total** (on by default) accumulates RAM and disk hit/miss from the moment it is checked.
 - **Clear hits** zeros the frame and Total counters without changing **Total**.
 - **Hide RAM** (on by default) hides the RAM working-set and RAM hit/miss rows.
-- **Disk cache** (on by default) reads and writes persistent tile bodies (native SQLite under `%LOCALAPPDATA%\flightsim`; WASM Cache Storage). When off, tiles come from RAM or the network only and existing disk files are kept.
+- **Disk cache** (on by default) reads and writes persistent tile bodies (native SQLite under `%LOCALAPPDATA%\globe`; WASM Cache Storage). When off, tiles come from RAM or the network only and existing disk files are kept.
 - Native **Disk cache size** (GB double, default 2, range 0.05–64) is the SQLite LRU cap. WASM uses the browser origin quota.
 - Tile downloads run concurrently (native thread pool / WASM Web Workers). **Worker threads** (default 8, range 1–32) sets the pool size.
 - **GPU uploads / frame** (default 16, range 1–64) caps how many new or upgraded tile meshes/textures are created on the GPU each frame.
 - **Clear tiles** drops GPU meshes/textures and the RAM tile cache; bodies still on disk reload from there (or the network if **Disk cache** is off).
 - **Clear cache** does the same and also deletes the persistent store (native SQLite file contents / WASM Cache Storage), so tiles refetch from the network.
 
-On native exit the app writes the GLFW window position, size, and maximized flag plus the camera eye/target/up to `%LOCALAPPDATA%\flightsim\session_prefs.txt` and restores them on the next start (off-screen positions snap back onto a monitor). ImGui panel layout is `%LOCALAPPDATA%\flightsim\imgui.ini`. WASM restores the camera from `localStorage` on reload (`beforeunload`).
+On native exit the app writes the GLFW window position, size, and maximized flag plus the camera eye/target/up to `%LOCALAPPDATA%\globe\session_prefs.txt` and restores them on the next start (off-screen positions snap back onto a monitor). ImGui panel layout is `%LOCALAPPDATA%\globe\imgui.ini`. WASM restores the camera from `localStorage` on reload (`beforeunload`).
 
 ## Panels
 
-- **flightsim**: **Camera mode** (Orbit / FPV), basemap, LoD, lighting, sky, atmosphere, and debug. **Draw axes** shows camera-to-Earth (orange) and Earth north-south (blue). **Wireframe tiles** draws each mesh as a grid.
+- **globe**: **Camera mode** (Orbit / FPV), basemap, LoD, lighting, sky, atmosphere, and debug. **Draw axes** shows camera-to-Earth (orange) and Earth north-south (blue). **Wireframe tiles** draws each mesh as a grid.
 - **clouds**: enable the shell, base/top, coverage, density, steps, wind, and scale. **View** shows or hides it.
 - **osm buildings** (experimental): toggle curated OpenStreetMap Simple 3D Buildings on the globe and **Fly to** each landmark (Burj Khalifa, Empire State, Sagrada Familia, and others). Bundled under `data/osm_buildings/` (regen via `scripts/fetch_osm_buildings.py`). Map data (c) OpenStreetMap contributors (ODbL).
-- **camera**: pose, near/far, keyboard / gamepad, and a camera **path**. **Record** samples eye/target/up on an adjustable interval (default 0.2 s). **Save** / **Load** a path file (`%LOCALAPPDATA%\flightsim\camera_path.txt` on native; download / file picker on WASM). **Replay** interpolates between samples and logs every requested tile URL to `camera_path_tiles.txt` (same folder). **Load tiles** downloads any missing bodies into the disk cache.
+- **camera**: pose, near/far, keyboard / gamepad, and a camera **path**. **Record** samples eye/target/up on an adjustable interval (default 0.2 s). **Save** / **Load** a path file (`%LOCALAPPDATA%\globe\camera_path.txt` on native; download / file picker on WASM). **Replay** interpolates between samples and logs every requested tile URL to `camera_path_tiles.txt` (same folder). **Load tiles** downloads any missing bodies into the disk cache.
 - **Stats**: FPS, zoom, and tile/GPU counts.
 - **histogram**: RGB plot of the 3D viewport (ImGui pixels excluded). **Log** uses a log scale. **Pretty** draws filled curves in the pane. **Viewport** draws that plot on the 3D view (bottom band). **Smooth** is a Gaussian radius. **Fit** sets each channel's black/white points from the occupied histogram range (min/max; repeat Fit does not compound). **View** shows or hides the pane.
 - **UI**: window **Alpha**, **Window fill**, **Rounding**, and **Frame pad**. Histogram Pretty / Alpha / Smooth persist with these. **View** shows or hides it.
 - **curve R**, **curve G**, **curve B**: one pane per channel for display stretch. Each starts as a linear line; add, drag, or right-click-delete breakpoints; **Reset** restores that channel. The LUT stretches both the globe and the histogram.
-- **View** shows or hides **flightsim**, **camera**, **Stats**, **cache**, **histogram**, **UI**, **curve R**, **curve G**, **curve B**, **clouds**, and **osm buildings**.
+- **View** shows or hides **globe**, **camera**, **Stats**, **cache**, **histogram**, **UI**, **curve R**, **curve G**, **curve B**, **clouds**, and **osm buildings**.
 
-Camera navigation is **Orbit** (surface-pick arcball, tilt/spin, cursor-anchored zoom) or **FPV** (mouse look + WASD). Choose **Camera mode** in the **flightsim** pane (see [Controls](#controls)). Native builds also read a USB Xbox / GLFW-mapped gamepad.
+Camera navigation is **Orbit** (surface-pick arcball, tilt/spin, cursor-anchored zoom) or **FPV** (mouse look + WASD). Choose **Camera mode** in the **globe** pane (see [Controls](#controls)). Native builds also read a USB Xbox / GLFW-mapped gamepad.
 
 ## Controls
 
@@ -119,7 +119,7 @@ The ImGui **Basemap** combo lists the Imagery sources defined in [`data/basemaps
 
 Each entry also carries a per-provider `max_z` (native max zoom) and attribution text/link, shown under the ImGui panel. Switching basemap drops cached/GPU imagery tiles from the previous provider so nothing stale is shown. Native loads `data/basemaps.json` from disk (copied next to the executable); WASM gets it via `--preload-file`. If the file can't be found/parsed, the app falls back to a built-in 2-entry catalog (Esri + OSM).
 
-**Note on OSM in the WASM build**: browsers forbid scripts from setting a custom `User-Agent` header (unlike the native WinHTTP path, which sends `flightsim/1.0`), so OpenStreetMap's tile servers may occasionally 403-block WASM tile requests under their [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) / [blocking rules](https://wiki.openstreetmap.org/wiki/Blocked). The Web Worker fetches set an explicit `referrer` (the page URL) to avoid the worst of this, but it isn't fully fixable from a browser — prefer another basemap for WASM/browser deployments if you hit this.
+**Note on OSM in the WASM build**: browsers forbid scripts from setting a custom `User-Agent` header (unlike the native WinHTTP path, which sends `globe/1.0`), so OpenStreetMap's tile servers may occasionally 403-block WASM tile requests under their [tile usage policy](https://operations.osmfoundation.org/policies/tiles/) / [blocking rules](https://wiki.openstreetmap.org/wiki/Blocked). The Web Worker fetches set an explicit `referrer` (the page URL) to avoid the worst of this, but it isn't fully fixable from a browser — prefer another basemap for WASM/browser deployments if you hit this.
 
 Attribution: Esri, Maxar, Earthstar Geographics, and the GIS User Community (Esri imagery); (c) [OpenStreetMap](https://www.openstreetmap.org/) contributors (OSM, OpenTopoMap); (c) [CARTO](https://carto.com/attributions/); Sentinel-2 cloudless by [EOX IT Services GmbH](https://s2maps.eu/); Vantor, Airbus DS, USGS, NGA, NASA, CGIAR, GEBCO, and others (elevation). See each provider's usage policy for production use.
 
@@ -135,7 +135,7 @@ Attribution: Esri, Maxar, Earthstar Geographics, and the GIS User Community (Esr
 | LERC                      | FetchContent → Esri/lerc                                                   |
 | SQLite (native tile disk) | FetchContent → sqlite amalgamation                                         |
 | HTTP                      | WinHTTP (native) / Web Workers + `fetch` (WASM)                            |
-| Google Test (native)      | FetchContent → `flightsim_tests`                                           |
+| Google Test (native)      | FetchContent → `globe_tests`                                           |
 
 ### ImGui Emscripten HiDPI patch
 
@@ -150,12 +150,12 @@ Requires CMake, **Visual Studio 2026** (generator `Visual Studio 18 2026`, tools
 ```powershell
 cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release
-.\build\Release\flightsim.exe
+.\build\Release\globe.exe
 
 # Tests
 ctest --test-dir build -C Release --output-on-failure
 # or
-.\build\Release\flightsim_tests.exe
+.\build\Release\globe_tests.exe
 ```
 
 Optional Dawn backend (better validation messages; slower first configure/build):
@@ -191,7 +191,7 @@ cmake --build build-em
 python -m http.server 8000 --directory build-em
 ```
 
-Open **http://localhost:8000/flightsim.html** — that is the generated page (`emcc` fills in the shell). Use a browser with WebGPU enabled (recent Chrome/Edge). The Wasm link uses **ASYNCIFY** so emdawn `WaitAny` can resolve `requestAdapter` / `requestDevice` (Release link can take a minute or two on `wasm-opt`). Tile fetches use browser Web Workers + `fetch` against ArcGIS CDN (CORS).
+Open **http://localhost:8000/globe.html** — that is the generated page (`emcc` fills in the shell). Use a browser with WebGPU enabled (recent Chrome/Edge). The Wasm link uses **ASYNCIFY** so emdawn `WaitAny` can resolve `requestAdapter` / `requestDevice` (Release link can take a minute or two on `wasm-opt`). Tile fetches use browser Web Workers + `fetch` against ArcGIS CDN (CORS).
 
 ### Remote / LAN access (WebGPU secure context)
 

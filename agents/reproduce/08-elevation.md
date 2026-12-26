@@ -5,7 +5,7 @@
 ## Prompt
 
 ```text
-You are rebuilding flightsim (behavior match). This chat is PHASE 08 only.
+You are rebuilding globe (behavior match). This chat is PHASE 08 only.
 
 Read first:
 - agents/reproduce/08-elevation.md
@@ -41,8 +41,8 @@ Stop when native AND WASM Verify pass. Do not git commit/push.
 
 ```powershell
 cmake --build build --config Release
-.\build\Release\flightsim_tests.exe --gtest_filter=Tiles.Elevation*:Tiles.MeshTerrain*:Globe.TileObb*
-.\build\Release\flightsim.exe
+.\build\Release\globe_tests.exe --gtest_filter=Tiles.Elevation*:Tiles.MeshTerrain*:Globe.TileObb*
+.\build\Release\globe.exe
 ```
 
 - [ ] Elev on shows terrain; off is sphere; Elev LoD changes density; pick follows mesh

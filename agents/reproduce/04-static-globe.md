@@ -5,7 +5,7 @@
 ## Prompt
 
 ```text
-You are rebuilding flightsim (behavior match). This chat is PHASE 04 only.
+You are rebuilding globe (behavior match). This chat is PHASE 04 only.
 
 Read first:
 - agents/reproduce/04-static-globe.md
@@ -43,7 +43,7 @@ Stop when native AND WASM Verify pass. Do not git commit/push.
 
 ```powershell
 cmake --build build --config Release
-.\build\Release\flightsim.exe
+.\build\Release\globe.exe
 ```
 
 - [ ] Recognizable Earth imagery; texture glued while orbiting; resize OK

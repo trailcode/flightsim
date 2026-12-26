@@ -21,7 +21,7 @@ namespace tiles
 bool Tile_manifest::to_text(std::string& out) const
 {
   std::ostringstream os;
-  os << "flightsim-tile-manifest 1\n";
+  os << "globe-tile-manifest 1\n";
   for (const std::string& url : urls)
   {
     if (!url.empty())
@@ -42,9 +42,9 @@ bool Tile_manifest::from_text(const std::string& text, std::string& error)
   }
 
   int ver = 0;
-  if (std::sscanf(line.c_str(), "flightsim-tile-manifest %d", &ver) != 1 || ver != 1)
+  if (std::sscanf(line.c_str(), "globe-tile-manifest %d", &ver) != 1 || ver != 1)
   {
-    error = "not a flightsim tile manifest (v1)";
+    error = "not a globe tile manifest (v1)";
     return false;
   }
 
@@ -79,9 +79,9 @@ std::string Tile_manifest::default_file_path() const
   const DWORD           n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
   std::filesystem::path dir;
   if (n == 0 || n >= MAX_PATH)
-    dir = std::filesystem::temp_directory_path() / "flightsim";
+    dir = std::filesystem::temp_directory_path() / "globe";
   else
-    dir = std::filesystem::path(appdata) / "flightsim";
+    dir = std::filesystem::path(appdata) / "globe";
   return (dir / "camera_path_tiles.txt").string();
 #endif
 }

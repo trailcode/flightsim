@@ -11,7 +11,7 @@ Map data (c) [OpenStreetMap](https://www.openstreetmap.org/copyright) contributo
 | File           | Role                                      |
 | -------------- | ----------------------------------------- |
 | `catalog.json` | Landmark list for the ImGui fly-to UI     |
-| `meshes.bin`   | Packed ENU meshes (little-endian `FSBM`1) |
+| `meshes.bin`   | Packed ENU meshes (little-endian `GLBM`1) |
 | `README.md`    | This file                                 |
 
 ## Regenerate

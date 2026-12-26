@@ -5,7 +5,7 @@
 ## Prompt
 
 ```text
-You are rebuilding flightsim (behavior match). This chat is PHASE 01 only.
+You are rebuilding globe (behavior match). This chat is PHASE 01 only.
 
 Read first:
 - agents/reproduce/00-overview.md
@@ -48,7 +48,7 @@ Stop when native AND WASM Verify pass. Do not start phase 02. Do not git commit/
 ```powershell
 cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release
-.\build\Release\flightsim.exe
+.\build\Release\globe.exe
 ctest --test-dir build -C Release --output-on-failure
 .\scripts\check-nonascii-src.ps1
 ```
@@ -64,7 +64,7 @@ cmake --build build-em
 python -m http.server 8000 --directory build-em
 ```
 
-Open http://localhost:8000/flightsim.html
+Open http://localhost:8000/globe.html
 
 - [ ] Page loads WebGPU; clear color + ImGui visible in browser
 

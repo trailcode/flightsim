@@ -15,7 +15,7 @@ Missing tiles and triangles at mid-orbit zoom
 
 ## Body (GitHub)
 
-Filed: https://github.com/trailcode/flightsim/issues/20
+Filed: https://github.com/trailcode/globe/issues/20
 
 ### Summary
 
@@ -49,7 +49,7 @@ Also on this branch: empty/single-tile selection hole-fill (`Single tile fix`), 
 - [x] Tilted ~715 km view does not leave rectangular tile holes that pop in/out with small camera motion.
 - [x] Near at that altitude is hundreds of meters to ~14 km (0.1%–2% of altitude), not 0.05 m.
 - [x] `SelectTilesTiltedOrbitHasNoSiblingHoles` and related `Globe.*` tests pass.
-- [x] Native Release build of `flightsim` / `flightsim_tests`.
+- [x] Native Release build of `globe` / `globe_tests`.
 - [x] README matches **Clear tiles** / **Clear cache**.
 
 ### Files touched
@@ -61,13 +61,13 @@ Also on this branch: empty/single-tile selection hole-fill (`Single tile fix`), 
 
 ### Related
 
-- PR: https://github.com/trailcode/flightsim/pull/21
+- PR: https://github.com/trailcode/globe/pull/21
 - Branch: `Trailcode/fixes`
 - Commits: `ffa9f1f` Single tile fix; `ec9d47d` Missing tiles fix.
 
 ### Test plan
 
-- [x] Native Release `flightsim_tests` (60 passed).
-- [ ] Close the running app, rebuild `flightsim`, reopen the ~715 km / 43 deg tilt view; globe should be a solid mesh; Camera pane near should not be 0.05 m.
+- [x] Native Release `globe_tests` (60 passed).
+- [ ] Close the running app, rebuild `globe`, reopen the ~715 km / 43 deg tilt view; globe should be a solid mesh; Camera pane near should not be 0.05 m.
 - [ ] **Clear tiles** reloads from disk; **Clear cache** refetches from the network.
 - [x] Docs review ([user-docs-sync.md](../../conventions/user-docs-sync.md)).

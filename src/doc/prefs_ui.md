@@ -17,7 +17,7 @@ Maintainers: update this file when keys, defaults, or storage paths change (see 
 | `hist_alpha`   | histogram **Alpha** | 0.55    |
 | `hist_smooth`  | **Smooth**          | 0       |
 
-Native file: `%LOCALAPPDATA%\flightsim\ui_prefs.txt` (temp fallback). WASM: `localStorage` key `flightsim-ui-prefs`. Header `flightsim-ui-prefs 1`. Missing file uses first-run style (window fill / rounding / frame pad taken from the scaled ImGui dark theme). Files without `hist_overlay` copy **Pretty** onto **Viewport**. `main` writes on slider/checkbox commit and on native shutdown.
+Native file: `%LOCALAPPDATA%\globe\ui_prefs.txt` (temp fallback). WASM: `localStorage` key `globe-ui-prefs`. Header `globe-ui-prefs 1`. Missing file uses first-run style (window fill / rounding / frame pad taken from the scaled ImGui dark theme). Files without `hist_overlay` copy **Pretty** onto **Viewport**. `main` writes on slider/checkbox commit and on native shutdown.
 
 ## Related
 

@@ -5,7 +5,7 @@
 ## Prompt
 
 ```text
-You are rebuilding flightsim (behavior match). This chat is PHASE 10 only. Phases 01-09 already work on native and WASM.
+You are rebuilding globe (behavior match). This chat is PHASE 10 only. Phases 01-09 already work on native and WASM.
 
 Read first:
 - agents/reproduce/10-features.md
@@ -45,7 +45,7 @@ Keep both targets green. Do not git commit/push.
 ```powershell
 cmake --build build --config Release
 ctest --test-dir build -C Release --output-on-failure
-.\build\Release\flightsim.exe
+.\build\Release\globe.exe
 .\scripts\check-nonascii-src.ps1
 ```
 

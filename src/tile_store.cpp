@@ -24,41 +24,41 @@ namespace tiles
 namespace
 {
 #if defined(__EMSCRIPTEN__)
-EM_JS(void, flightsim_store_get, (double id, const char* url, intptr_t store), {
+EM_JS(void, globe_store_get, (double id, const char* url, intptr_t store), {
   const u = UTF8ToString(url);
   (async function() {
     try
     {
-      const cache = await caches.open("flightsim-tiles");
+      const cache = await caches.open("globe-tiles");
       const res   = await   cache.match(u);
       if (!res)
       {
-        Module._flightsim_store_get_done(store, id, 0);
+        Module._globe_store_get_done(store, id, 0);
         return;
       }
       const buf   = await res.arrayBuffer();
       const bytes = new Uint8Array(buf);
-      if (!Module.flightsimStore)
-        Module.flightsimStore = {results : {}};
-      Module.flightsimStore.results[id] = bytes;
-      Module._flightsim_store_get_done(store, id, 1);
+      if (!Module.globeStore)
+        Module.globeStore = {results : {}};
+      Module.globeStore.results[id] = bytes;
+      Module._globe_store_get_done(store, id, 1);
     }
     catch (err)
     {
-      Module._flightsim_store_get_done(store, id, 0);
+      Module._globe_store_get_done(store, id, 0);
     }
   })();
 });
 
-EM_JS(int, flightsim_store_result_size, (double id), {
-  const st = Module.flightsimStore;
+EM_JS(int, globe_store_result_size, (double id), {
+  const st = Module.globeStore;
   if (!st || !st.results[id])
     return 0;
   return st.results[id].length;
 });
 
-EM_JS(void, flightsim_store_result_copy_and_clear, (double id, uint8_t* dst), {
-  const st = Module.flightsimStore;
+EM_JS(void, globe_store_result_copy_and_clear, (double id, uint8_t* dst), {
+  const st = Module.globeStore;
   if (!st || !st.results[id])
     return;
   const bytes = st.results[id];
@@ -67,13 +67,13 @@ EM_JS(void, flightsim_store_result_copy_and_clear, (double id, uint8_t* dst), {
   delete st.results[id];
 });
 
-EM_JS(void, flightsim_store_put, (const char* url, const uint8_t* ptr, int n), {
+EM_JS(void, globe_store_put, (const char* url, const uint8_t* ptr, int n), {
   const u    = UTF8ToString(url);
   const copy = HEAPU8.slice(ptr, ptr + n);
   (async function() {
     try
     {
-      const cache = await caches.open("flightsim-tiles");
+      const cache = await caches.open("globe-tiles");
       await cache.put(u, new Response(copy, {status : 200, headers : {"Content-Type" : "application/octet-stream"}}));
     }
     catch (err)
@@ -82,11 +82,11 @@ EM_JS(void, flightsim_store_put, (const char* url, const uint8_t* ptr, int n), {
   })();
 });
 
-EM_JS(void, flightsim_store_clear, (), {
+EM_JS(void, globe_store_clear, (), {
   (async function() {
     try
     {
-      await caches.delete("flightsim-tiles");
+      await caches.delete("globe-tiles");
     }
     catch (err)
     {
@@ -100,7 +100,7 @@ EM_JS(void, flightsim_store_clear, (), {
 extern "C"
 {
   EMSCRIPTEN_KEEPALIVE
-  void flightsim_store_get_done(intptr_t store_ptr, double id_d, int hit)
+  void globe_store_get_done(intptr_t store_ptr, double id_d, int hit)
   {
     auto* store = reinterpret_cast<Tile_store*>(store_ptr);
     if (!store)
@@ -167,7 +167,7 @@ void Tile_store::clear()
     return;
 
 #if defined(__EMSCRIPTEN__)
-  flightsim_store_clear();
+  globe_store_clear();
   {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_bytes   = 0;
@@ -202,7 +202,7 @@ std::uint64_t Tile_store::get(const std::string& url, Tile_store_callback callba
 
 #if defined(__EMSCRIPTEN__)
   m_callbacks.emplace(id, std::move(callback));
-  flightsim_store_get(static_cast<double>(id), url.c_str(), reinterpret_cast<intptr_t>(this));
+  globe_store_get(static_cast<double>(id), url.c_str(), reinterpret_cast<intptr_t>(this));
 #else
   {
     std::lock_guard<std::mutex> lock(m_work_mutex);
@@ -219,7 +219,7 @@ void Tile_store::put(const std::string& url, const std::vector<std::uint8_t>& bo
     return;
 
 #if defined(__EMSCRIPTEN__)
-  flightsim_store_put(url.c_str(), body.data(), static_cast<int>(body.size()));
+  globe_store_put(url.c_str(), body.data(), static_cast<int>(body.size()));
   {
     std::lock_guard<std::mutex> lock(m_mutex);
     m_bytes += body.size();
@@ -325,7 +325,7 @@ void Tile_store::on_get_done_(std::uint64_t id, bool hit)
 {
   if (take_cancelled_(id))
   {
-    flightsim_store_result_copy_and_clear(static_cast<double>(id), nullptr);
+    globe_store_result_copy_and_clear(static_cast<double>(id), nullptr);
     m_callbacks.erase(id);
     return;
   }
@@ -335,7 +335,7 @@ void Tile_store::on_get_done_(std::uint64_t id, bool hit)
     auto it = m_callbacks.find(id);
     if (it == m_callbacks.end())
     {
-      flightsim_store_result_copy_and_clear(static_cast<double>(id), nullptr);
+      globe_store_result_copy_and_clear(static_cast<double>(id), nullptr);
       return;
     }
     cb = std::move(it->second);
@@ -347,20 +347,20 @@ void Tile_store::on_get_done_(std::uint64_t id, bool hit)
   r.hit        = hit;
   if (hit)
   {
-    const int n = flightsim_store_result_size(static_cast<double>(id));
+    const int n = globe_store_result_size(static_cast<double>(id));
     if (n > 0)
     {
       r.body.resize(static_cast<std::size_t>(n));
-      flightsim_store_result_copy_and_clear(static_cast<double>(id), r.body.data());
+      globe_store_result_copy_and_clear(static_cast<double>(id), r.body.data());
     }
     else
     {
-      flightsim_store_result_copy_and_clear(static_cast<double>(id), nullptr);
+      globe_store_result_copy_and_clear(static_cast<double>(id), nullptr);
       r.hit = false;
     }
   }
   else
-    flightsim_store_result_copy_and_clear(static_cast<double>(id), nullptr);
+    globe_store_result_copy_and_clear(static_cast<double>(id), nullptr);
 
   enqueue_completion_(id, std::move(r), std::move(cb));
 }
@@ -375,9 +375,9 @@ std::string default_store_path_()
   const DWORD           n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
   std::filesystem::path dir;
   if (n == 0 || n >= MAX_PATH)
-    dir = std::filesystem::temp_directory_path() / "flightsim";
+    dir = std::filesystem::temp_directory_path() / "globe";
   else
-    dir = std::filesystem::path(appdata) / "flightsim";
+    dir = std::filesystem::path(appdata) / "globe";
 
   std::error_code ec;
   std::filesystem::create_directories(dir, ec);

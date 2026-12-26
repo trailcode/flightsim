@@ -15,7 +15,7 @@ Planetary volumetric cloud shell (second-pass raymarch)
 
 ## Body (GitHub)
 
-Filed: https://github.com/trailcode/flightsim/issues/18
+Filed: https://github.com/trailcode/globe/issues/18
 
 ### Summary
 
@@ -61,14 +61,14 @@ Add a first-pass spherical cloud deck on the ECEF globe: a raymarched shell betw
 
 ### Related
 
-- PR: https://github.com/trailcode/flightsim/pull/19
+- PR: https://github.com/trailcode/globe/pull/19
 - Branch: `Trailcode/clouds`
 - Next pass: `src/doc/plans/clouds.md`
 - Atmosphere: `src/doc/plans/atmosphere.md`
 
 ### Test plan
 
-- [ ] Native Debug/Release build and `flightsim_tests`.
+- [ ] Native Debug/Release build and `globe_tests`.
 - [ ] Enable **Clouds**; confirm deck over terrain and from orbit; disable and confirm default-off.
 - [ ] Move **Sun offset**; lighting and planet occultation look consistent.
 - [ ] Docs review ([user-docs-sync.md](../../conventions/user-docs-sync.md)).

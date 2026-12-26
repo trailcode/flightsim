@@ -30,7 +30,7 @@ Add disk cache, sun lighting, NASA skybox, and Karman-shell atmosphere
 
 ## Test Plan
 
-- [ ] Build native Release and `flightsim_tests`.
+- [ ] Build native Release and `globe_tests`.
 - [ ] Disk cache on/off; cache pane hit-miss; zoom out and back to a cached area.
 - [ ] Sun offset moves the lit hemisphere.
 - [ ] Below ~80 km: atmosphere sky, stars off or fading; at/above 100 km: cubemap + blue limb.

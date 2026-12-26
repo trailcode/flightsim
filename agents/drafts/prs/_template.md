@@ -27,8 +27,8 @@
 
 ## Test Plan
 
-- [ ] Build native (`emgui_webgpu` / Release) and `flightsim_tests`.
-- [ ] Run relevant tests (`flightsim_tests` or full via CTest).
+- [ ] Build native (`emgui_webgpu` / Release) and `globe_tests`.
+- [ ] Run relevant tests (`globe_tests` or full via CTest).
 - [ ] Manual verification steps for the feature / fix.
 - [ ] (If WASM touched) Emscripten build and smoke in a WebGPU browser.
 - [ ] Docs review for user-visible changes.

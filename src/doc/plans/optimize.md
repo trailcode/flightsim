@@ -88,7 +88,7 @@ Line lists are generated for every mesh and uploaded even when **Wireframe tiles
 
 ## Dead weight (not frame time)
 
-- Unused triangle `Renderer` in `renderer.cpp` still links into `flightsim_lib`.
+- Unused triangle `Renderer` in `renderer.cpp` still links into `globe_lib`.
 - `Sky_theme` setters unused after the atmosphere change; see [atmosphere.md](atmosphere.md).
 
 ## Suggested next pass

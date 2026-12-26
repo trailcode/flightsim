@@ -5,7 +5,7 @@
 ## Prompt
 
 ```text
-You are rebuilding flightsim (behavior match). This chat is PHASE 07 only.
+You are rebuilding globe (behavior match). This chat is PHASE 07 only.
 
 Read first:
 - agents/reproduce/07-decode-mesh-gpu.md
@@ -43,8 +43,8 @@ Stop when native AND WASM Verify pass. Do not git commit/push.
 
 ```powershell
 cmake --build build --config Release
-.\build\Release\flightsim_tests.exe --gtest_filter=Tiles.Mesh*:Tiles.JobCpu*:Tiles.TileContact*
-.\build\Release\flightsim.exe
+.\build\Release\globe_tests.exe --gtest_filter=Tiles.Mesh*:Tiles.JobCpu*:Tiles.TileContact*
+.\build\Release\globe.exe
 ```
 
 - [ ] Fast pan/zoom usable; imagery sharpens without freezing UI

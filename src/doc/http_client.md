@@ -21,7 +21,7 @@ Maintainers: update this file when the async model, cancel rules, or platform ba
 
 | Platform | Backend                                                          |
 | -------- | ---------------------------------------------------------------- |
-| Native   | `std::thread` pool + WinHTTP (`User-Agent: flightsim/1.0`)       |
+| Native   | `std::thread` pool + WinHTTP (`User-Agent: globe/1.0`)       |
 | WASM     | Web Workers + `fetch` (page `Referer`; **no** custom UA)         |
 
 Pool size: [config_download.md](config_download.md) (default 8; ImGui **Worker threads** slider). WASM must not use pthreads for this path.

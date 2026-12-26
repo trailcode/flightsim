@@ -22,8 +22,8 @@
 #endif
 
 #if defined(__EMSCRIPTEN__)
-EM_JS(char*, flightsim_cache_prefs_ls_get, (), {
-  var s = localStorage.getItem("flightsim-cache-prefs");
+EM_JS(char*, globe_cache_prefs_ls_get, (), {
+  var s = localStorage.getItem("globe-cache-prefs");
   if (!s)
     s = "";
   var n = lengthBytesUTF8(s) + 1;
@@ -32,8 +32,8 @@ EM_JS(char*, flightsim_cache_prefs_ls_get, (), {
   return p;
 });
 
-EM_JS(void, flightsim_cache_prefs_ls_set, (const char* text),
-      { localStorage.setItem("flightsim-cache-prefs", UTF8ToString(text)); });
+EM_JS(void, globe_cache_prefs_ls_set, (const char* text),
+      { localStorage.setItem("globe-cache-prefs", UTF8ToString(text)); });
 #endif
 
 namespace tiles
@@ -59,7 +59,7 @@ bool cache_prefs_to_text(const Cache_prefs& p, std::string& out)
   Cache_prefs c = p;
   clamp_cache_prefs(c);
   std::ostringstream os;
-  os << "flightsim-cache-prefs 1\n";
+  os << "globe-cache-prefs 1\n";
   os << "totals " << (c.totals ? 1 : 0) << "\n";
   os << "hide_ram " << (c.hide_ram ? 1 : 0) << "\n";
   os << "disk " << (c.disk ? 1 : 0) << "\n";
@@ -83,9 +83,9 @@ bool cache_prefs_from_text(const std::string& text, Cache_prefs& p, std::string&
   }
 
   int ver = 0;
-  if (std::sscanf(line.c_str(), "flightsim-cache-prefs %d", &ver) != 1 || ver != 1)
+  if (std::sscanf(line.c_str(), "globe-cache-prefs %d", &ver) != 1 || ver != 1)
   {
-    error = "not flightsim cache prefs (v1)";
+    error = "not globe cache prefs (v1)";
     return false;
   }
 
@@ -124,15 +124,15 @@ bool cache_prefs_from_text(const std::string& text, Cache_prefs& p, std::string&
 std::string cache_prefs_default_path()
 {
 #if defined(__EMSCRIPTEN__)
-  return "localStorage:flightsim-cache-prefs";
+  return "localStorage:globe-cache-prefs";
 #else
   wchar_t               appdata[MAX_PATH]{};
   const DWORD           n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
   std::filesystem::path dir;
   if (n == 0 || n >= MAX_PATH)
-    dir = std::filesystem::temp_directory_path() / "flightsim";
+    dir = std::filesystem::temp_directory_path() / "globe";
   else
-    dir = std::filesystem::path(appdata) / "flightsim";
+    dir = std::filesystem::path(appdata) / "globe";
   return (dir / "cache_prefs.txt").string();
 #endif
 }
@@ -143,7 +143,7 @@ bool cache_prefs_save(const Cache_prefs& p, std::string& error)
   cache_prefs_to_text(p, text);
 
 #if defined(__EMSCRIPTEN__)
-  flightsim_cache_prefs_ls_set(text.c_str());
+  globe_cache_prefs_ls_set(text.c_str());
   error.clear();
   return true;
 #else
@@ -165,7 +165,7 @@ bool cache_prefs_save(const Cache_prefs& p, std::string& error)
 bool cache_prefs_load(Cache_prefs& p, std::string& error)
 {
 #if defined(__EMSCRIPTEN__)
-  char* raw = flightsim_cache_prefs_ls_get();
+  char* raw = globe_cache_prefs_ls_get();
   if (raw == nullptr)
   {
     error = "no cache prefs";

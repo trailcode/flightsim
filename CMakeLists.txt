@@ -2,7 +2,7 @@
 # Native: NuGet GLFW + FetchContent WebGPU-distribution (wgpu-native or Dawn).
 # Emscripten: emdawnwebgpu (requires emsdk >= 4.0.10).
 cmake_minimum_required(VERSION 3.22.0 FATAL_ERROR)
-project(flightsim)
+project(globe)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -104,27 +104,27 @@ set(IMGUI_SRCS
   third_party/imgui/imgui_impl_wgpu.cpp
 )
 
-# All project sources under src/ (main.cpp is the app entry; rest go in flightsim_lib).
-file(GLOB_RECURSE _flightsim_src_cpp_abs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.cpp")
-file(GLOB_RECURSE _flightsim_src_h_abs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.h")
-set(FLIGHTSIM_SRC_CPP)
-set(FLIGHTSIM_SRC_H)
-set(FLIGHTSIM_SRC_MAIN)
-foreach(_f ${_flightsim_src_cpp_abs})
+# All project sources under src/ (main.cpp is the app entry; rest go in globe_lib).
+file(GLOB_RECURSE _globe_src_cpp_abs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.cpp")
+file(GLOB_RECURSE _globe_src_h_abs CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/src/*.h")
+set(GLOBE_SRC_CPP)
+set(GLOBE_SRC_H)
+set(GLOBE_SRC_MAIN)
+foreach(_f ${_globe_src_cpp_abs})
   file(RELATIVE_PATH _rel "${CMAKE_SOURCE_DIR}" "${_f}")
   if(_rel MATCHES "(^|[/\\\\])main\\.cpp$")
-    set(FLIGHTSIM_SRC_MAIN "${_rel}")
+    set(GLOBE_SRC_MAIN "${_rel}")
   else()
-    list(APPEND FLIGHTSIM_SRC_CPP "${_rel}")
+    list(APPEND GLOBE_SRC_CPP "${_rel}")
   endif()
 endforeach()
-foreach(_f ${_flightsim_src_h_abs})
+foreach(_f ${_globe_src_h_abs})
   file(RELATIVE_PATH _rel "${CMAKE_SOURCE_DIR}" "${_f}")
-  list(APPEND FLIGHTSIM_SRC_H "${_rel}")
+  list(APPEND GLOBE_SRC_H "${_rel}")
 endforeach()
 
 set(LIB_SRCS
-  ${FLIGHTSIM_SRC_CPP}
+  ${GLOBE_SRC_CPP}
   ${IMGUI_SRCS}
 )
 
@@ -163,7 +163,7 @@ endif()
 
 source_group("imgui" FILES ${IMGUI_SRCS})
 # IDE filter: every *.cpp / *.h under src/ (keeps Solution Explorer in sync with the tree).
-source_group(TREE "${CMAKE_SOURCE_DIR}/src" PREFIX "src" FILES ${_flightsim_src_cpp_abs} ${_flightsim_src_h_abs})
+source_group(TREE "${CMAKE_SOURCE_DIR}/src" PREFIX "src" FILES ${_globe_src_cpp_abs} ${_globe_src_h_abs})
 
 # ---------------------------------------------------------------------------
 # Emscripten (WebAssembly / WebGPU via emdawnwebgpu)
@@ -171,7 +171,7 @@ source_group(TREE "${CMAKE_SOURCE_DIR}/src" PREFIX "src" FILES ${_flightsim_src_
 if(CMAKE_CXX_COMPILER_ID STREQUAL "Emscripten")
   if(EMSCRIPTEN_VERSION VERSION_LESS "4.0.10")
     message(FATAL_ERROR
-      "flightsim requires Emscripten >= 4.0.10 for emdawnwebgpu "
+      "globe requires Emscripten >= 4.0.10 for emdawnwebgpu "
       "(found ${EMSCRIPTEN_VERSION}). Upgrade emsdk, e.g.:\n"
       "  cd C:\\src\\emsdk\n"
       "  .\\emsdk install latest\n"
@@ -215,8 +215,8 @@ if(CMAKE_CXX_COMPILER_ID STREQUAL "Emscripten")
   add_executable(${PROJECT_NAME} src/main.cpp ${LIB_SRCS})
   target_include_directories(${PROJECT_NAME} PRIVATE ${APP_INCLUDE_DIRS})
   target_compile_definitions(${PROJECT_NAME} PRIVATE ${APP_COMPILE_DEFS})
-  target_sources(${PROJECT_NAME} PRIVATE ${FLIGHTSIM_SRC_H})
-  set_source_files_properties(${FLIGHTSIM_SRC_H} PROPERTIES HEADER_FILE_ONLY TRUE)
+  target_sources(${PROJECT_NAME} PRIVATE ${GLOBE_SRC_H})
+  set_source_files_properties(${GLOBE_SRC_H} PROPERTIES HEADER_FILE_ONLY TRUE)
   target_compile_options(${PROJECT_NAME} PRIVATE "${EMGUI_EMSCRIPTEN_GLFW3}")
   target_link_options(${PROJECT_NAME} PRIVATE ${_em_common_link})
   target_link_libraries(${PROJECT_NAME} PRIVATE webgpu Lerc)
@@ -237,11 +237,11 @@ else()
   add_library(${PROJECT_NAME}_lib STATIC ${LIB_SRCS})
   target_include_directories(${PROJECT_NAME}_lib PUBLIC ${APP_INCLUDE_DIRS})
   target_compile_definitions(${PROJECT_NAME}_lib PUBLIC ${APP_COMPILE_DEFS})
-  target_sources(${PROJECT_NAME}_lib PRIVATE ${FLIGHTSIM_SRC_H})
-  set_source_files_properties(${FLIGHTSIM_SRC_H} PROPERTIES HEADER_FILE_ONLY TRUE)
+  target_sources(${PROJECT_NAME}_lib PRIVATE ${GLOBE_SRC_H})
+  set_source_files_properties(${GLOBE_SRC_H} PROPERTIES HEADER_FILE_ONLY TRUE)
   target_link_libraries(${PROJECT_NAME}_lib PUBLIC webgpu Lerc sqlite3)
 
-  add_executable(${PROJECT_NAME} ${FLIGHTSIM_SRC_MAIN})
+  add_executable(${PROJECT_NAME} ${GLOBE_SRC_MAIN})
   target_link_libraries(${PROJECT_NAME} PRIVATE ${PROJECT_NAME}_lib)
   target_copy_webgpu_binaries(${PROJECT_NAME})
 

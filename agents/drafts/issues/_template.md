@@ -34,7 +34,7 @@
 
 - [ ] Item 1
 - [ ] Item 2
-- [ ] Tests pass (`flightsim_tests` or specific cases).
+- [ ] Tests pass (`globe_tests` or specific cases).
 - [ ] User-facing docs match behavior.
 - [ ] Build succeeds (native + any WASM notes).
 

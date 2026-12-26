@@ -5,7 +5,7 @@
 ## Prompt
 
 ```text
-You are rebuilding flightsim (behavior match). This chat is PHASE 03 only. Assume geo math works; both targets build.
+You are rebuilding globe (behavior match). This chat is PHASE 03 only. Assume geo math works; both targets build.
 
 Read first:
 - agents/reproduce/03-camera-orbit.md
@@ -43,7 +43,7 @@ Stop when native AND WASM Verify pass. Do not git commit/push.
 
 ```powershell
 cmake --build build --config Release
-.\build\Release\flightsim.exe
+.\build\Release\globe.exe
 ```
 
 - [ ] LMB orbits; scroll zooms to cursor pick; RMB tilt/spin; Shift+RMB camera-to-pick
