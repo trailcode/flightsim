@@ -22,8 +22,8 @@
 #endif
 
 #if defined(__EMSCRIPTEN__)
-EM_JS(char*, flightsim_ui_prefs_ls_get, (), {
-  var s = localStorage.getItem("flightsim-ui-prefs");
+EM_JS(char*, globe_ui_prefs_ls_get, (), {
+  var s = localStorage.getItem("globe-ui-prefs");
   if (!s)
     s = "";
   var n = lengthBytesUTF8(s) + 1;
@@ -32,8 +32,8 @@ EM_JS(char*, flightsim_ui_prefs_ls_get, (), {
   return p;
 });
 
-EM_JS(void, flightsim_ui_prefs_ls_set, (const char* text),
-      { localStorage.setItem("flightsim-ui-prefs", UTF8ToString(text)); });
+EM_JS(void, globe_ui_prefs_ls_set, (const char* text),
+      { localStorage.setItem("globe-ui-prefs", UTF8ToString(text)); });
 #endif
 
 namespace ui
@@ -66,7 +66,7 @@ bool ui_prefs_to_text(const Ui_prefs& p, std::string& out)
   Ui_prefs c = p;
   clamp_ui_prefs(c);
   std::ostringstream os;
-  os << "flightsim-ui-prefs 1\n";
+  os << "globe-ui-prefs 1\n";
   char buf[64];
   std::snprintf(buf, sizeof(buf), "%.6f", static_cast<double>(c.ui_alpha));
   os << "ui_alpha " << buf << "\n";
@@ -97,9 +97,9 @@ bool ui_prefs_from_text(const std::string& text, Ui_prefs& p, std::string& error
   }
 
   int ver = 0;
-  if (std::sscanf(line.c_str(), "flightsim-ui-prefs %d", &ver) != 1 || ver != 1)
+  if (std::sscanf(line.c_str(), "globe-ui-prefs %d", &ver) != 1 || ver != 1)
   {
-    error = "not flightsim ui prefs (v1)";
+    error = "not globe ui prefs (v1)";
     return false;
   }
 
@@ -149,15 +149,15 @@ bool ui_prefs_from_text(const std::string& text, Ui_prefs& p, std::string& error
 std::string ui_prefs_default_path()
 {
 #if defined(__EMSCRIPTEN__)
-  return "localStorage:flightsim-ui-prefs";
+  return "localStorage:globe-ui-prefs";
 #else
   wchar_t               appdata[MAX_PATH]{};
   const DWORD           n = GetEnvironmentVariableW(L"LOCALAPPDATA", appdata, MAX_PATH);
   std::filesystem::path dir;
   if (n == 0 || n >= MAX_PATH)
-    dir = std::filesystem::temp_directory_path() / "flightsim";
+    dir = std::filesystem::temp_directory_path() / "globe";
   else
-    dir = std::filesystem::path(appdata) / "flightsim";
+    dir = std::filesystem::path(appdata) / "globe";
   return (dir / "ui_prefs.txt").string();
 #endif
 }
@@ -168,7 +168,7 @@ bool ui_prefs_save(const Ui_prefs& p, std::string& error)
   ui_prefs_to_text(p, text);
 
 #if defined(__EMSCRIPTEN__)
-  flightsim_ui_prefs_ls_set(text.c_str());
+  globe_ui_prefs_ls_set(text.c_str());
   error.clear();
   return true;
 #else
@@ -190,7 +190,7 @@ bool ui_prefs_save(const Ui_prefs& p, std::string& error)
 bool ui_prefs_load(Ui_prefs& p, std::string& error)
 {
 #if defined(__EMSCRIPTEN__)
-  char* raw = flightsim_ui_prefs_ls_get();
+  char* raw = globe_ui_prefs_ls_get();
   if (raw == nullptr)
   {
     error = "no ui prefs";

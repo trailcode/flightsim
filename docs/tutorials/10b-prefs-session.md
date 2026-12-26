@@ -13,7 +13,7 @@ Users expect workers, disk cache size, and window pose to survive restarts. Keep
 - Cache prefs (disk on/off, size GB, workers, uploads/frame, UI flags like Hide RAM / Total)
 - UI prefs (alpha, fill, rounding, frame pad; hist-related fields if already present)
 - Session prefs: window pos/size/maximized + camera eye/target/up
-- Paths under `%LOCALAPPDATA%\flightsim\` (and imgui.ini)
+- Paths under `%LOCALAPPDATA%\globe\` (and imgui.ini)
 - Round-trip + clamp unit tests
 
 ## Concepts

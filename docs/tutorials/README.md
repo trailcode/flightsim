@@ -1,6 +1,6 @@
 # Tutorials (guided rebuild)
 
-Human lessons for rebuilding **flightsim** behavior phase by phase. Same ladder as the agent playbook; different voice.
+Human lessons for rebuilding **globe** behavior phase by phase. Same ladder as the agent playbook; different voice.
 
 | Track         | Path                                         | For                         |
 | ------------- | -------------------------------------------- | --------------------------- |

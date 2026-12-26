@@ -15,7 +15,7 @@ Add keyboard pan (arrow keys) and radial roll (Z/X)
 
 ## Body (GitHub)
 
-Filed: https://github.com/trailcode/flightsim/issues/12
+Filed: https://github.com/trailcode/globe/issues/12
 
 ### Summary
 
@@ -54,7 +54,7 @@ Add optional arrow-key pan and Z/X roll so the globe can be steered without the 
 
 ### Related
 
-- PR: https://github.com/trailcode/flightsim/pull/13
+- PR: https://github.com/trailcode/globe/pull/13
 - Branch: `Trailcode/keyboard-navigation`
 
 ### Test plan

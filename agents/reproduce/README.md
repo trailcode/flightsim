@@ -1,6 +1,6 @@
 # Reproduce (behavior match)
 
-Construction playbook for a developer + AI agent to rebuild **flightsim** behavior from a scaffold (or empty tree), phase by phase.
+Construction playbook for a developer + AI agent to rebuild **globe** behavior from a scaffold (or empty tree), phase by phase.
 
 This is **not** day-to-day edit guidance. For that, use root [AGENTS.md](../../AGENTS.md) and [agents/README.md](../README.md).
 

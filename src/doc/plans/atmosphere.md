@@ -36,7 +36,7 @@ Shader (`c_atm_shader_wgsl` in `globe_renderer.cpp`):
 | Inside vs out   | Uniform `params.z`; glow scale `k` is 1 inside, 3.5 outside                  |
 | Color           | Tuned blue dome + 2x Rayleigh `beta` + phase; not a full in-scatter integral |
 
-ImGui (**flightsim**): **Atmosphere** (default on), Inside/Outside Karman readout, Stars % (80-100 km). Knobs: `set_atm_enabled`, `camera_inside_atmosphere`.
+ImGui (**globe**): **Atmosphere** (default on), Inside/Outside Karman readout, Stars % (80-100 km). Knobs: `set_atm_enabled`, `camera_inside_atmosphere`.
 
 Sun direction is the existing **Sun offset** (camera longitude), not a real ephemeris.
 

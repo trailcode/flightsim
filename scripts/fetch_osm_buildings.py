@@ -38,7 +38,7 @@ except ImportError as exc:  # pragma: no cover
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT_DIR = ROOT / "data" / "osm_buildings"
-MAGIC = b"FSBM"
+MAGIC = b"GLBM"
 VERSION = 1
 LEVEL_HEIGHT_M = 3.0
 
@@ -307,7 +307,7 @@ def fetch_map_json(lat: float, lon: float, d: float, retries: int = 6) -> dict[s
     last: Exception | None = None
     for i in range(retries):
         try:
-            req = urllib.request.Request(url, headers={"User-Agent": "flightsim-osm-buildings/1.0"})
+            req = urllib.request.Request(url, headers={"User-Agent": "globe-osm-buildings/1.0"})
             with urllib.request.urlopen(req, timeout=60) as resp:
                 return json.load(resp)
         except Exception as exc:  # noqa: BLE001
@@ -960,7 +960,7 @@ def write_readme(path: Path, catalog: dict[str, Any]) -> None:
         "| File           | Role                                      |",
         "| -------------- | ----------------------------------------- |",
         "| `catalog.json` | Landmark list for the ImGui fly-to UI     |",
-        "| `meshes.bin`   | Packed ENU meshes (little-endian `FSBM`1) |",
+        "| `meshes.bin`   | Packed ENU meshes (little-endian `GLBM`1) |",
         "| `README.md`    | This file                                 |",
         "",
         "## Regenerate",

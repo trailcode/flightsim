@@ -5,7 +5,7 @@
 ## Prompt
 
 ```text
-You are rebuilding flightsim (behavior match). This chat is PHASE 02 only. Assume phase 01 works on native and WASM.
+You are rebuilding globe (behavior match). This chat is PHASE 02 only. Assume phase 01 works on native and WASM.
 
 Read first:
 - agents/reproduce/02-geo.md
@@ -42,7 +42,7 @@ Stop when native AND WASM Verify pass. Do not git commit/push.
 
 ```powershell
 cmake --build build --config Release
-.\build\Release\flightsim_tests.exe --gtest_filter=Geo.*
+.\build\Release\globe_tests.exe --gtest_filter=Geo.*
 .\scripts\check-nonascii-src.ps1
 ```
 

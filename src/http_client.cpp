@@ -52,7 +52,7 @@ Http_response winhttp_get_(const std::string& url)
   }
 
   HINTERNET session =
-      WinHttpOpen(L"flightsim/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
+      WinHttpOpen(L"globe/1.0", WINHTTP_ACCESS_TYPE_DEFAULT_PROXY, WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0);
   if (!session)
   {
     resp.error = "WinHttpOpen failed";
@@ -126,7 +126,7 @@ Http_response winhttp_get_(const std::string& url)
 #if defined(__EMSCRIPTEN__)
 // Blob Web Workers that fetch URLs (no pthreads / SharedArrayBuffer).
 // EM_JS bodies are JavaScript: use + to join strings (C++ adjacent "" "" is invalid JS).
-EM_JS(void, flightsim_http_workers_init, (int n, intptr_t client), {
+EM_JS(void, globe_http_workers_init, (int n, intptr_t client), {
   // A blob: URL worker's own `self.location` is the blob URL, not this page - fetches issued from
   // inside it would otherwise carry a blob:/missing Referer, which looks bot-like and is one of
   // OSM's documented tile-block triggers (see https://wiki.openstreetmap.org/wiki/Blocked). Capture
@@ -143,9 +143,9 @@ EM_JS(void, flightsim_http_workers_init, (int n, intptr_t client), {
                             "application/javascript"
                         });
   const workerUrl = URL.createObjectURL(blob);
-  if (!Module.flightsimHttp)
-    Module.flightsimHttp = {};
-  const st           = Module.flightsimHttp;
+  if (!Module.globeHttp)
+    Module.globeHttp = {};
+  const st           = Module.globeHttp;
   st.client          = client;
   st.workerUrl       = workerUrl;
   st.desired         = n;
@@ -172,7 +172,7 @@ EM_JS(void, flightsim_http_workers_init, (int n, intptr_t client), {
     {
       st.free.push(slot);
     }
-    Module._flightsim_http_worker_done(st.client, slot, id, status, ok);
+    Module._globe_http_worker_done(st.client, slot, id, status, ok);
   };
   for (let i = 0; i < n; ++i)
   {
@@ -183,8 +183,8 @@ EM_JS(void, flightsim_http_workers_init, (int n, intptr_t client), {
   }
 });
 
-EM_JS(void, flightsim_http_workers_set_count, (int n), {
-  const st = Module.flightsimHttp;
+EM_JS(void, globe_http_workers_set_count, (int n), {
+  const st = Module.globeHttp;
   if (!st || !st.workerUrl)
     return;
   st.desired = n;
@@ -213,8 +213,8 @@ EM_JS(void, flightsim_http_workers_set_count, (int n), {
   st.free = newFree;
 });
 
-EM_JS(int, flightsim_http_worker_try_start, (double id, const char* url), {
-  const st = Module.flightsimHttp;
+EM_JS(int, globe_http_worker_try_start, (double id, const char* url), {
+  const st = Module.globeHttp;
   if (!st || !st.free.length)
     return 0;
   const slot = st.free.pop();
@@ -222,15 +222,15 @@ EM_JS(int, flightsim_http_worker_try_start, (double id, const char* url), {
   return 1;
 });
 
-EM_JS(int, flightsim_http_result_size, (double id), {
-  const st = Module.flightsimHttp;
+EM_JS(int, globe_http_result_size, (double id), {
+  const st = Module.globeHttp;
   if (!st || !st.results[id] || !st.results[id].bytes)
     return 0;
   return st.results[id].bytes.length;
 });
 
-EM_JS(void, flightsim_http_result_copy_and_clear, (double id, uint8_t* dst), {
-  const st = Module.flightsimHttp;
+EM_JS(void, globe_http_result_copy_and_clear, (double id, uint8_t* dst), {
+  const st = Module.globeHttp;
   if (!st || !st.results[id])
     return;
   const bytes = st.results[id].bytes;
@@ -239,8 +239,8 @@ EM_JS(void, flightsim_http_result_copy_and_clear, (double id, uint8_t* dst), {
   delete st.results[id];
 });
 
-EM_JS(void, flightsim_http_workers_shutdown, (), {
-  const st = Module.flightsimHttp;
+EM_JS(void, globe_http_workers_shutdown, (), {
+  const st = Module.globeHttp;
   if (!st)
     return;
   for (let i = 0; i < st.workers.length; ++i)
@@ -262,7 +262,7 @@ EM_JS(void, flightsim_http_workers_shutdown, (), {
 extern "C"
 {
   EMSCRIPTEN_KEEPALIVE
-  void flightsim_http_worker_done(intptr_t client_ptr, int slot, double id_d, int status, int ok)
+  void globe_http_worker_done(intptr_t client_ptr, int slot, double id_d, int status, int ok)
   {
     auto* client = reinterpret_cast<Http_client*>(client_ptr);
     if (!client)
@@ -275,7 +275,7 @@ extern "C"
 Http_client::Http_client()
 {
 #if defined(__EMSCRIPTEN__)
-  flightsim_http_workers_init(static_cast<int>(m_max_concurrent), reinterpret_cast<intptr_t>(this));
+  globe_http_workers_init(static_cast<int>(m_max_concurrent), reinterpret_cast<intptr_t>(this));
 #else
   m_threads.reserve(m_max_concurrent);
   for (unsigned i = 0; i < m_max_concurrent; ++i)
@@ -300,7 +300,7 @@ void Http_client::set_max_concurrent_downloads(unsigned n)
 
 #if defined(__EMSCRIPTEN__)
   m_max_concurrent = n;
-  flightsim_http_workers_set_count(static_cast<int>(n));
+  globe_http_workers_set_count(static_cast<int>(n));
 #else
   if (n > m_threads.size())
   {
@@ -331,7 +331,7 @@ void Http_client::shutdown()
   m_shutdown = true;
 
 #if defined(__EMSCRIPTEN__)
-  flightsim_http_workers_shutdown();
+  globe_http_workers_shutdown();
   m_queued.clear();
   m_callbacks.clear();
 #else
@@ -446,7 +446,7 @@ void Http_client::pump_wasm_()
       continue;
     }
 
-    if (!flightsim_http_worker_try_start(static_cast<double>(item.id), item.url.c_str()))
+    if (!globe_http_worker_try_start(static_cast<double>(item.id), item.url.c_str()))
     {
       m_queued.push_front(std::move(item));
       break;
@@ -459,7 +459,7 @@ void Http_client::on_worker_done_(int /*slot*/, std::uint64_t id, int status, bo
   // In-flight cancel: drop result, skip callback (cache entry already removed).
   if (take_cancelled_(id))
   {
-    flightsim_http_result_copy_and_clear(static_cast<double>(id), nullptr);
+    globe_http_result_copy_and_clear(static_cast<double>(id), nullptr);
     m_callbacks.erase(id);
     pump_wasm_();
     return;
@@ -470,7 +470,7 @@ void Http_client::on_worker_done_(int /*slot*/, std::uint64_t id, int status, bo
     auto it = m_callbacks.find(id);
     if (it == m_callbacks.end())
     {
-      flightsim_http_result_copy_and_clear(static_cast<double>(id), nullptr);
+      globe_http_result_copy_and_clear(static_cast<double>(id), nullptr);
       pump_wasm_();
       return;
     }
@@ -483,20 +483,20 @@ void Http_client::on_worker_done_(int /*slot*/, std::uint64_t id, int status, bo
   resp.status     = status;
   if (ok)
   {
-    const int n = flightsim_http_result_size(static_cast<double>(id));
+    const int n = globe_http_result_size(static_cast<double>(id));
     if (n > 0)
     {
       resp.body.resize(static_cast<std::size_t>(n));
-      flightsim_http_result_copy_and_clear(static_cast<double>(id), resp.body.data());
+      globe_http_result_copy_and_clear(static_cast<double>(id), resp.body.data());
     }
     else
     {
-      flightsim_http_result_copy_and_clear(static_cast<double>(id), nullptr);
+      globe_http_result_copy_and_clear(static_cast<double>(id), nullptr);
     }
   }
   else
   {
-    flightsim_http_result_copy_and_clear(static_cast<double>(id), nullptr);
+    globe_http_result_copy_and_clear(static_cast<double>(id), nullptr);
     resp.error = "worker fetch failed";
   }
 

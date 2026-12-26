@@ -31,8 +31,8 @@ Add keyboard pan and radial roll
 
 ## Related
 
-- Issue: https://github.com/trailcode/flightsim/issues/12
-- PR: https://github.com/trailcode/flightsim/pull/13
+- Issue: https://github.com/trailcode/globe/issues/12
+- PR: https://github.com/trailcode/globe/pull/13
 - Branch: `Trailcode/keyboard-navigation`
 
 ## Test Plan

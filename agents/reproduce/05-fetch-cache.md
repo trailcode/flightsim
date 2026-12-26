@@ -5,7 +5,7 @@
 ## Prompt
 
 ```text
-You are rebuilding flightsim (behavior match). This chat is PHASE 05 only.
+You are rebuilding globe (behavior match). This chat is PHASE 05 only.
 
 Read first:
 - agents/reproduce/05-fetch-cache.md
@@ -50,8 +50,8 @@ Stop when native AND WASM Verify pass. Do not git commit/push.
 
 ```powershell
 cmake --build build --config Release
-.\build\Release\flightsim_tests.exe --gtest_filter=Tiles.ExpandTileUrl:Tiles.NoData*:Tiles.LoadBasemap*:Tiles.Store*:Tiles.CachePin*:Tiles.DownloadConcurrency*
-.\build\Release\flightsim.exe
+.\build\Release\globe_tests.exe --gtest_filter=Tiles.ExpandTileUrl:Tiles.NoData*:Tiles.LoadBasemap*:Tiles.Store*:Tiles.CachePin*:Tiles.DownloadConcurrency*
+.\build\Release\globe.exe
 ```
 
 - [ ] Imagery from network; second launch hits disk cache when enabled

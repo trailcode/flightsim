@@ -13,7 +13,7 @@ Maintainers: update this file when keys, defaults, or storage paths change (see 
 | `maximized`                  | GLFW maximized (native)                      | off          |
 | `eye` / `target` / `up`      | ECEF camera pose (meters)                    | constructor  |
 
-Native file: `%LOCALAPPDATA%\flightsim\session_prefs.txt` (temp fallback). WASM: `localStorage` key `flightsim-session-prefs`. Header `flightsim-session-prefs 1`. Missing file keeps first-run window size (`1280 *` monitor scale) and the default globe pose. `main` writes on native shutdown (and WASM `beforeunload`). Window keys apply only on native GLFW; pose applies on both.
+Native file: `%LOCALAPPDATA%\globe\session_prefs.txt` (temp fallback). WASM: `localStorage` key `globe-session-prefs`. Header `globe-session-prefs 1`. Missing file keeps first-run window size (`1280 *` monitor scale) and the default globe pose. `main` writes on native shutdown (and WASM `beforeunload`). Window keys apply only on native GLFW; pose applies on both.
 
 ImGui panel layout is a sibling file `imgui.ini` in the same folder (`session_prefs_imgui_path`). WASM still disables `io.IniFilename`.
 

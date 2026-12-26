@@ -1,4 +1,4 @@
-// flightsim: ECEF globe (ImGui + GLFW + WebGPU + ArcGIS tiles).
+// globe: ECEF globe (ImGui + GLFW + WebGPU + ArcGIS tiles).
 // Native: wgpu-native or Dawn. Emscripten: emdawnwebgpu.
 // Emscripten HiDPI: see third_party/imgui/PATCHES.md (imgui#7519).
 
@@ -56,7 +56,7 @@ std::string g_tile_manifest_load_text;
 bool        g_tile_manifest_load_ready = false;
 } // namespace
 
-EM_JS(void, flightsim_camera_path_download, (const char* name, const char* text), {
+EM_JS(void, globe_camera_path_download, (const char* name, const char* text), {
   const n    = UTF8ToString(name);
   const t    = UTF8ToString(text);
   const blob = new Blob([t],
@@ -71,7 +71,7 @@ EM_JS(void, flightsim_camera_path_download, (const char* name, const char* text)
   URL.revokeObjectURL(a.href);
 });
 
-EM_JS(void, flightsim_camera_path_pick_file, (), {
+EM_JS(void, globe_camera_path_pick_file, (), {
   const input    = document.createElement("input");
   input.type     = "file";
   input.accept   = ".txt,text/plain";
@@ -87,7 +87,7 @@ EM_JS(void, flightsim_camera_path_pick_file, (), {
       const n = lengthBytesUTF8(s) + 1;
       const p = _malloc(n);
       stringToUTF8(s, p, n);
-      Module._flightsim_camera_path_on_file(p);
+      Module._globe_camera_path_on_file(p);
       _free(p);
     };
     r.readAsText(f);
@@ -95,7 +95,7 @@ EM_JS(void, flightsim_camera_path_pick_file, (), {
   input.click();
 });
 
-EM_JS(void, flightsim_tile_manifest_pick_file, (), {
+EM_JS(void, globe_tile_manifest_pick_file, (), {
   const input    = document.createElement("input");
   input.type     = "file";
   input.accept   = ".txt,text/plain";
@@ -111,7 +111,7 @@ EM_JS(void, flightsim_tile_manifest_pick_file, (), {
       const n = lengthBytesUTF8(s) + 1;
       const p = _malloc(n);
       stringToUTF8(s, p, n);
-      Module._flightsim_tile_manifest_on_file(p);
+      Module._globe_tile_manifest_on_file(p);
       _free(p);
     };
     r.readAsText(f);
@@ -119,13 +119,13 @@ EM_JS(void, flightsim_tile_manifest_pick_file, (), {
   input.click();
 });
 
-extern "C" EMSCRIPTEN_KEEPALIVE void flightsim_camera_path_on_file(const char* text)
+extern "C" EMSCRIPTEN_KEEPALIVE void globe_camera_path_on_file(const char* text)
 {
   g_cam_path_load_text  = text ? text : "";
   g_cam_path_load_ready = true;
 }
 
-extern "C" EMSCRIPTEN_KEEPALIVE void flightsim_tile_manifest_on_file(const char* text)
+extern "C" EMSCRIPTEN_KEEPALIVE void globe_tile_manifest_on_file(const char* text)
 {
   g_tile_manifest_load_text  = text ? text : "";
   g_tile_manifest_load_ready = true;
@@ -212,7 +212,7 @@ int main(int argc, char** argv)
   }
 #endif
 
-  GLFWwindow* window = glfwCreateWindow(g_surface_width, g_surface_height, "flightsim", nullptr, nullptr);
+  GLFWwindow* window = glfwCreateWindow(g_surface_width, g_surface_height, "globe", nullptr, nullptr);
   if (!window)
     return 1;
 
@@ -387,7 +387,7 @@ int main(int argc, char** argv)
   std::string         cam_path_status;
 
   bool   show_demo        = false;
-  bool   show_flightsim   = true;
+  bool   show_globe   = true;
   bool   show_camera      = true;
   bool   show_stats       = true;
   bool   show_cache       = true;
@@ -559,7 +559,7 @@ int main(int argc, char** argv)
     {
       if (ImGui::BeginMenu("View"))
       {
-        ImGui::MenuItem("flightsim", nullptr, &show_flightsim);
+        ImGui::MenuItem("globe", nullptr, &show_globe);
         ImGui::MenuItem("camera", nullptr, &show_camera);
         ImGui::MenuItem("Stats", nullptr, &show_stats);
         ImGui::MenuItem("cache", nullptr, &show_cache);
@@ -1005,9 +1005,9 @@ int main(int argc, char** argv)
       save_request_log_(renderer, cam_path_status);
     }
 
-    if (show_flightsim)
+    if (show_globe)
     {
-      ImGui::Begin("flightsim", &show_flightsim);
+      ImGui::Begin("globe", &show_globe);
       ImGui::Text("Streaming World Imagery + Terrain3D elevation");
       {
         const char* nav_items[] = {"Orbit", "FPV"};
@@ -1354,7 +1354,7 @@ int main(int argc, char** argv)
 #ifdef __EMSCRIPTEN__
             std::string text;
             cam_path.to_text(text);
-            flightsim_camera_path_download("camera_path.txt", text.c_str());
+            globe_camera_path_download("camera_path.txt", text.c_str());
             cam_path_status += " (download)";
 #endif
           }
@@ -1368,7 +1368,7 @@ int main(int argc, char** argv)
 #ifdef __EMSCRIPTEN__
           ImGui::SetTooltip("Download camera_path.txt.");
 #else
-          ImGui::SetTooltip("Write %%LOCALAPPDATA%%\\flightsim\\camera_path.txt");
+          ImGui::SetTooltip("Write %%LOCALAPPDATA%%\\globe\\camera_path.txt");
 #endif
         }
 
@@ -1376,7 +1376,7 @@ int main(int argc, char** argv)
         if (ImGui::Button("Load"))
         {
 #ifdef __EMSCRIPTEN__
-          flightsim_camera_path_pick_file();
+          globe_camera_path_pick_file();
           cam_path_status = "Pick a camera_path.txt file";
 #else
           std::string err;
@@ -1391,7 +1391,7 @@ int main(int argc, char** argv)
 #ifdef __EMSCRIPTEN__
           ImGui::SetTooltip("Open a previously saved camera_path.txt.");
 #else
-          ImGui::SetTooltip("Read %%LOCALAPPDATA%%\\flightsim\\camera_path.txt");
+          ImGui::SetTooltip("Read %%LOCALAPPDATA%%\\globe\\camera_path.txt");
 #endif
         }
 
@@ -1399,7 +1399,7 @@ int main(int argc, char** argv)
         if (ImGui::Button("Load tiles"))
         {
 #ifdef __EMSCRIPTEN__
-          flightsim_tile_manifest_pick_file();
+          globe_tile_manifest_pick_file();
           cam_path_status = "Pick a camera_path_tiles.txt file";
 #else
           tiles::Tile_manifest man;
@@ -1420,7 +1420,7 @@ int main(int argc, char** argv)
           ImGui::SetTooltip("Pick a tile log and fetch missing bodies into Cache Storage.");
 #else
           ImGui::SetTooltip(
-              "Read %%LOCALAPPDATA%%\\flightsim\\camera_path_tiles.txt and fetch missing bodies into the SQLite cache.");
+              "Read %%LOCALAPPDATA%%\\globe\\camera_path_tiles.txt and fetch missing bodies into the SQLite cache.");
 #endif
         }
 
@@ -2051,7 +2051,7 @@ void save_request_log_(globe::Globe_renderer& renderer, std::string& status)
 #ifdef __EMSCRIPTEN__
     std::string text;
     man.to_text(text);
-    flightsim_camera_path_download("camera_path_tiles.txt", text.c_str());
+    globe_camera_path_download("camera_path_tiles.txt", text.c_str());
     status += " (download)";
 #endif
   }

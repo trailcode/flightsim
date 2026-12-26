@@ -37,9 +37,9 @@
 #include <unordered_set>
 #include <vector>
 
-TEST(flightsimSmoke, Truth) { EXPECT_TRUE(true); }
+TEST(globeSmoke, Truth) { EXPECT_TRUE(true); }
 
-TEST(flightsimSmoke, GlmBasics)
+TEST(globeSmoke, GlmBasics)
 {
   const glm::vec3 a(1.0f, 2.0f, 3.0f);
   const glm::vec3 b(1.0f, 1.0f, 1.0f);
@@ -1337,7 +1337,7 @@ TEST(Camera, PathInterpolatesAndRoundtrips)
   EXPECT_EQ(loaded.sample_count(), 2);
   EXPECT_NEAR(loaded.interval_s(), 0.2, 1e-9);
 
-  const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "flightsim_camera_path_test.txt";
+  const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "globe_camera_path_test.txt";
   ASSERT_TRUE(path.save_file(tmp.string(), err)) << err;
   camera::Camera_path from_file;
   ASSERT_TRUE(from_file.load_file(tmp.string(), err)) << err;
@@ -1388,7 +1388,7 @@ TEST(Tiles, ManifestRoundtripAndRequestLog)
   man.urls = {"https://example.invalid/a", "https://example.invalid/b", "https://example.invalid/a"};
   std::string text;
   ASSERT_TRUE(man.to_text(text));
-  EXPECT_NE(text.find("flightsim-tile-manifest 1"), std::string::npos);
+  EXPECT_NE(text.find("globe-tile-manifest 1"), std::string::npos);
 
   tiles::Tile_manifest loaded;
   std::string          err;
@@ -1398,13 +1398,13 @@ TEST(Tiles, ManifestRoundtripAndRequestLog)
   EXPECT_EQ(loaded.urls[1], "https://example.invalid/b");
 
   tiles::Tile_manifest from_comments;
-  ASSERT_TRUE(from_comments.from_text("flightsim-tile-manifest 1\n# skip\nhttps://example.invalid/c\n", err)) << err;
+  ASSERT_TRUE(from_comments.from_text("globe-tile-manifest 1\n# skip\nhttps://example.invalid/c\n", err)) << err;
   ASSERT_EQ(from_comments.urls.size(), 1u);
 
   tiles::Tile_manifest bad;
   EXPECT_FALSE(bad.from_text("not-a-manifest\n", err));
 
-  const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "flightsim_tile_manifest_test.txt";
+  const std::filesystem::path tmp = std::filesystem::temp_directory_path() / "globe_tile_manifest_test.txt";
   ASSERT_TRUE(man.save_file(tmp.string(), err)) << err;
   tiles::Tile_manifest from_file;
   ASSERT_TRUE(from_file.load_file(tmp.string(), err)) << err;
@@ -1436,7 +1436,7 @@ TEST(Tiles, CachePrefsRoundtripAndClamp)
 
   std::string text;
   ASSERT_TRUE(tiles::cache_prefs_to_text(p, text));
-  EXPECT_NE(text.find("flightsim-cache-prefs 1"), std::string::npos);
+  EXPECT_NE(text.find("globe-cache-prefs 1"), std::string::npos);
 
   tiles::Cache_prefs loaded;
   std::string        err;
@@ -1450,7 +1450,7 @@ TEST(Tiles, CachePrefsRoundtripAndClamp)
 
   tiles::Cache_prefs clamped;
   ASSERT_TRUE(
-      tiles::cache_prefs_from_text("flightsim-cache-prefs 1\nworkers 99\ngpu_uploads 0\n# skip\nhide_ram 0\n", clamped, err))
+      tiles::cache_prefs_from_text("globe-cache-prefs 1\nworkers 99\ngpu_uploads 0\n# skip\nhide_ram 0\n", clamped, err))
       << err;
   EXPECT_EQ(clamped.workers, tiles::c_max_concurrent_tile_downloads);
   EXPECT_EQ(clamped.gpu_uploads, globe::c_min_gpu_uploads_per_frame);
@@ -1630,7 +1630,7 @@ TEST(UiPrefs, RoundTripAndClamp)
 
   std::string text;
   ASSERT_TRUE(ui::ui_prefs_to_text(p, text));
-  EXPECT_NE(text.find("flightsim-ui-prefs 1"), std::string::npos);
+  EXPECT_NE(text.find("globe-ui-prefs 1"), std::string::npos);
 
   ui::Ui_prefs loaded;
   std::string  err;
@@ -1645,12 +1645,12 @@ TEST(UiPrefs, RoundTripAndClamp)
   EXPECT_NEAR(loaded.hist_smooth, 5.0f, 1e-5);
 
   ui::Ui_prefs migrated;
-  ASSERT_TRUE(ui::ui_prefs_from_text("flightsim-ui-prefs 1\nhist_pretty 1\n", migrated, err)) << err;
+  ASSERT_TRUE(ui::ui_prefs_from_text("globe-ui-prefs 1\nhist_pretty 1\n", migrated, err)) << err;
   EXPECT_TRUE(migrated.hist_pretty);
   EXPECT_TRUE(migrated.hist_overlay);
 
   ui::Ui_prefs clamped;
-  ASSERT_TRUE(ui::ui_prefs_from_text("flightsim-ui-prefs 1\nui_alpha 9\nhist_smooth 99\n", clamped, err)) << err;
+  ASSERT_TRUE(ui::ui_prefs_from_text("globe-ui-prefs 1\nui_alpha 9\nhist_smooth 99\n", clamped, err)) << err;
   EXPECT_FLOAT_EQ(clamped.ui_alpha, ui::c_ui_alpha_max);
   EXPECT_FLOAT_EQ(clamped.hist_smooth, hist::c_hist_smooth_max);
 
@@ -1674,7 +1674,7 @@ TEST(SessionPrefs, RoundTripAndClamp)
 
   std::string text;
   ASSERT_TRUE(ui::session_prefs_to_text(p, text));
-  EXPECT_NE(text.find("flightsim-session-prefs 1"), std::string::npos);
+  EXPECT_NE(text.find("globe-session-prefs 1"), std::string::npos);
 
   ui::Session_prefs loaded;
   std::string       err;
@@ -1691,7 +1691,7 @@ TEST(SessionPrefs, RoundTripAndClamp)
   EXPECT_TRUE(loaded.has_pose);
 
   ui::Session_prefs tiny;
-  ASSERT_TRUE(ui::session_prefs_from_text("flightsim-session-prefs 1\nwindow_w 8\nwindow_h 8\n", tiny, err)) << err;
+  ASSERT_TRUE(ui::session_prefs_from_text("globe-session-prefs 1\nwindow_w 8\nwindow_h 8\n", tiny, err)) << err;
   EXPECT_EQ(tiny.window_w, ui::c_session_min_window_w);
   EXPECT_EQ(tiny.window_h, ui::c_session_min_window_h);
   EXPECT_TRUE(tiny.has_window);
@@ -1752,7 +1752,7 @@ TEST(OsmBuildings, LoadBundledMeshes)
 TEST(OsmBuildings, RejectBadMagic)
 {
   const std::filesystem::path tmp =
-      std::filesystem::temp_directory_path() / "flightsim_osm_buildings_bad.bin";
+      std::filesystem::temp_directory_path() / "globe_osm_buildings_bad.bin";
   {
     std::ofstream out(tmp, std::ios::binary);
     out.write("XXXX", 4);

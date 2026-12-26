@@ -29,14 +29,14 @@ Do not “finish native then port to WASM” at the end — keep one `src/` tree
 | LERC               | FetchContent Esri/lerc (needed by phase 08)                         |
 | SQLite (native)    | FetchContent amalgamation (disk tile cache)                         |
 | Tile HTTP          | Native WinHTTP + thread pool; WASM Workers + `fetch` (not pthreads) |
-| Tests              | Google Test **native only** `flightsim_tests` / `ctest`             |
+| Tests              | Google Test **native only** `globe_tests` / `ctest`             |
 
 Basemap catalog: `data/basemaps.json`. Star cubemap: `data/starmap/` (phase 09). Respect provider usage policies.
 
 ## Definition of done (whole playbook)
 
 - Native Release builds with VS 2026; `ctest` Release passes for suites covered by phases.
-- WASM Release builds with emsdk; localhost `flightsim.html` matches the same README behavior (minus native-only items like Xbox gamepad / gtest).
+- WASM Release builds with emsdk; localhost `globe.html` matches the same README behavior (minus native-only items like Xbox gamepad / gtest).
 - Streaming fills holes with ancestor/descendant fallback; Esri "no data" JPEG treated as missing.
 - Both targets stay green after every phase.
 

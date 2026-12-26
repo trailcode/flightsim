@@ -6,7 +6,7 @@ Maintainers: update this file when the file format or default path change (see [
 
 ## File
 
-Header `flightsim-tile-manifest 1`, then one tile-body URL per line (`#` comments). Duplicates are dropped on load. Native default `%LOCALAPPDATA%\flightsim\camera_path_tiles.txt`. WASM Save downloads; **Load tiles** uses a file picker.
+Header `globe-tile-manifest 1`, then one tile-body URL per line (`#` comments). Duplicates are dropped on load. Native default `%LOCALAPPDATA%\globe\camera_path_tiles.txt`. WASM Save downloads; **Load tiles** uses a file picker.
 
 ## Replay log
 

@@ -32,13 +32,13 @@ Planetary volumetric cloud shell (second-pass raymarch)
 
 ## Related
 
-- Issue: https://github.com/trailcode/flightsim/issues/18
-- PR: https://github.com/trailcode/flightsim/pull/19
+- Issue: https://github.com/trailcode/globe/issues/18
+- PR: https://github.com/trailcode/globe/pull/19
 - Branch: `Trailcode/clouds`
 
 ## Test Plan
 
-- [ ] Native Debug/Release build and `flightsim_tests`.
+- [ ] Native Debug/Release build and `globe_tests`.
 - [ ] Enable **Clouds**; deck over terrain and from orbit; lighting does not blow out to white continents.
 - [ ] Terrain occludes the march; ImGui still works with clouds on.
 - [ ] **Sun offset** still drives lighting; planet occults the sun in the light march.

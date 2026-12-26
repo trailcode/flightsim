@@ -4,8 +4,8 @@
 
 | Target  | Configure / build                                                                 | Run                                      | Tests                          |
 | ------- | --------------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------ |
-| Native  | `cmake -S . -B build -G "Visual Studio 18 2026" -A x64` then `--config Release`   | `.\build\Release\flightsim.exe`          | `ctest` / `flightsim_tests`    |
-| WASM    | `emcmake cmake -S . -B build-em -G Ninja -DCMAKE_BUILD_TYPE=Release` + build      | Serve `build-em`; open `flightsim.html` on **localhost** | Not built (gtest native-only) |
+| Native  | `cmake -S . -B build -G "Visual Studio 18 2026" -A x64` then `--config Release`   | `.\build\Release\globe.exe`          | `ctest` / `globe_tests`    |
+| WASM    | `emcmake cmake -S . -B build-em -G Ninja -DCMAKE_BUILD_TYPE=Release` + build      | Serve `build-em`; open `globe.html` on **localhost** | Not built (gtest native-only) |
 
 emsdk: root [README.md](../../README.md) (Emscripten ≥ 4.0.10). Secure context required for WebGPU.
 

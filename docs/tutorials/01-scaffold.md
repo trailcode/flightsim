@@ -14,7 +14,7 @@ Everything later hangs on a stable host: window, device, surface, main loop, and
 - GLFW window + WebGPU device/surface
 - Dear ImGui (vendored backends)
 - Clear color + present
-- `flightsim_tests` with at least one passing test
+- `globe_tests` with at least one passing test
 
 ## Concepts
 
@@ -43,7 +43,7 @@ Depth: [README.md](../../README.md) Tech stack / Build; oracle `CMakeLists.txt`.
 ```powershell
 cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Release
-.\build\Release\flightsim.exe
+.\build\Release\globe.exe
 ctest --test-dir build -C Release --output-on-failure
 .\scripts\check-nonascii-src.ps1
 ```
@@ -62,7 +62,7 @@ cmake --build build-em
 python -m http.server 8000 --directory build-em
 ```
 
-- [ ] http://localhost:8000/flightsim.html shows clear color + ImGui
+- [ ] http://localhost:8000/globe.html shows clear color + ImGui
 
 ## Common mistakes
 

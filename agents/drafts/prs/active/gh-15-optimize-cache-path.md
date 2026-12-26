@@ -38,13 +38,13 @@ Camera path, disk-cache size, cache-pane prefs, and GPU upload budget
 
 ## Related
 
-- Issue: https://github.com/trailcode/flightsim/issues/14
-- PR: https://github.com/trailcode/flightsim/pull/15
+- Issue: https://github.com/trailcode/globe/issues/14
+- PR: https://github.com/trailcode/globe/pull/15
 - Branch: `Trailcode/optimize`
 
 ## Test Plan
 
-- [ ] Native Debug/Release build and `flightsim_tests`.
+- [ ] Native Debug/Release build and `globe_tests`.
 - [ ] Record / Replay / Save / Load a camera path.
 - [ ] **Load tiles** from a replay manifest into the disk cache.
 - [ ] Change cache pane knobs, restart, confirm persist.

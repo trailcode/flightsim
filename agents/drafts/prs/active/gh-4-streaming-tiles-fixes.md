@@ -24,7 +24,7 @@ Adds the ArcGIS/OSM-style streaming-tile ECEF globe viewer and fixes a series of
 
 ## Test plan
 
-- [x] `flightsim_tests.exe` — 18/18 tests pass (native, RelWithDebInfo).
+- [x] `globe_tests.exe` — 18/18 tests pass (native, RelWithDebInfo).
 - [x] Native build: verified basemap switching, zoom to 3 m altitude, and correct (non-washed) colors across all 8 basemaps.
 - [x] Emscripten Release build: verified link completes, app loads, colors are correct (no banding), and `data/basemaps.json` loads via `--preload-file`.
 - [x] Manually fetched sample tiles from each new basemap provider to confirm URL templates are correct before adding them to the catalog.

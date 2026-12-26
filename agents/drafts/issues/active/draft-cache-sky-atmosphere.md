@@ -48,7 +48,7 @@ Improve the ECEF globe viewer with persistent tile disk cache (and a cache ImGui
 - [ ] Sun offset 0-360 lights terrain from stitched vertex normals.
 - [ ] Skybox: NASA cubemap fades in 80-100 km; missing faces stay black.
 - [ ] Atmosphere: inside Karman = scattering sky; outside = limb on rays that miss the planet.
-- [ ] Native Release build succeeds; `flightsim_tests` pass.
+- [ ] Native Release build succeeds; `globe_tests` pass.
 - [ ] User-facing docs match ImGui labels.
 
 ### Files touched
@@ -62,6 +62,6 @@ See paired PR draft.
 
 ### Test plan (for implementation drafts)
 
-- [ ] Native Release `flightsim` + `flightsim_tests`.
+- [ ] Native Release `globe` + `globe_tests`.
 - [ ] Manual: cache pane / Disk cache; Sun offset; Skybox + Atmosphere through 100 km.
 - [ ] Docs review vs [user-docs-sync.md](../../../conventions/user-docs-sync.md).

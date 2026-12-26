@@ -16,7 +16,7 @@ Add FPV camera mode and Xbox gamepad navigation
 - Closes #23.
 - Add **Camera mode** Orbit (default) and FPV: click-to-capture look, WASD fly, Shift 4x, Ctrl+mouse radial roll, Esc release.
 - Orbit: WASD pan, Shift+RMB (and pad **LB** + R-stick) rotate about camera-to-pick, R-stick tilt/spin, analog **RT** zoom in.
-- Native GLFW gamepad (first mapped pad); WASM stubbed. Optional **Draw axes** in flightsim Debug.
+- Native GLFW gamepad (first mapped pad); WASM stubbed. Optional **Draw axes** in globe Debug.
 
 ## Files Changed
 
@@ -31,24 +31,24 @@ Add FPV camera mode and Xbox gamepad navigation
 
 ## Related
 
-- Issue: https://github.com/trailcode/flightsim/issues/23
-- PR: https://github.com/trailcode/flightsim/pull/24
+- Issue: https://github.com/trailcode/globe/issues/23
+- PR: https://github.com/trailcode/globe/pull/24
 - Branch: `Trailcode/camera-nav`
 
 ## Test Plan
 
-- [ ] Close a running `flightsim.exe`, rebuild Release, relaunch.
+- [ ] Close a running `globe.exe`, rebuild Release, relaunch.
 - [ ] Orbit mouse/keyboard: LMB arcball, RMB tilt, Shift+RMB camera-to-pick, WASD pan, Z/X roll.
 - [ ] FPV: click empty view, look, WASD, Shift, Ctrl+mouse X roll, Esc.
 - [ ] Xbox pad: L-stick, LT, R-stick, LB, RT; **camera** pane `Pad:` shows `LB` / `RT` while held.
 - [ ] Path **Replay** ignores view controls.
-- [x] `Camera.FpvLookAndTranslate` and `Camera.TiltShiftRotatesAboutEyeToPick` in `flightsim_tests`.
+- [x] `Camera.FpvLookAndTranslate` and `Camera.TiltShiftRotatesAboutEyeToPick` in `globe_tests`.
 - [x] Docs review ([user-docs-sync.md](../../conventions/user-docs-sync.md)).
 
 ## Notes
 
 - Drafts were added after the branch was pushed; commit them on `Trailcode/camera-nav` if they should land in the PR.
-- `flightsim.exe` may be locked while the app is running (LNK1104).
+- `globe.exe` may be locked while the app is running (LNK1104).
 
 ## Post-merge (checklist for the author)
 
